@@ -23,6 +23,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/engine/genv.cpp
   src/injector/install_check.cpp
   src/features/registry.cpp
+  src/dll/attach_summary.cpp
 )
 if(WIN32)
   list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp src/loader/loader_paths.cpp)
@@ -48,4 +49,13 @@ if(WIN32)
   target_compile_definitions(KCD2TrainerV2Loader PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_options(KCD2TrainerV2Loader PRIVATE -municode)
   target_link_libraries(KCD2TrainerV2Loader PRIVATE kt_v2_portable shell32 ole32 advapi32 user32)
+endif()
+
+# ---------------- trainer DLL ----------------
+if(WIN32)
+  add_library(KCD2TrainerV2 SHARED src/dll/entry.cpp src/dll/trainer_entry.cpp)
+  set_target_properties(KCD2TrainerV2 PROPERTIES PREFIX "" OUTPUT_NAME "KCD2Trainer-V2")
+  target_include_directories(KCD2TrainerV2 PRIVATE src)
+  target_compile_definitions(KCD2TrainerV2 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(KCD2TrainerV2 PRIVATE kt_v2_portable shell32 ole32)
 endif()
