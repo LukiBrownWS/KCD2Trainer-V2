@@ -238,30 +238,42 @@ minutes / N toggles" or "grew from X MB to Y MB over N toggles").
 Record: Pass/Fail/Could not test, plus the exact last few `trainer.log` lines captured at
 close.
 
-## 10. Late injection (Finding I2)
+## 10. Late injection (Finding I2) — KNOWN LIMITATION, not a verified fix
 
-The final whole-branch review found that only `CreateSwapChainForHwnd` was hooked, and that a
-late-injected trainer (started after the game's own swap chain already exists) could leave the
-renderer permanently stuck at `NotImplemented` if the game used the older
-`IDXGIFactory::CreateSwapChain` entry point, or simply because the swap chain had already been
-created before `install()` finished patching the vtables. This project's loader explicitly
-supports starting the trainer after the game is already running, so this must be tested that
-way, not just by starting the trainer first (as steps 0-9 above implicitly do).
+**Correction (post-fix re-review):** the original version of this section claimed the
+slot-10 (`IDXGIFactory::CreateSwapChain`) hook fixes late injection. That claim was wrong and
+has been removed. A swap chain created **before** `install()` finishes patching the vtables is
+never seen by either creation hook (`CreateSwapChainForHwnd` or the legacy `CreateSwapChain`) —
+hooking an additional vtable slot cannot retroactively observe a call that already happened on
+the unpatched original function. `reinit_gpu_resources()` has no pending hwnd/queue entry for
+such a chain and fails immediately (`dx12_renderer.cpp`, the "missing hwnd/queue/swap-chain"
+early-return path), so the renderer is expected to stay stuck at `Error`/`NotImplemented` in
+this exact scenario — **this is a known, currently-unresolved gap, not a regression to chase.**
+A real fix needs a different capture path (e.g. walking existing swap chains at attach time) and
+is out of scope for this stage.
+
+What the slot-10 hook *does* fix: a game that creates or **recreates** its swap chain through the
+older `IDXGIFactory::CreateSwapChain` entry point **after** the trainer's hooks are already
+installed (for example, a chain recreated during a fullscreen/exclusive-mode toggle or a custom
+device-lost recovery path that happens to use the legacy call instead of `CreateSwapChainForHwnd`).
+This step tests that narrower case, not full late injection.
 
 1. Start Kingdom Come: Deliverance II **first**, and let it reach its main menu (fully
    rendering, not still loading).
 2. Only then start `KCD2Trainer-V2.exe` and inject into the already-running game process.
 3. Confirm the tray icon still reaches "Trainer loaded."
-4. Check `trainer.log` for the install retry/success line (see item 1) and the liveness
-   diagnostic's two lines (see item 2) — both should report success/capture, the same as the
-   already-tested "start trainer first" ordering.
-5. Press `INSERT` and confirm the proof-of-life window appears exactly as in item 3, now having
-   been captured via late injection rather than at game startup.
+4. Check `trainer.log` for the install retry/success line (see item 1). **Expect the renderer to
+   stay in `Error`/`NotImplemented`** and the liveness diagnostic to report "Present observed"
+   but NOT "swap-chain creation observed" (see item 2) — record whichever of the two actually
+   happened, since either outcome is informative, but a stuck renderer here is the expected
+   result, not a new bug.
+5. Press `INSERT`. The proof-of-life window is **not expected** to appear in this scenario (see
+   above). If it unexpectedly does appear, record that explicitly — it would mean the game
+   happens to recreate its chain in a way this trainer can still catch, which is useful to know
+   but should not be assumed.
 
-Record: Pass/Fail/Could not test, with whichever log lines actually appeared and whether the
-proof-of-life window appeared. If it does NOT appear while early injection (items 0-9) still
-works, that is itself a significant, reportable finding — record it as such rather than only as
-a bare "Fail".
+Record: Pass/Fail/Could not test, against the **expected** outcome above (renderer stuck, no
+window) rather than against a hoped-for success. Note the exact log lines seen either way.
 
 ## 11. No `imgui.ini` left in the game's own installation folder (Finding I1)
 
