@@ -16,6 +16,7 @@
 // 20 is documented for callers that need it later; this module does not patch it).
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -125,6 +126,22 @@ bool install(const HookCallbacks& callbacks, std::string& why);
 bool remove();
 
 bool is_installed();
+
+// Sets the internal shutting-down flag. After this call, every trampoline's own check (already
+// present since Task 2) means any Present/Present1/ResizeBuffers/CreateSwapChainForHwnd call that
+// *starts* afterward is a safe passthrough to the real original, with no callback invocation - this
+// is the precondition remove()'s doc comment already requires callers to have arranged. Does not by
+// itself wait for a call already in flight when it is set - see wait_for_quiescence() below.
+void begin_shutdown();
+
+// Spin-waits (short sleep loop, always yielding between polls - never a hard busy-loop) until the
+// internal in-flight trampoline-call counter reaches 0, or `timeout` elapses first. Returns true if
+// it reached 0, false if the timeout elapsed first. The bound exists only to let any call already in
+// flight *before* begin_shutdown() was set finish naturally - begin_shutdown() itself already makes
+// every call that starts afterward an immediate passthrough, so this must never be an unbounded
+// wait: a caller that times out should log a warning and proceed with teardown anyway, rather than
+// hang process shutdown.
+bool wait_for_quiescence(std::chrono::milliseconds timeout);
 
 // True once any *armed* on_before_present/on_present/on_create_swap_chain call has actually
 // fired - i.e. a real, non-dummy instance (Task 7's liveness diagnostic reads this; never writes

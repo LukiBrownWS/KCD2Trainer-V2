@@ -52,6 +52,18 @@ void InitializeTrainer(HMODULE module) {
 }
 
 void ShutdownTrainer() {
+    // Quiescent renderer/hook teardown (Stage 2A Task 6, correction point 6) belongs here, BEFORE
+    // the "detaching" log line below: Task 7 is what replaces g_renderer's current NullRenderer with
+    // a real Dx12Renderer instance, and that instance's destructor (src/render/dx12_renderer.cpp)
+    // already implements the full required sequence in order - remove_win32_input() ->
+    // kt::render::begin_shutdown() -> kt::render::wait_for_quiescence() (bounded, logs a warning and
+    // proceeds on timeout, never an unbounded wait) -> the renderer's own GPU fence wait -> ImGui
+    // shutdown -> ImGui::DestroyContext() -> kt::render::remove(). Task 7 only needs to destroy (or
+    // reset()) that Dx12Renderer instance at this point in ShutdownTrainer() - explicitly, not via
+    // static/global destructor timing, which would run too late (after FreeLibraryAndExitThread) to
+    // guarantee no trampoline is mid-execution when this function's own log::close()/mutex cleanup
+    // below runs. No Dx12Renderer is owned here yet in the current (Stage 1 + Task 2-6) code, so
+    // there is nothing to destroy at this call site yet - this comment is the handoff for Task 7.
     log::info("KCD2Trainer-V2 detaching");
     log::close();
     if (g_mutex) {

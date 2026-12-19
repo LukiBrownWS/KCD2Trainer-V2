@@ -396,6 +396,19 @@ bool remove() {
 
 bool is_installed() { return g_installed.load(std::memory_order_acquire); }
 
+void begin_shutdown() { g_shutting_down.store(true, std::memory_order_release); }
+
+bool wait_for_quiescence(std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (g_in_flight.load(std::memory_order_acquire) != 0) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        Sleep(1);  // yields - never a hard busy-loop burning a core
+    }
+    return true;
+}
+
 bool saw_independent_instance() { return g_saw_independent_instance.load(std::memory_order_acquire); }
 
 }  // namespace kt::render

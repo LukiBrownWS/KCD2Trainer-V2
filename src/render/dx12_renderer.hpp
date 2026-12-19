@@ -20,6 +20,7 @@
 // call those handlers directly instead of going through a real kt::render-installed hook.
 #pragma once
 
+#include "render/input_toggle.hpp"
 #include "render/renderer.hpp"
 
 #include <string>
@@ -220,6 +221,12 @@ private:
     // it). Sized to buffer_count_ in reinit_gpu_resources(); 0 means "never submitted yet."
     std::vector<UINT64> frame_fence_values_;
     bool imgui_initialized_ = false;
+
+    // Drives the WndProc subclass (src/render/win32_input.hpp) installed against hwnd_ once it is
+    // known (reinit_gpu_resources(), right after ImGui_ImplWin32_Init succeeds). Owned here (not by
+    // win32_input.cpp) because its lifetime must outlive the subclass for as long as it is
+    // installed, and must never be destroyed before remove_win32_input() runs in the destructor.
+    kt::render::MenuToggle menu_toggle_;
 };
 
 }  // namespace kt

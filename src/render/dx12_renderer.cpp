@@ -1,9 +1,11 @@
 #include "render/dx12_renderer.hpp"
 
 #include "render/dx12_hook.hpp"
+#include "render/win32_input.hpp"
 
 #include "core/log.hpp"
 
+#include <chrono>
 #include <cstdio>
 
 #include <imgui.h>
@@ -28,8 +30,23 @@ Dx12Renderer::Dx12Renderer() = default;
 
 Dx12Renderer::~Dx12Renderer() {
     if (install_succeeded_) {
-        release_gpu_resources();
-        do_remove();
+        // Quiescent shutdown (Stage 2A Task 6, correction point 6): guarantee no on_present/
+        // on_resize_buffers/on_create_swap_chain trampoline is mid-execution before any D3D12/ImGui
+        // object below is destroyed. Exact order: remove the WndProc subclass first (so no more
+        // input messages can reach should_swallow()/menu_toggle_ once we start tearing down),
+        // then tell dx12_hook every trampoline call that starts from here on is a safe passthrough,
+        // then bound-wait for whatever was already in flight before that flag was set to finish
+        // naturally - never an unbounded wait. Only then do this renderer's own GPU fence wait,
+        // ImGui shutdown and DestroyContext (inside release_gpu_resources()), and finally
+        // kt::render::remove() itself (inside do_remove()).
+        kt::render::remove_win32_input();
+        kt::render::begin_shutdown();
+        if (!kt::render::wait_for_quiescence(std::chrono::milliseconds(2000))) {
+            kt::log::warn("Dx12Renderer: timed out after 2s waiting for in-flight dx12_hook "
+                           "trampoline calls to drain before teardown; proceeding anyway");
+        }
+        release_gpu_resources();  // renderer's own fence wait, then ImGui shutdown + DestroyContext
+        do_remove();              // kt::render::remove()
     }
     if (s_active == this) s_active = nullptr;
 }
@@ -318,6 +335,14 @@ bool Dx12Renderer::reinit_gpu_resources(HWND hwnd, ID3D12CommandQueue* queue, ID
     if (!ImGui_ImplWin32_Init(hwnd)) {
         why = "Dx12Renderer: ImGui_ImplWin32_Init failed";
         return false;
+    }
+    // Subclass this hwnd's WndProc now that ImGui_ImplWin32 is live for it, so should_swallow()'s
+    // WantCaptureMouse/WantCaptureKeyboard reads are meaningful from the first message onward.
+    // Not fatal if it fails: the renderer still draws, just without INSERT/ESC toggle or
+    // click-through gating - logged, not treated as a reinit failure.
+    if (!kt::render::install_win32_input(hwnd, menu_toggle_)) {
+        kt::log::warn("Dx12Renderer: failed to install the WndProc input subclass - INSERT/ESC menu "
+                       "toggle and click-through gating will not function for this window");
     }
 
     ImGui_ImplDX12_InitInfo init_info{};
