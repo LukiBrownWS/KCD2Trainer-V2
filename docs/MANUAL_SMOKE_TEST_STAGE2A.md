@@ -66,29 +66,43 @@ Pass/Fail/Could not test — actual line observed:
 ## 2. Cross-instance liveness diagnostic (ten seconds after install)
 
 Task 7's read-only background diagnostic (`src/render/liveness_diagnostic.cpp`) logs exactly
-once, ~10 seconds after a successful `try_install()`, one of two outcomes. **Do not assume
-the optimistic outcome — record whichever one actually printed.**
+once, ~10 seconds after a successful `try_install()`. Per the final whole-branch review's
+Finding I2, this is now **two separately logged outcomes**, not one combined line — a Present
+firing on some vtable-shared-but-unrelated instance used to be able to make this diagnostic
+falsely report success even though the swap-chain-creation hook itself never actually captured
+a queue/hwnd pairing to draw against. **Do not assume the optimistic outcome for either line —
+record whichever one actually printed, for both lines separately.**
 
-- Vtable-sharing hypothesis held (a second, independent, non-dummy SwapChain was observed):
+Swap-chain-creation signal (did this hook capture a real queue/hwnd/swap-chain pairing at all):
+- Captured:
   ```
-  liveness diagnostic: independent SwapChain observed within 10s - vtable-sharing hypothesis held for this build/driver
+  liveness diagnostic: independent swap-chain creation observed within 10s - this hook captured a real queue/hwnd/swap-chain pairing to draw against
   ```
-- Vtable-sharing hypothesis did not hold for this build/driver (no independent SwapChain seen):
+- Not captured:
   ```
-  liveness diagnostic: no independent SwapChain observed after 10s - hook is installed but has not intercepted the real game; vtable sharing may not hold for this build/driver
+  liveness diagnostic: no independent swap-chain creation observed after 10s - this hook has not captured any real queue/hwnd/swap-chain pairing; the renderer cannot draw even if Present itself is being intercepted
   ```
 
-(Both strings are built with `std::snprintf` from the literal templates in
+Present signal (vtable-sharing hypothesis):
+- Held (a second, independent, non-dummy Present was observed):
+  ```
+  liveness diagnostic: independent Present observed within 10s - vtable-sharing hypothesis held for this build/driver
+  ```
+- Did not hold for this build/driver (no independent Present seen):
+  ```
+  liveness diagnostic: no independent Present observed after 10s - hook is installed but has not intercepted the real game; vtable sharing may not hold for this build/driver
+  ```
+
+(All four strings are built with `std::snprintf` from the literal templates in
 `liveness_diagnostic.cpp`'s `run_diagnostic`; `%llds` is replaced by the delay in seconds,
 which Task 7 calls with 10.)
 
-**Record the exact line that appeared.** If the first outcome appeared, the proof-of-life
-window in step 3 should be expected to actually render over the game (it depends on the hook
-having intercepted the real swap chain). If the second outcome appeared, say so plainly and
-expect step 3 to likely fail or show nothing — do not paper over that by skipping to step 3
-and reporting it as a pass anyway.
+**Record both exact lines that appeared.** If both outcomes are the optimistic one, the
+proof-of-life window in step 3 should be expected to actually render over the game. If either
+line reports the pessimistic outcome, say so plainly and expect step 3 to likely fail or show
+nothing — do not paper over that by skipping to step 3 and reporting it as a pass anyway.
 
-Pass/Fail/Could not test — actual line observed:
+Pass/Fail/Could not test — actual lines observed (both signals):
 
 ## 3. INSERT opens the proof-of-life window, frame count increases
 
@@ -224,6 +238,63 @@ minutes / N toggles" or "grew from X MB to Y MB over N toggles").
 Record: Pass/Fail/Could not test, plus the exact last few `trainer.log` lines captured at
 close.
 
+## 10. Late injection (Finding I2)
+
+The final whole-branch review found that only `CreateSwapChainForHwnd` was hooked, and that a
+late-injected trainer (started after the game's own swap chain already exists) could leave the
+renderer permanently stuck at `NotImplemented` if the game used the older
+`IDXGIFactory::CreateSwapChain` entry point, or simply because the swap chain had already been
+created before `install()` finished patching the vtables. This project's loader explicitly
+supports starting the trainer after the game is already running, so this must be tested that
+way, not just by starting the trainer first (as steps 0-9 above implicitly do).
+
+1. Start Kingdom Come: Deliverance II **first**, and let it reach its main menu (fully
+   rendering, not still loading).
+2. Only then start `KCD2Trainer-V2.exe` and inject into the already-running game process.
+3. Confirm the tray icon still reaches "Trainer loaded."
+4. Check `trainer.log` for the install retry/success line (see item 1) and the liveness
+   diagnostic's two lines (see item 2) — both should report success/capture, the same as the
+   already-tested "start trainer first" ordering.
+5. Press `INSERT` and confirm the proof-of-life window appears exactly as in item 3, now having
+   been captured via late injection rather than at game startup.
+
+Record: Pass/Fail/Could not test, with whichever log lines actually appeared and whether the
+proof-of-life window appeared. If it does NOT appear while early injection (items 0-9) still
+works, that is itself a significant, reportable finding — record it as such rather than only as
+a bare "Fail".
+
+## 11. No `imgui.ini` left in the game's own installation folder (Finding I1)
+
+The final whole-branch review found that ImGui's default `io.IniFilename`/`io.LogFilename` are
+relative to the game process's current working directory, which could write `imgui.ini`
+(and/or an ImGui debug log) directly into the game's own install folder — violating this
+project's rule that all trainer data stays under `%LOCALAPPDATA%\KCD2Trainer-V2`. The fix sets
+both to `nullptr` right after `ImGui::CreateContext()`.
+
+1. After a normal session (trainer injected, menu opened/closed a few times via `INSERT`/`ESC`,
+   game closed normally as in item 9), check the game's own installation folder (where its
+   `.exe` lives, i.e. the current working directory the game process actually ran with — not
+   the folder you placed `KCD2Trainer-V2.exe`/`.dll` in, if different).
+2. Confirm no `imgui.ini` (or any other ImGui-written file, such as an ImGui debug log) appears
+   there, either newly created or with an updated modification time from before the session.
+
+Record: Pass/Fail/Could not test, and if any such file is found, its exact name and path.
+
+## 12. Known limitation: raw input / DirectInput mouse-look (not fixed by this stage)
+
+This stage's input hook (`src/render/win32_input.cpp`) only ever sees standard Win32 window
+messages (`WM_MOUSEMOVE`, `WM_LBUTTONDOWN`, etc.) via the WndProc subclass. If Kingdom Come:
+Deliverance II reads mouse-look input through raw input (`WM_INPUT`) or DirectInput instead of
+(or in addition to) standard window messages, the camera may continue to turn even while the
+cursor is visually over an ImGui widget with the menu open, because this hook has no visibility
+into — and cannot swallow — that separate input path. This is a known, documented limitation of
+this stage's approach, not a bug to chase down: fixing it (if needed) would require a different
+input-interception mechanism than the WndProc subclass this stage implements.
+
+When running item 4/5 above, if camera look is observed to continue turning while the cursor is
+over an ImGui widget with the menu open, record this explicitly as "observed — consistent with
+the documented raw input/DirectInput limitation" rather than as an unexplained failure.
+
 ## Summary table (fill in after running)
 
 | # | Item | Result (Pass / Fail / Could not test) | Actual observation |
@@ -240,5 +311,8 @@ close.
 | 7b | Alt-Tab: reinit-after-device-loss | | |
 | 8 | Extended toggle soak / GPU memory | | |
 | 9 | Normal game close | | |
+| 10 | Late injection (Finding I2) | | |
+| 11 | No imgui.ini left in game folder (Finding I1) | | |
+| 12 | Raw input/DirectInput mouse-look limitation observed? | | |
 
 Build/commit tested: _____  Game version: _____  Windows version: _____  Date: _____
