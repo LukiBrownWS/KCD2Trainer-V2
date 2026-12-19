@@ -1,6 +1,15 @@
 // INSERT/ESC menu-open state. Pure logic: no Win32 or D3D12 types, so it is host-testable and can be
 // driven from the WndProc subclass (Stage 2A Task 6) without that code depending on this one's internals.
+//
+// Finding C2 (final whole-branch review): on_key() is called from the game's window thread (the
+// WndProc subclass) while is_open() is read from the Present thread (Dx12Renderer::draw_frame()).
+// open_ is therefore an std::atomic<bool>, not a plain bool, so that cross-thread read is not a
+// data race. on_key() itself is still only ever called from one thread at a time (the window
+// thread), so the read-modify-write toggle below needs no compare-and-swap loop - only the
+// cross-thread *visibility* of the result matters here.
 #pragma once
+
+#include <atomic>
 
 namespace kt::render {
 
@@ -10,7 +19,7 @@ public:
     bool is_open() const;
 
 private:
-    bool open_ = false;
+    std::atomic<bool> open_{false};
 };
 
 }  // namespace kt::render

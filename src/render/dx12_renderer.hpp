@@ -18,11 +18,39 @@
 // versions and drives the *same* identity-tracking state machine (handle_create_swap_chain/
 // handle_before_present/handle_present, reinit_count_, status_) through simulate_* helpers that
 // call those handlers directly instead of going through a real kt::render-installed hook.
+//
+// Finding C1 (final whole-branch review): the ImGui context and its Win32 backend
+// (ImGui_ImplWin32_Init/Shutdown) now live for the entire lifetime of the HWND, not for the
+// lifetime of a single reinit cycle. They are created once (the first successful
+// reinit_gpu_resources() call) and destroyed only when this renderer itself is destroyed (DLL
+// unload path never calls that - see shutdown_hooks_only()'s own doc comment) - never on an
+// ordinary device-loss reinit. Only the DX12-specific objects (device, swap chain resources,
+// heaps, command lists/allocators, fence, and the ImGui_ImplDX12 backend, which is tied to the
+// device/queue) are torn down and rebuilt on every reinit; see release_gpu_resources() and
+// reinit_gpu_resources() below for exactly where that split lives. Before this fix,
+// release_gpu_resources() called ImGui::DestroyContext() on every reinit/device-loss cycle while
+// leaving the Win32 WndProc subclass installed - any input message arriving between that
+// DestroyContext() and the next successful reinit would reach win32_input.cpp's subclass, which
+// used to call ImGui::GetIO() against a destroyed context: a null-pointer dereference in a Release
+// build (IM_ASSERT is compiled out there). Finding C2 additionally means the subclass no longer
+// calls any ImGui function at all (see win32_input.hpp), which independently removes that crash
+// too, but the context/backend lifetime split above is kept regardless, per the review's own
+// instruction, since a destroyed-context GetIO() would still be a latent hazard for any future
+// code path that reads ImGui state off the window thread.
+//
+// Finding I3 (final whole-branch review): set_status() now logs only on an actual status
+// *transition* (never every frame), a failing reinit now backs off instead of retrying on every
+// single Present/on_before_present call (see kReinitRetryIntervalCalls), and the ImGui
+// context/Win32-backend/DX12-backend lifecycles are tracked via three independent flags
+// (imgui_context_initialized_/win32_backend_initialized_/dx12_backend_initialized_) so a failed
+// DX12-backend init cannot leak the Win32 backend's internal state (each is shut down
+// independently of the other's success/failure).
 #pragma once
 
 #include "render/input_toggle.hpp"
 #include "render/renderer.hpp"
 
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -74,6 +102,14 @@ public:
     // before=true and before=false handling; the new buffer count once before=false completes).
     unsigned int rtv_count_for_test() const { return rtv_count_; }
 
+    // Finding I3: how many consecutive handle_before_present() calls against the same, still-failing
+    // swap-chain pointer are skipped before the next reinit attempt - a frame-count-based backoff
+    // (not wall-clock: deterministic and host-testable without sleeping in a test) so a failing
+    // reinit does not retry on literally every single Present call. Exposed (not just a private
+    // constant) so tests/native/test_dx12_renderer.cpp can drive exactly this many simulated calls
+    // without hardcoding the number in two places.
+    static constexpr int kReinitRetryIntervalCalls = 60;
+
 protected:
     // ---- test seam: real D3D12/ImGui work, overridden by FakeDx12Renderer in tests ----
 
@@ -90,11 +126,23 @@ protected:
     // captured by the most recent on_create_swap_chain for this swap chain). Returns false (with
     // `why` set) on any failure. Called synchronously from handle_before_present() whenever the
     // swap-chain identity changes - never from a background thread.
+    //
+    // Finding C1: this is also where the ImGui context and its Win32 backend are (first-time only)
+    // created - via the private ensure_imgui_context_and_win32_backend() helper, guarded by
+    // imgui_context_initialized_/win32_backend_initialized_ so a later reinit does not recreate
+    // either. Everything else this method builds (device, heaps, back buffers, command
+    // allocators/list, fence, and the ImGui_ImplDX12 backend) is DX12-object-lifecycle state that
+    // *is* rebuilt on every reinit, by design - release_gpu_resources() below tears down exactly
+    // that same set, and nothing more, on every reinit/device-loss cycle.
     virtual bool reinit_gpu_resources(HWND hwnd, ID3D12CommandQueue* queue, IDXGISwapChain1* swap_chain,
                                        std::string& why);
 
-    // Releases every GPU/ImGui resource this renderer holds (idempotent). Called before a reinit
-    // and on device-removed.
+    // Releases every DX12-object-lifecycle resource this renderer holds, including the
+    // ImGui_ImplDX12 backend (tied to the device/queue being released) - idempotent. Called before
+    // a reinit and on device-removed. Finding C1: deliberately does NOT touch the ImGui context or
+    // its Win32 backend (ImGui_ImplWin32_Init/Shutdown, CreateContext/DestroyContext) - those live
+    // for the HWND's entire lifetime, torn down only by the destructor's
+    // shutdown_imgui_context_and_win32_backend() call, never here.
     virtual void release_gpu_resources();
 
     // Reads the current back-buffer width/height for `swap_chain`. Returns false if it could not
@@ -186,6 +234,44 @@ private:
     static void srv_free(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
                           D3D12_GPU_DESCRIPTOR_HANDLE gpu);
 
+    // Finding C1: creates the ImGui context and its Win32 backend exactly once (imgui_context_
+    // initialized_/win32_backend_initialized_ guard each independently - see Finding I3), setting
+    // io.IniFilename/io.LogFilename to nullptr right after CreateContext() (Finding I1: without
+    // this, ImGui writes imgui.ini/imgui.log into the game's own current working directory,
+    // violating this project's rule that all trainer data stays under
+    // %LOCALAPPDATA%\KCD2Trainer-V2). If the Win32 backend is already initialized for a *different*
+    // hwnd (a reinit bound to a new window - rare, but not impossible), that stale backend is shut
+    // down first via release_win32_backend_if_hwnd_changed(). Also (re-)installs the win32_input
+    // WndProc subclass for `hwnd` (idempotent if already installed for the same hwnd - see
+    // win32_input.cpp's own install_win32_input() contract). Returns false (with `why` set) only on
+    // an actual ImGui_ImplWin32_Init() failure; a failed win32_input subclass install is logged but
+    // not treated as fatal (same as before this fix - the renderer still draws, just without
+    // INSERT/ESC toggle or click-through gating for this window).
+    bool ensure_imgui_context_and_win32_backend(HWND hwnd, std::string& why);
+
+    // Shuts down the Win32 ImGui backend (if a different hwnd than the one it is currently bound to
+    // is requested) so ensure_imgui_context_and_win32_backend() can cleanly rebind it - idempotent,
+    // a no-op if the backend was never initialized or is already bound to `hwnd`.
+    void release_win32_backend_if_hwnd_changed(HWND hwnd);
+
+    // Finding C1: destroys the ImGui context and its Win32 backend - the two pieces of state
+    // release_gpu_resources() deliberately never touches. Called only from the destructor (real
+    // production code never reaches this otherwise: src/dll/trainer_entry.cpp's g_renderer is never
+    // deleted, and shutdown_hooks_only() - the explicit-unload path - never calls this either, for
+    // the same loader-lock-deadlock reason it never calls release_gpu_resources()).
+    void shutdown_imgui_context_and_win32_backend();
+
+    // Finding I4: true iff `swap_chain` is either the swap chain this renderer is currently bound
+    // to (current_swap_chain_), or - for an as-yet-unbound renderer (current_swap_chain_ == nullptr)
+    // - a swap chain this renderer has at least seen an on_create_swap_chain for (pending_swap_
+    // chains_). Used to filter handle_present()'s device-lost branch and handle_resize_buffers()
+    // entirely: a resize or present-failure callback on some other, unrelated swap chain (a second
+    // overlay, a D3D11 caller sharing the same hooked factory slot, or a foreign chain this renderer
+    // was never bound to) must not tear down or rebuild this renderer's own state. Only
+    // handle_before_present()'s own identity-change detection is allowed to rebind
+    // current_swap_chain_ to a new value.
+    bool is_bound_swap_chain(IDXGISwapChain* swap_chain) const;
+
     D3D12_CPU_DESCRIPTOR_HANDLE rtv_handle_for(UINT buffer_index) const;
     void wait_for_gpu_idle();
     // Blocks (bounded, same fence/event as wait_for_gpu_idle()) until the GPU has reached the
@@ -204,8 +290,20 @@ private:
     bool install_succeeded_ = false;
 
     IDXGISwapChain* current_swap_chain_ = nullptr;
+    // Finding C2 (small instance #4): populated by on_create_swap_chain (whatever thread creates a
+    // swap chain - not necessarily the Present thread) and read by handle_before_present()/
+    // is_bound_swap_chain() (the Present thread) - guarded by pending_swap_chains_mutex_. Swap-chain
+    // creation is rare, so a plain lock around every access is fine.
     std::unordered_map<void*, PendingSwapChain> pending_swap_chains_;
+    mutable std::mutex pending_swap_chains_mutex_;
     bool frame_submitted_this_call_ = false;
+
+    // Finding I3: frame-count-based backoff for a failing reinit, so handle_before_present() does
+    // not retry on literally every single Present call once a swap chain's reinit has failed.
+    // last_failed_swap_chain_ is deliberately a bare pointer used only for identity comparison
+    // (never dereferenced) - the same pattern current_swap_chain_ already uses.
+    IDXGISwapChain* last_failed_swap_chain_ = nullptr;
+    int calls_since_last_failed_reinit_ = 0;
 
     // ---- real GPU/ImGui state (never touched by FakeDx12Renderer's overrides) ----
     bool gpu_initialized_ = false;
@@ -226,7 +324,19 @@ private:
     // command allocator can be Reset() again (the value signaled by the submission that last used
     // it). Sized to buffer_count_ in reinit_gpu_resources(); 0 means "never submitted yet."
     std::vector<UINT64> frame_fence_values_;
-    bool imgui_initialized_ = false;
+    // Finding C1/I3: three independent lifecycle flags, each shut down only when it was actually
+    // set (never bundled into one "imgui_initialized_" flag the way this used to be) - see
+    // ensure_imgui_context_and_win32_backend()/release_gpu_resources()/
+    // shutdown_imgui_context_and_win32_backend(). dx12_backend_initialized_ guards
+    // ImGui_ImplDX12_Init/Shutdown (torn down and rebuilt every reinit, tied to the device/queue);
+    // imgui_context_initialized_/win32_backend_initialized_ guard ImGui::CreateContext/DestroyContext
+    // and ImGui_ImplWin32_Init/Shutdown respectively (created once, for the HWND's entire lifetime).
+    bool dx12_backend_initialized_ = false;
+    bool imgui_context_initialized_ = false;
+    bool win32_backend_initialized_ = false;
+    // Which hwnd the Win32 backend (and the win32_input subclass) is currently bound to, if any -
+    // lets ensure_imgui_context_and_win32_backend() detect a hwnd change across a reinit.
+    HWND imgui_backend_hwnd_ = nullptr;
 
     // Drives the WndProc subclass (src/render/win32_input.hpp) installed against hwnd_ once it is
     // known (reinit_gpu_resources(), right after ImGui_ImplWin32_Init succeeds). Owned here (not by

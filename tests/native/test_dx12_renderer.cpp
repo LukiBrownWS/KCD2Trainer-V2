@@ -76,6 +76,13 @@ public:
         recreate_why_ = std::move(why);
     }
 
+    // Finding I3: lets a test drive reinit_gpu_resources() failures on demand, without needing a
+    // real D3D12 object, to exercise handle_before_present()'s retry backoff.
+    void set_reinit_result(bool ok, std::string why) {
+        reinit_ok_ = ok;
+        reinit_why_ = std::move(why);
+    }
+
 protected:
     bool do_install(std::string& why) override {
         why = install_why_;
@@ -83,8 +90,12 @@ protected:
     }
     void do_remove() override {}
 
-    bool reinit_gpu_resources(HWND, ID3D12CommandQueue*, IDXGISwapChain1*, std::string&) override {
+    bool reinit_gpu_resources(HWND, ID3D12CommandQueue*, IDXGISwapChain1*, std::string& why) override {
         ++reinit_calls_;
+        if (!reinit_ok_) {
+            why = reinit_why_;
+            return false;
+        }
         return true;
     }
     void release_gpu_resources() override {}
@@ -136,6 +147,8 @@ private:
     bool desc_should_fail_ = false;
     bool recreate_ok_ = true;
     std::string recreate_why_;
+    bool reinit_ok_ = true;
+    std::string reinit_why_;
 };
 
 }  // namespace
@@ -280,4 +293,94 @@ TEST(dx12_renderer_resize_recreate_failure_sets_error_and_recovers_on_next_prese
     CHECK_EQ(r.reinit_calls_for_test(), reinit_before + 1);  // forced a fresh reinit, not a draw
                                                               // against corrupted leftover state
     CHECK(r.status() == RendererStatus::Active);  // the fresh reinit recovered cleanly
+}
+
+// ---- Finding I3: failed-reinit retry backoff -----------------------------------------------
+
+TEST(dx12_renderer_backs_off_failed_reinit_instead_of_retrying_every_present_call) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+
+    r.set_reinit_result(false, "simulated reinit failure");
+    r.simulate_present(1, S_OK);  // first attempt against this pointer: always tried immediately
+    CHECK_EQ(r.reinit_calls_for_test(), 1);
+    CHECK(r.status() == RendererStatus::Error);
+
+    // Many more Present calls against the SAME still-failing swap-chain pointer must not retry on
+    // every single one of them - only once kReinitRetryIntervalCalls calls have passed since the
+    // last attempt.
+    for (int i = 0; i < Dx12Renderer::kReinitRetryIntervalCalls - 1; ++i) {
+        r.simulate_present(1, S_OK);
+    }
+    CHECK_EQ(r.reinit_calls_for_test(), 1);  // still backing off
+
+    // Let the reinit succeed once the backoff window elapses, and confirm the retry actually
+    // happens (this is a retry, not a permanent stall).
+    r.set_reinit_result(true, "");
+    r.simulate_present(1, S_OK);  // the kReinitRetryIntervalCalls-th call since the failure
+    CHECK_EQ(r.reinit_calls_for_test(), 2);
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+TEST(dx12_renderer_does_not_back_off_a_brand_new_swap_chain_after_a_different_one_failed) {
+    // The backoff must be scoped to the exact failing pointer - a NEW swap chain (the game
+    // recreating its device) must always get an immediate first attempt, never delayed by some
+    // other, unrelated pointer's own backoff window.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.set_reinit_result(false, "simulated reinit failure for chain 1");
+    r.simulate_present(1, S_OK);
+    CHECK_EQ(r.reinit_calls_for_test(), 1);
+    CHECK(r.status() == RendererStatus::Error);
+
+    r.set_reinit_result(true, "");
+    r.simulate_create_swap_chain(2);
+    r.simulate_present(2, S_OK);  // a different pointer - must not be backed off
+    CHECK_EQ(r.reinit_calls_for_test(), 2);
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+// ---- Finding I4: on_present/on_resize_buffers filtered to the bound swap chain --------------
+
+TEST(dx12_renderer_ignores_resize_buffers_for_a_swap_chain_it_is_not_bound_to) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+    const unsigned int refs_before = r.held_buffer_refs_for_test();
+    const unsigned int rtv_before = r.rtv_count_for_test();
+
+    // ResizeBuffers(before=true) reported for an unrelated swap chain (id 99) this renderer was
+    // never bound (or pending-bound) to - must be ignored entirely, not tear down our own
+    // back-buffer references.
+    r.simulate_resize_buffers(99, /*before=*/true, 2, 1920, 1080);
+    CHECK_EQ(r.held_buffer_refs_for_test(), refs_before);
+    CHECK_EQ(r.rtv_count_for_test(), rtv_before);
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+TEST(dx12_renderer_present_failure_does_not_overwrite_an_unrelated_failed_reinit_reason) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+
+    // A second, unrelated swap chain (id 99) has its own before_present-triggered reinit fail -
+    // current_swap_chain_ is cleared and the specific failure reason is recorded.
+    r.set_reinit_result(false, "simulated reinit failure for an unrelated swap chain");
+    const HRESULT device_removed = static_cast<HRESULT>(0x887A0005);
+    r.simulate_present(99, device_removed);
+    CHECK(r.status() == RendererStatus::Error);
+    // Finding I4: handle_present()'s device-lost branch must be filtered to is_bound_swap_chain() -
+    // it must not run (and overwrite the reinit failure's own specific reason with a generic
+    // "device lost" one) for a swap chain this renderer is not bound or pending-bound to.
+    CHECK_EQ(r.unavailable_reason(), std::string("simulated reinit failure for an unrelated swap chain"));
 }

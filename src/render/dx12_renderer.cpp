@@ -23,6 +23,16 @@ std::string hresult_hex(HRESULT hr) {
     return buf;
 }
 
+// Finding I3: set_status() logs on a transition; this names each status for that log line.
+const char* status_name(RendererStatus status) {
+    switch (status) {
+        case RendererStatus::Active: return "Active";
+        case RendererStatus::Error: return "Error";
+        case RendererStatus::NotImplemented: return "NotImplemented";
+    }
+    return "Unknown";
+}
+
 }  // namespace
 
 Dx12Renderer* Dx12Renderer::s_active = nullptr;
@@ -46,7 +56,10 @@ Dx12Renderer::~Dx12Renderer() {
             kt::log::warn("Dx12Renderer: timed out after 2s waiting for in-flight dx12_hook "
                            "trampoline calls to drain before teardown; proceeding anyway");
         }
-        release_gpu_resources();  // renderer's own fence wait, then ImGui shutdown + DestroyContext
+        release_gpu_resources();  // renderer's own fence wait, DX12-object teardown, ImGui_ImplDX12_Shutdown
+        // Finding C1: the ImGui context and its Win32 backend outlive every reinit cycle - they are
+        // only ever torn down here, once, as this renderer itself is being destroyed.
+        shutdown_imgui_context_and_win32_backend();
         do_remove();              // kt::render::remove()
     }
     if (s_active == this) s_active = nullptr;
@@ -57,8 +70,21 @@ RendererStatus Dx12Renderer::status() const { return status_; }
 std::string Dx12Renderer::unavailable_reason() const { return unavailable_reason_; }
 
 void Dx12Renderer::set_status(RendererStatus status, std::string reason) {
+    // Finding I3: log only on an actual status *transition*, never every frame/call - handle_present()
+    // calls set_status(Active, ...) on every frame a draw actually happened, which would otherwise
+    // spam trainer.log at frame rate. A real transition (Active<->Error, NotImplemented->Error, etc.)
+    // is exactly what a tester following docs/MANUAL_SMOKE_TEST_STAGE2A.md needs visible in the log.
+    const RendererStatus previous = status_;
     status_ = status;
     unavailable_reason_ = (status == RendererStatus::Active) ? std::string() : std::move(reason);
+    if (status == previous) return;
+    const std::string transition =
+        std::string("Dx12Renderer: status ") + status_name(previous) + " -> " + status_name(status);
+    if (status == RendererStatus::Active) {
+        kt::log::info(transition);
+    } else {
+        kt::log::warn(transition + " - " + unavailable_reason_);
+    }
 }
 
 bool Dx12Renderer::try_install() {
@@ -133,7 +159,22 @@ void Dx12Renderer::trampoline_on_resize_buffers(IDXGISwapChain* swap_chain, bool
 
 void Dx12Renderer::handle_create_swap_chain(HWND hwnd, ID3D12CommandQueue* queue, IDXGISwapChain1* swap_chain) {
     if (!swap_chain) return;
+    // Finding C2 (small instance #4): whatever thread creates a swap chain inserts here; the
+    // Present thread reads it (handle_before_present()/is_bound_swap_chain()) - guard with a mutex.
+    std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
     pending_swap_chains_[reinterpret_cast<void*>(swap_chain)] = PendingSwapChain{hwnd, queue, swap_chain};
+}
+
+bool Dx12Renderer::is_bound_swap_chain(IDXGISwapChain* swap_chain) const {
+    // Finding I4: used to filter handle_present()'s device-lost branch and handle_resize_buffers()
+    // entirely to the swap chain this renderer is actually bound to (or, if not yet bound, one it
+    // has at least seen a matching on_create_swap_chain for) - never a swap chain belonging to some
+    // other, unrelated caller of the same hooked vtable slots.
+    if (!swap_chain) return false;
+    if (swap_chain == current_swap_chain_) return true;
+    if (current_swap_chain_ != nullptr) return false;
+    std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
+    return pending_swap_chains_.count(reinterpret_cast<void*>(swap_chain)) != 0;
 }
 
 void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
@@ -141,6 +182,18 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
     if (!swap_chain) return;
 
     if (swap_chain != current_swap_chain_) {
+        // Finding I3: frame-count-based backoff - if this exact swap-chain pointer already failed a
+        // reinit attempt recently, do not retry on literally every single Present call; wait until
+        // kReinitRetryIntervalCalls calls have passed since the last attempt. (Any OTHER swap-chain
+        // pointer - including a brand new one the game just created - is never subject to this
+        // backoff: it always gets an immediate first attempt, same as before this fix.)
+        if (swap_chain == last_failed_swap_chain_) {
+            if (++calls_since_last_failed_reinit_ < kReinitRetryIntervalCalls) {
+                return;
+            }
+            calls_since_last_failed_reinit_ = 0;
+        }
+
         // Covers both "the very first real Present we ever see" (current_swap_chain_ starts null)
         // and "the game recreated its device after a loss" (current_swap_chain_ was cleared by a
         // prior handle_present's device-removed branch). Run synchronously, right here, on this
@@ -148,21 +201,30 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         HWND hwnd = nullptr;
         ID3D12CommandQueue* queue = nullptr;
         IDXGISwapChain1* swap_chain1 = nullptr;
-        auto it = pending_swap_chains_.find(reinterpret_cast<void*>(swap_chain));
-        if (it != pending_swap_chains_.end()) {
-            hwnd = it->second.hwnd;
-            queue = it->second.queue;
-            swap_chain1 = it->second.swap_chain1;
+        {
+            // Finding C2 (small instance #4): the Present thread reads what some other thread may
+            // have inserted via handle_create_swap_chain() - guard with the same mutex.
+            std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
+            auto it = pending_swap_chains_.find(reinterpret_cast<void*>(swap_chain));
+            if (it != pending_swap_chains_.end()) {
+                hwnd = it->second.hwnd;
+                queue = it->second.queue;
+                swap_chain1 = it->second.swap_chain1;
+            }
         }
 
         release_gpu_resources();
         std::string why;
         if (!reinit_gpu_resources(hwnd, queue, swap_chain1, why)) {
             current_swap_chain_ = nullptr;
+            last_failed_swap_chain_ = swap_chain;
+            calls_since_last_failed_reinit_ = 0;
             set_status(RendererStatus::Error,
                        why.empty() ? "Dx12Renderer: failed to (re)initialize GPU/ImGui resources" : why);
             return;
         }
+        last_failed_swap_chain_ = nullptr;
+        calls_since_last_failed_reinit_ = 0;
         current_swap_chain_ = swap_chain;
         ++reinit_count_;
         frame_count_ = 0;  // proof-of-life label is "frames presented since last (re)init"
@@ -185,6 +247,11 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
 }
 
 void Dx12Renderer::handle_present(IDXGISwapChain* swap_chain, HRESULT hr) {
+    // Finding I4: a Present (successful or failed) reported for a swap chain this renderer is not
+    // bound to (and never pending-bound to, if not yet bound at all) must not touch our own state -
+    // e.g. a second overlay or a D3D11 caller sharing the same hooked vtable slots, or - before
+    // handle_before_present() ever rebinds us to it - some other chain's own Present.
+    if (!is_bound_swap_chain(swap_chain)) return;
     if (FAILED(hr)) {
         // Present failing at all - DXGI_ERROR_DEVICE_REMOVED/RESET/HUNG and friends - is this
         // renderer's only source of device-lost detection (it cannot be known before Present
@@ -206,6 +273,11 @@ void Dx12Renderer::handle_present(IDXGISwapChain* swap_chain, HRESULT hr) {
 
 void Dx12Renderer::handle_resize_buffers(IDXGISwapChain* swap_chain, bool before) {
     if (!swap_chain) return;
+    // Finding I4: same filtering as handle_present() above - a resize reported for a swap chain
+    // this renderer is not bound (or pending-bound) to must not release/rebuild our own back-buffer
+    // state, up to and including a cross-device GetBuffer()/CreateRenderTargetView() call against a
+    // foreign swap chain's buffers if that chain belongs to a different device.
+    if (!is_bound_swap_chain(swap_chain)) return;
 
     if (before) {
         // Must complete before the real, wrapped ResizeBuffers call runs (dx12_hook.cpp's
@@ -345,18 +417,11 @@ bool Dx12Renderer::reinit_gpu_resources(HWND hwnd, ID3D12CommandQueue* queue, ID
     // already reached, so the first draw_frame() for each index never waits before Reset()).
     frame_fence_values_.assign(buffer_count_, 0);
 
-    ImGui::CreateContext();
-    if (!ImGui_ImplWin32_Init(hwnd)) {
-        why = "Dx12Renderer: ImGui_ImplWin32_Init failed";
+    // Finding C1: the ImGui context and its Win32 backend are created once, for the HWND's entire
+    // lifetime - not torn down and recreated on every reinit the way they used to be. See this
+    // method's own doc comment in dx12_renderer.hpp.
+    if (!ensure_imgui_context_and_win32_backend(hwnd, why)) {
         return false;
-    }
-    // Subclass this hwnd's WndProc now that ImGui_ImplWin32 is live for it, so should_swallow()'s
-    // WantCaptureMouse/WantCaptureKeyboard reads are meaningful from the first message onward.
-    // Not fatal if it fails: the renderer still draws, just without INSERT/ESC toggle or
-    // click-through gating - logged, not treated as a reinit failure.
-    if (!kt::render::install_win32_input(hwnd, menu_toggle_)) {
-        kt::log::warn("Dx12Renderer: failed to install the WndProc input subclass - INSERT/ESC menu "
-                       "toggle and click-through gating will not function for this window");
     }
 
     ImGui_ImplDX12_InitInfo init_info{};
@@ -373,12 +438,79 @@ bool Dx12Renderer::reinit_gpu_resources(HWND hwnd, ID3D12CommandQueue* queue, ID
         why = "Dx12Renderer: ImGui_ImplDX12_Init failed";
         return false;
     }
-    imgui_initialized_ = true;
+    dx12_backend_initialized_ = true;
 
     queue_ = queue;  // borrowed - the hook's own contract: never Release()d by this class.
     hwnd_ = hwnd;
     gpu_initialized_ = true;
     return true;
+}
+
+void Dx12Renderer::release_win32_backend_if_hwnd_changed(HWND hwnd) {
+    if (!win32_backend_initialized_ || imgui_backend_hwnd_ == hwnd) return;
+    // A reinit bound to a different window than the one the Win32 backend/subclass are currently
+    // live for (rare, but not impossible - e.g. the game recreating its window along with its
+    // device) - shut the stale backend/subclass down first so ensure_imgui_context_and_win32_backend()
+    // can cleanly rebind to the new hwnd.
+    kt::render::remove_win32_input();
+    ImGui_ImplWin32_Shutdown();
+    win32_backend_initialized_ = false;
+    imgui_backend_hwnd_ = nullptr;
+}
+
+bool Dx12Renderer::ensure_imgui_context_and_win32_backend(HWND hwnd, std::string& why) {
+    // Finding C1: created exactly once, for the HWND's entire lifetime - never destroyed and
+    // recreated on an ordinary reinit (that used to be exactly what let win32_input.cpp's subclass
+    // call ImGui::GetIO() against a destroyed context between a release and the next reinit).
+    if (!imgui_context_initialized_) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        // Finding I1: ImGui's own defaults are relative to the game process's current working
+        // directory, which would write imgui.ini/imgui.log into the game's own install folder -
+        // this project's rule is that all trainer data stays under
+        // %LOCALAPPDATA%\KCD2Trainer-V2. This stage has no settings UI yet, so disabling
+        // persistence entirely is simplest/safest; Stage 2B can revisit if persisted window
+        // positions are ever wanted.
+        io.IniFilename = nullptr;
+        io.LogFilename = nullptr;
+        imgui_context_initialized_ = true;
+    }
+
+    release_win32_backend_if_hwnd_changed(hwnd);
+
+    if (!win32_backend_initialized_) {
+        if (!ImGui_ImplWin32_Init(hwnd)) {
+            why = "Dx12Renderer: ImGui_ImplWin32_Init failed";
+            return false;
+        }
+        win32_backend_initialized_ = true;
+        imgui_backend_hwnd_ = hwnd;
+    }
+
+    // (Re-)subclass this hwnd's WndProc now that ImGui_ImplWin32 is live for it - idempotent if
+    // already installed for this same hwnd (install_win32_input()'s own contract). Not fatal if it
+    // fails: the renderer still draws, just without INSERT/ESC toggle or click-through gating for
+    // this window - logged, not treated as a reinit failure.
+    if (!kt::render::install_win32_input(hwnd, menu_toggle_)) {
+        kt::log::warn("Dx12Renderer: failed to install the WndProc input subclass - INSERT/ESC menu "
+                       "toggle and click-through gating will not function for this window");
+    }
+    return true;
+}
+
+void Dx12Renderer::shutdown_imgui_context_and_win32_backend() {
+    // Finding C1: the counterpart to ensure_imgui_context_and_win32_backend() - called only from
+    // the destructor (see that call site's own comment for why production code never reaches this
+    // via any other path).
+    if (win32_backend_initialized_) {
+        ImGui_ImplWin32_Shutdown();
+        win32_backend_initialized_ = false;
+        imgui_backend_hwnd_ = nullptr;
+    }
+    if (imgui_context_initialized_) {
+        if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
+        imgui_context_initialized_ = false;
+    }
 }
 
 void Dx12Renderer::wait_for_gpu_idle() {
@@ -410,12 +542,15 @@ void Dx12Renderer::release_gpu_resources() {
 
     wait_for_gpu_idle();
 
-    if (imgui_initialized_) {
+    // Finding C1: ImGui_ImplDX12 is tied to the device/queue being released below, so it is torn
+    // down on every reinit/device-loss cycle, same as before this fix - but the ImGui context and
+    // its Win32 backend (ImGui_ImplWin32_Init/Shutdown, CreateContext/DestroyContext) are
+    // deliberately NOT touched here anymore; they live for the HWND's entire lifetime (see
+    // shutdown_imgui_context_and_win32_backend(), called only from the destructor).
+    if (dx12_backend_initialized_) {
         ImGui_ImplDX12_Shutdown();
-        ImGui_ImplWin32_Shutdown();
-        imgui_initialized_ = false;
+        dx12_backend_initialized_ = false;
     }
-    if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
 
     if (fence_event_) {
         CloseHandle(fence_event_);
@@ -665,6 +800,12 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
     ID3D12DescriptorHeap* heaps[] = {srv_heap_};
     command_list_->SetDescriptorHeaps(1, heaps);
 
+    // Finding C2: replay every raw Win32 message the window thread queued since the last frame
+    // through ImGui_ImplWin32_WndProcHandler() here, on the Present thread, immediately before
+    // NewFrame() - this is the only place ImGui_ImplWin32_WndProcHandler() is ever called now; the
+    // window-thread subclass (win32_input.cpp) never calls it directly anymore.
+    kt::render::drain_input_queue_for_imgui();
+
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
@@ -675,6 +816,12 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
         kt::render::draw_proof_of_life(frame_count_, status_);
     }
     ImGui::Render();
+    // Finding C2: publish this frame's want-capture flags for the window thread's should_swallow()
+    // to read via atomics, instead of that thread ever reading ImGui::GetIO() itself.
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        kt::render::publish_want_capture_flags(io.WantCaptureMouse, io.WantCaptureKeyboard);
+    }
     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), command_list_);
 
     D3D12_RESOURCE_BARRIER to_present{};
