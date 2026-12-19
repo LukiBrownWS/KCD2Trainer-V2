@@ -9,6 +9,10 @@ endif()
 
 set(KT_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 
+if(WIN32)
+  add_compile_definitions(KT_VERSION="${PROJECT_VERSION}" KT_VERSION_W=L"${PROJECT_VERSION}")
+endif()
+
 # ---------------- portable core (unit tested natively) ----------------
 set(KT_V2_PORTABLE_SOURCES
   src/core/log.cpp
@@ -20,7 +24,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/injector/install_check.cpp
 )
 if(WIN32)
-  list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp)
+  list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp src/loader/loader_paths.cpp)
 endif()
 add_library(kt_v2_portable STATIC ${KT_V2_PORTABLE_SOURCES})
 target_include_directories(kt_v2_portable PUBLIC src)
@@ -33,4 +37,14 @@ target_include_directories(kt_v2_native_tests PRIVATE tests/native)
 if(WIN32)
   target_compile_definitions(kt_v2_native_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_libraries(kt_v2_native_tests PRIVATE shell32 ole32)
+endif()
+
+# ---------------- loader executable ----------------
+if(WIN32)
+  add_executable(KCD2TrainerV2Loader WIN32 src/loader/main.cpp src/injector/injector.cpp)
+  set_target_properties(KCD2TrainerV2Loader PROPERTIES OUTPUT_NAME "KCD2Trainer-V2")
+  target_include_directories(KCD2TrainerV2Loader PRIVATE src)
+  target_compile_definitions(KCD2TrainerV2Loader PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_options(KCD2TrainerV2Loader PRIVATE -municode)
+  target_link_libraries(KCD2TrainerV2Loader PRIVATE kt_v2_portable shell32 ole32 advapi32 user32)
 endif()
