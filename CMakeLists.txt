@@ -17,6 +17,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/engine/pattern.cpp
   src/engine/rtti.cpp
   src/engine/genv.cpp
+  src/injector/install_check.cpp
 )
 if(WIN32)
   list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp)
