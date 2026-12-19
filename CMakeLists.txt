@@ -61,7 +61,8 @@ endif()
 
 # ---------------- D3D12/DXGI vtable hook + Dx12Renderer (Stage 2A renderer core) ----------------
 if(WIN32)
-  set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp src/render/dx12_renderer.cpp src/render/win32_input.cpp)
+  set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp src/render/dx12_renderer.cpp src/render/win32_input.cpp
+    src/render/liveness_diagnostic.cpp)
   add_library(kt_v2_render STATIC ${KT_V2_RENDER_SOURCES})
   target_include_directories(kt_v2_render PUBLIC src)
   target_compile_definitions(kt_v2_render PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -103,5 +104,7 @@ if(WIN32)
   target_include_directories(KCD2TrainerV2 PRIVATE src)
   target_compile_definitions(KCD2TrainerV2 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_options(KCD2TrainerV2 PRIVATE ${KT_V2_WIN_LINK})
-  target_link_libraries(KCD2TrainerV2 PRIVATE kt_v2_portable shell32 ole32)
+  # kt_v2_render (Task 7): trainer_entry.cpp now constructs a real Dx12Renderer and calls
+  # kt::render::start_liveness_diagnostic(), replacing Stage 1's NullRenderer.
+  target_link_libraries(KCD2TrainerV2 PRIVATE kt_v2_portable kt_v2_render shell32 ole32)
 endif()
