@@ -153,6 +153,7 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         }
         current_swap_chain_ = swap_chain;
         ++reinit_count_;
+        frame_count_ = 0;  // proof-of-life label is "frames presented since last (re)init"
         // Seed the resize-tracking counters from the same seam handle_resize_buffers() uses to
         // verify a resize - keeps "how many back-buffer refs/RTVs are currently valid" accurate
         // from the very first reinit, not only after the first resize.
