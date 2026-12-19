@@ -13,7 +13,14 @@ set(KT_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 set(KT_V2_PORTABLE_SOURCES
   src/core/log.cpp
   src/core/paths.cpp
+  src/engine/pe_image.cpp
+  src/engine/pattern.cpp
+  src/engine/rtti.cpp
+  src/engine/genv.cpp
 )
+if(WIN32)
+  list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp)
+endif()
 add_library(kt_v2_portable STATIC ${KT_V2_PORTABLE_SOURCES})
 target_include_directories(kt_v2_portable PUBLIC src)
 
