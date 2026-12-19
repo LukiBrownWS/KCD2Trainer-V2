@@ -30,6 +30,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/injector/install_check.cpp
   src/features/registry.cpp
   src/dll/attach_summary.cpp
+  src/render/input_toggle.cpp
 )
 if(WIN32)
   list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp src/loader/loader_paths.cpp)
