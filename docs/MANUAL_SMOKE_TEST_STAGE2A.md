@@ -1,0 +1,232 @@
+# Manual real-game test procedure — Stage 2A (D3D12 renderer core)
+
+**Status: procedure only, not yet run.** Writing this document is Task 10 Step 1 of the
+Stage 2A plan. Running it (Task 10 Step 2) is reserved for a human tester with a real
+Kingdom Come: Deliverance II install — no automated agent can launch and interact with the
+game. Per this project's standing rule ("no feature is described as working in game unless
+it was actually tested there"), nothing in this file is a claim that any Stage 2A feature
+works in the real game. The results of actually running this procedure belong in a separate
+report, not in this file.
+
+## Rules for the tester
+
+- **Never mark an item "Pass" without having actually performed that exact step and observed
+  the exact result it asks for.** A plausible guess is not a pass.
+- If a step cannot be attempted at all (missing hardware, game version lacks a trigger for a
+  condition, time constraints, etc.), record it as **"Could not test: <reason>"** — never as
+  Pass and never as Fail. This is a first-class, expected outcome for some items (e.g. you may
+  not be able to force a real device-removed/reset event at will).
+- For every item, write down what you actually observed (the log line that appeared, the
+  number you saw, what the screen showed), not just a checkbox. Quote log lines verbatim where
+  the step asks for a log line.
+- If something crashes or behaves unexpectedly, keep going with the remaining items where
+  possible (restart the game/trainer first if needed), and record the crash as its own finding
+  with as much detail as you can capture (last few `trainer.log` lines, whether the game or the
+  trainer process died, any Windows Error Reporting dialog text).
+- Record the build commit hash, the game's version/build, and the Windows version you tested
+  on at the top of your results, since these results are specific to that combination.
+
+## 0. Build and deploy (baseline, from `docs/MANUAL_SMOKE_TEST.md`)
+
+This reuses the existing project procedure for building and placing the trainer next to a
+running game; it is not repeated in full detail here.
+
+1. Build: `cmake -S . -B build -G Ninja && ninja -C build` (MSYS2 UCRT64 shell).
+2. Copy `build/KCD2Trainer-V2.exe` and `build/KCD2Trainer-V2.dll` into one folder.
+3. Start `KCD2Trainer-V2.exe`, then start Kingdom Come: Deliverance II (Steam, GOG or Game
+   Pass; any install location).
+4. Confirm the tray icon reaches "Trainer loaded." as in the baseline procedure.
+5. Keep `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` open (e.g. `Get-Content -Wait` /
+   `tail -f`) for the duration of the test — most of the steps below are checked against it.
+
+Record: Pass / Fail / Could not test, plus the actual tray-icon sequence observed.
+
+## 1. Startup install retry/success line
+
+Task 7 added a bounded install retry loop around `Dx12Renderer::try_install()` in
+`src/dll/trainer_entry.cpp`.
+
+- On success, look for (attempt number will vary, typically `1`):
+  ```
+  Dx12Renderer: try_install() succeeded on attempt <N>
+  ```
+  (exact source: `log::info("Dx12Renderer: try_install() succeeded on attempt " + std::to_string(attempt));`)
+- If every attempt is exhausted, look for instead:
+  ```
+  Dx12Renderer: try_install() failed after <N> attempts - <unavailable_reason>
+  ```
+  (exact source: `log::warn("Dx12Renderer: try_install() failed after " + std::to_string(kInstallAttempts) + " attempts - " + g_renderer->unavailable_reason());`)
+
+**Record which of the two actually appeared, with the exact line (including the attempt
+number and, in the failure case, the reason text), not an assumption that the success line
+appeared.**
+
+Pass/Fail/Could not test — actual line observed:
+
+## 2. Cross-instance liveness diagnostic (ten seconds after install)
+
+Task 7's read-only background diagnostic (`src/render/liveness_diagnostic.cpp`) logs exactly
+once, ~10 seconds after a successful `try_install()`, one of two outcomes. **Do not assume
+the optimistic outcome — record whichever one actually printed.**
+
+- Vtable-sharing hypothesis held (a second, independent, non-dummy SwapChain was observed):
+  ```
+  liveness diagnostic: independent SwapChain observed within 10s - vtable-sharing hypothesis held for this build/driver
+  ```
+- Vtable-sharing hypothesis did not hold for this build/driver (no independent SwapChain seen):
+  ```
+  liveness diagnostic: no independent SwapChain observed after 10s - hook is installed but has not intercepted the real game; vtable sharing may not hold for this build/driver
+  ```
+
+(Both strings are built with `std::snprintf` from the literal templates in
+`liveness_diagnostic.cpp`'s `run_diagnostic`; `%llds` is replaced by the delay in seconds,
+which Task 7 calls with 10.)
+
+**Record the exact line that appeared.** If the first outcome appeared, the proof-of-life
+window in step 3 should be expected to actually render over the game (it depends on the hook
+having intercepted the real swap chain). If the second outcome appeared, say so plainly and
+expect step 3 to likely fail or show nothing — do not paper over that by skipping to step 3
+and reporting it as a pass anyway.
+
+Pass/Fail/Could not test — actual line observed:
+
+## 3. INSERT opens the proof-of-life window, frame count increases
+
+1. In-game, press `INSERT`.
+2. Confirm an ImGui window titled **"KCD2Trainer-V2 - Stage 2A"** is drawn on top of the
+   actual rendered game frame (not a separate black/blank window, not absent).
+3. Confirm it shows a line `D3D12 renderer: Active` (source: `src/render/proof_of_life.cpp`,
+   `draw_proof_of_life`). If it instead shows `NotImplemented` or `Error`, record that exactly
+   — that is a real, reportable outcome, not a step to silently retry until it says `Active`.
+4. Confirm the line `Frames presented since last (re)init: <N>` shows a non-zero value that
+   visibly increases (watch it for a couple of seconds; it should count up every frame).
+
+Record: window title seen, status text seen, frame-count behavior (did it increase, stay at
+0, not appear at all) — Pass/Fail/Could not test.
+
+## 4. Mouse-look capture while menu open, release on close (INSERT and ESC, separately)
+
+Run this as **two separate runs** — once closing with INSERT again, once closing with ESC —
+since the brief calls these out as distinct cases to verify independently.
+
+### 4a. Close via INSERT
+1. Press `INSERT` to open the menu.
+2. Confirm mouse-look (camera turning via mouse movement) is captured by the menu, i.e.
+   moving the mouse over the game view no longer turns the camera while a widget area would
+   otherwise consume it (see step 5 for the nuance here).
+3. Press `INSERT` again to close the menu.
+4. Confirm mouse-look returns to the game **immediately** — no delay, no need to click into
+   the game window first.
+
+### 4b. Close via ESC
+1. Press `INSERT` to open the menu.
+2. Press `ESC` to close it.
+3. Confirm mouse-look returns to the game immediately, same as 4a.
+
+Record for each of 4a and 4b separately: Pass/Fail/Could not test, with what was actually
+observed (any input lag, any case where the camera stayed captured, any crash).
+
+## 5. `WantCaptureMouse` passthrough without closing the menu
+
+This checks Task 6's per-message gating specifically (the menu stays open, only the capture
+state changes based on cursor position):
+
+1. Press `INSERT` to open the menu.
+2. Move the mouse so the cursor is over an ImGui widget/window — confirm mouse movement does
+   not turn the camera (ImGui has capture).
+3. Without closing the menu, move the mouse off of any ImGui widget, onto the bare game view
+   (menu still open on screen).
+4. Confirm camera look resumes **immediately**, while the menu is still visibly open — this
+   should not require closing the menu first.
+5. Move back onto a widget and confirm capture returns.
+
+Record: Pass/Fail/Could not test, with the actual behavior observed at each transition.
+
+## 6. Resize/maximize while menu open
+
+1. With the menu open (`INSERT`), resize the game window (if windowed) or toggle
+   maximize/restore.
+2. Confirm no crash during the resize.
+3. Confirm the game continues rendering afterward, and the proof-of-life window (if still
+   toggled open) continues to update/draw correctly at the new size (no stretched, torn, or
+   stale-looking frame).
+4. Check `trainer.log` for any error/warn lines logged during or after the resize.
+
+Record: Pass/Fail/Could not test, with the exact log output (if any) and any visual artifact
+observed.
+
+## 7. Alt-Tab out and back while menu open
+
+1. With the menu open, Alt-Tab out of the game, wait a few seconds, Alt-Tab back in.
+2. Confirm no crash.
+3. If (and only if) the game actually reports a device-removed/reset event — this may not be
+   reliably reproducible by Alt-Tab alone on every system, so treat "nothing happened" as a
+   legitimate, recordable outcome rather than something to force — confirm `trainer.log` shows
+   a reinit, and confirm the proof-of-life window reappears and is functional (updating frame
+   count, `Active` status) afterward, rather than staying in `Error`.
+4. If no device-loss event occurred, record that explicitly (e.g. "Could not test the
+   reinit-after-device-loss path: Alt-Tab did not trigger a device-removed/reset event on this
+   system/driver").
+
+Record: Pass/Fail/Could not test for the no-crash check, and separately for the
+reinit-after-device-loss check (these are two distinct things — do not collapse them into one
+verdict).
+
+## 8. Extended toggle soak — GPU memory growth
+
+1. Open Task Manager (Details tab, add "Dedicated GPU memory" / "GPU memory" column for the
+   game's process) or an equivalent GPU memory monitor.
+2. Over several minutes, repeatedly toggle the menu open and closed (`INSERT`/`ESC`) at a
+   comfortable pace while watching GPU memory usage for the game's process.
+3. Confirm GPU memory usage does not show sustained, unexplained growth over the toggle cycles
+   (some fluctuation from normal game activity is expected and not a failure by itself — look
+   for a trend that keeps climbing specifically correlated with toggling, not just engine
+   noise).
+
+Record: Pass/Fail/Could not test, with the actual duration tested, number of toggles
+(approximate), and the memory numbers/trend observed (e.g. "stable around X MB over Y
+minutes / N toggles" or "grew from X MB to Y MB over N toggles").
+
+## 9. Normal game close while trainer is injected
+
+1. With the trainer injected and the game running normally (menu open or closed, either is
+   fine — note which), close the game through its own normal exit (in-game quit to desktop, or
+   closing its window), **not** by killing the trainer process or forcing an unload.
+2. Confirm no crash (no Windows Error Reporting dialog, no hang).
+3. Check `trainer.log`'s final lines. A normal game close is process termination, which is a
+   `DLL_PROCESS_DETACH` call with a non-null `lpvReserved` (per the comment in
+   `src/dll/entry.cpp`: "the process itself is terminating... the full teardown is skipped
+   entirely; this branch only logs"). The expected final line in that case is:
+   ```
+   KCD2Trainer-V2 detaching: process terminating, skipping explicit teardown
+   ```
+   (exact source: `kt::log::info("KCD2Trainer-V2 detaching: process terminating, skipping explicit teardown");` in `src/dll/entry.cpp`'s `DLL_PROCESS_DETACH` branch.)
+
+   Note: this project's `UnloadTrainerHooksOnly()` path (explicit `FreeLibrary`, not a game
+   close) logs a *different* line — `KCD2Trainer-V2 detaching: hooks removed; GPU/ImGui state
+   intentionally not released` — but nothing in this project calls `FreeLibrary` on this DLL
+   today, so a normal game close should produce the process-terminating line above, not this
+   one. **If the other line appears instead, record that discrepancy explicitly** — it would
+   mean the close path taken was not what this document expected.
+
+Record: Pass/Fail/Could not test, plus the exact last few `trainer.log` lines captured at
+close.
+
+## Summary table (fill in after running)
+
+| # | Item | Result | Actual observation |
+|---|------|--------|---------------------|
+| 0 | Build/deploy baseline | | |
+| 1 | Install retry/success line | | |
+| 2 | Liveness diagnostic outcome | | |
+| 3 | INSERT opens window, frame count increases | | |
+| 4a | Mouse-look capture/release via INSERT | | |
+| 4b | Mouse-look capture/release via ESC | | |
+| 5 | WantCaptureMouse passthrough without closing menu | | |
+| 6 | Resize/maximize while menu open | | |
+| 7a | Alt-Tab: no crash | | |
+| 7b | Alt-Tab: reinit-after-device-loss | | |
+| 8 | Extended toggle soak / GPU memory | | |
+| 9 | Normal game close | | |
+
+Build/commit tested: _____  Game version: _____  Windows version: _____  Date: _____
