@@ -1,6 +1,7 @@
 #include "render/dx12_renderer.hpp"
 
 #include "render/dx12_hook.hpp"
+#include "render/proof_of_life.hpp"
 #include "render/win32_input.hpp"
 
 #include "core/log.hpp"
@@ -654,9 +655,12 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
-    // No widgets yet - building the actual overlay UI is Task 8's job. This task's scope is the
-    // plumbing: proving a frame reaches the back buffer at all (Task 10's real-game run), not what
-    // it draws.
+    // Drawn here, inside draw_frame() (i.e. inside handle_before_present()), not after the real
+    // Present call: anything drawn after Present lands in the next back buffer and is overwritten
+    // by the game's own next frame, so it would never be visible.
+    if (menu_toggle_.is_open()) {
+        kt::render::draw_proof_of_life(frame_count_, status_);
+    }
     ImGui::Render();
     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), command_list_);
 
