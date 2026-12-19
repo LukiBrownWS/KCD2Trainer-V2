@@ -9,7 +9,10 @@ cd "$(dirname "$0")/.."
 
 EXE="build/KCD2Trainer-V2.exe"
 DLL="build/KCD2Trainer-V2.dll"
-FORBIDDEN='libgcc_s|libstdc\+\+|libwinpthread'
+# libssp/libatomic/libquadmath are not currently pulled in by anything this project links, but
+# -static would already statically link them too if they ever were; listed here as well so the
+# check still catches it if that ever stops being true.
+FORBIDDEN='libgcc_s|libstdc\+\+|libwinpthread|libssp|libatomic|libquadmath'
 
 fail=0
 for bin in "$EXE" "$DLL"; do
