@@ -65,4 +65,14 @@ if(WIN32)
   target_compile_definitions(KCD2TrainerV2 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_options(KCD2TrainerV2 PRIVATE ${KT_V2_WIN_LINK})
   target_link_libraries(KCD2TrainerV2 PRIVATE kt_v2_portable shell32 ole32)
+
+  # ---------------- ImGui 1.91.9 (vendored, Stage 2A renderer) ----------------
+  set(KT_V2_IMGUI_DIR ${KT_ROOT}/third_party/imgui)
+  add_library(kt_v2_imgui STATIC
+    ${KT_V2_IMGUI_DIR}/imgui.cpp ${KT_V2_IMGUI_DIR}/imgui_draw.cpp
+    ${KT_V2_IMGUI_DIR}/imgui_tables.cpp ${KT_V2_IMGUI_DIR}/imgui_widgets.cpp
+    ${KT_V2_IMGUI_DIR}/backends/imgui_impl_win32.cpp ${KT_V2_IMGUI_DIR}/backends/imgui_impl_dx12.cpp)
+  target_include_directories(kt_v2_imgui PUBLIC ${KT_V2_IMGUI_DIR} ${KT_V2_IMGUI_DIR}/backends)
+  target_compile_definitions(kt_v2_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+  target_link_options(kt_v2_imgui PRIVATE ${KT_V2_WIN_LINK})
 endif()
