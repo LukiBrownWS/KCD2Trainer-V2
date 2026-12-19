@@ -45,8 +45,10 @@ if(WIN32)
   target_compile_definitions(kt_v2_render PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   # dxguid provides the IID_* GUID storage (IID_ID3D12Device, IID_IDXGIFactory4, ...) that
   # DEFINE_GUID only declares extern on this (non-MSVC) toolchain - needed in addition to the
-  # brief's own d3d12/dxgi for dx12_hook.cpp to link.
-  target_link_libraries(kt_v2_render PUBLIC d3d12 dxgi dxguid)
+  # brief's own d3d12/dxgi for dx12_hook.cpp to link. kt_v2_portable provides kt::log, used for
+  # this module's own chain-safety/rollback diagnostics instead of stderr (invisible once this
+  # code is running inside the injected game process).
+  target_link_libraries(kt_v2_render PUBLIC d3d12 dxgi dxguid kt_v2_portable)
   target_link_options(kt_v2_render PRIVATE ${KT_V2_WIN_LINK})
 endif()
 

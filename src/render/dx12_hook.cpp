@@ -1,20 +1,23 @@
 #include "render/dx12_hook.hpp"
 
+#include "core/log.hpp"
+
 #include <atomic>
 #include <cstdio>
-
-// This module does not depend on kt::core::log (see dx12_hook.hpp: "consumes nothing from
-// earlier tasks") so it logs chain-safety refusals with a plain stderr write instead.
-namespace {
-void log_warn(const char* msg) { std::fprintf(stderr, "[kt::render::dx12_hook] %s\n", msg); }
-}  // namespace
 
 namespace kt::render {
 
 namespace {
 
-// ---- low-level vtable patch primitive, shared by the public patch_slot() and install()'s own
-// failure-detecting variant ----------------------------------------------------------------
+std::string to_hex(std::uintptr_t v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(v));
+    return buf;
+}
+
+// ---- low-level vtable patch primitives --------------------------------------------------------
+// Unconditional exchange: used by install()'s own patching (there is no "expected previous value"
+// at install time - whatever is there, chained-in overlay or not, becomes `original`).
 bool virtual_protect_patch(std::uintptr_t* slot_ptr, std::uintptr_t new_value, std::uintptr_t& original) {
     DWORD old_protect = 0;
     if (!VirtualProtect(slot_ptr, sizeof(*slot_ptr), PAGE_READWRITE, &old_protect)) return false;
@@ -22,6 +25,26 @@ bool virtual_protect_patch(std::uintptr_t* slot_ptr, std::uintptr_t new_value, s
         reinterpret_cast<volatile LONG64*>(slot_ptr), static_cast<LONG64>(new_value)));
     DWORD tmp = 0;
     VirtualProtect(slot_ptr, sizeof(*slot_ptr), old_protect, &tmp);
+    FlushInstructionCache(GetCurrentProcess(), slot_ptr, sizeof(*slot_ptr));
+    return true;
+}
+
+// Atomic compare-and-swap: used by restore_slot_if_ours, so "is the live slot still ours" and
+// "restore it" happen as one indivisible step - a separate read-then-write would race against
+// another module chaining on top of us between the two.
+bool compare_and_swap_slot(std::uintptr_t* slot_ptr, std::uintptr_t expected, std::uintptr_t new_value,
+                            std::uintptr_t& observed) {
+    DWORD old_protect = 0;
+    if (!VirtualProtect(slot_ptr, sizeof(*slot_ptr), PAGE_READWRITE, &old_protect)) {
+        observed = *slot_ptr;
+        return false;
+    }
+    const auto prev = static_cast<std::uintptr_t>(InterlockedCompareExchange64(
+        reinterpret_cast<volatile LONG64*>(slot_ptr), static_cast<LONG64>(new_value), static_cast<LONG64>(expected)));
+    DWORD tmp = 0;
+    VirtualProtect(slot_ptr, sizeof(*slot_ptr), old_protect, &tmp);
+    observed = prev;
+    if (prev != expected) return false;  // someone else owns this slot now; left untouched
     FlushInstructionCache(GetCurrentProcess(), slot_ptr, sizeof(*slot_ptr));
     return true;
 }
@@ -36,6 +59,17 @@ std::atomic<bool> g_shutting_down{false};
 std::atomic<long> g_in_flight{0};
 std::atomic<bool> g_saw_independent_instance{false};
 
+// Set only once install() has fully finished (self-test passed, dummy objects destroyed). Until
+// then every trampoline is a pure, silent passthrough to its captured original - this is what
+// lets the self-test exercise the trampolines on the dummy objects without ever risking a call
+// into the real `callbacks`, with no pointer-identity bookkeeping involved (see dx12_hook.hpp).
+std::atomic<bool> g_armed{false};
+
+// Unconditionally bumped by every trampoline, on every call, regardless of `armed`. install()'s
+// self-test resets this to 0 immediately before each of its two self-test calls and checks it is
+// nonzero immediately after, to confirm the trampoline it just patched was actually entered.
+std::atomic<std::uint64_t> g_hit_counter{0};
+
 HookCallbacks g_callbacks{};
 std::vector<PatchedSlot> g_patched_slots;
 
@@ -43,29 +77,6 @@ std::atomic<std::uintptr_t> g_orig_create_swap_chain{0};
 std::atomic<std::uintptr_t> g_orig_present{0};
 std::atomic<std::uintptr_t> g_orig_present1{0};
 std::atomic<std::uintptr_t> g_orig_resize_buffers{0};
-
-// Identity of the throwaway objects created by install(), kept (as plain integers, never
-// dereferenced after the objects are destroyed) so later trampoline calls can tell a real,
-// independent instance apart from the dummy that was only ever used to read/patch the vtable.
-std::atomic<std::uintptr_t> g_dummy_factory_ptr{0};
-std::atomic<std::uintptr_t> g_dummy_swap_chain1_ptr{0};
-std::atomic<std::uintptr_t> g_dummy_swap_chain2_ptr{0};
-
-// Set by the trampolines themselves, read back by install()'s self-test right after it
-// deliberately re-enters them on the dummy objects. Distinct from g_saw_independent_instance,
-// which is reserved for a *non-dummy* instance (see dx12_hook.hpp).
-std::atomic<bool> g_self_test_create_seen{false};
-std::atomic<bool> g_self_test_present_seen{false};
-
-bool is_known_dummy_factory(const void* p) {
-    return p != nullptr && reinterpret_cast<std::uintptr_t>(p) == g_dummy_factory_ptr.load(std::memory_order_acquire);
-}
-bool is_known_dummy_swap_chain(const void* p) {
-    if (!p) return false;
-    const auto v = reinterpret_cast<std::uintptr_t>(p);
-    return v == g_dummy_swap_chain1_ptr.load(std::memory_order_acquire) ||
-           v == g_dummy_swap_chain2_ptr.load(std::memory_order_acquire);
-}
 
 struct InFlightGuard {
     InFlightGuard() { g_in_flight.fetch_add(1, std::memory_order_acq_rel); }
@@ -87,6 +98,7 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_trampoline(
     const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen_desc, IDXGIOutput* restrict_to_output,
     IDXGISwapChain1** swap_chain) {
     InFlightGuard guard;
+    g_hit_counter.fetch_add(1, std::memory_order_acq_rel);
     auto* original = reinterpret_cast<CreateSwapChainForHwndFn>(g_orig_create_swap_chain.load(std::memory_order_acquire));
     if (g_shutting_down.load(std::memory_order_acquire)) {
         return original ? original(self, device, hwnd, desc, fullscreen_desc, restrict_to_output, swap_chain)
@@ -94,19 +106,17 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_trampoline(
     }
     HRESULT hr = original ? original(self, device, hwnd, desc, fullscreen_desc, restrict_to_output, swap_chain)
                            : E_UNEXPECTED;
-    if (is_known_dummy_factory(self)) {
-        // install()'s own self-test re-entering the just-patched slot on the dummy factory: prove
-        // the mechanics work without claiming this proves anything about the game's real objects.
-        g_self_test_create_seen.store(true, std::memory_order_release);
-        return hr;
-    }
-    if (SUCCEEDED(hr) && swap_chain && *swap_chain) {
-        g_saw_independent_instance.store(true, std::memory_order_release);
-        if (g_callbacks.on_create_swap_chain) {
-            // DXGI/D3D12 contract: for a D3D12 swap chain, CreateSwapChainForHwnd's pDevice
-            // parameter *is* the ID3D12CommandQueue the swap chain is bound to - not inferred.
-            auto* queue = reinterpret_cast<ID3D12CommandQueue*>(device);
-            g_callbacks.on_create_swap_chain(hwnd, queue, *swap_chain);
+    if (g_armed.load(std::memory_order_acquire) && SUCCEEDED(hr) && swap_chain && *swap_chain && device) {
+        // The same hooked factory slot also serves D3D11 swap-chain creation elsewhere in the
+        // process, whose pDevice is not a command queue at all - confirm it really is one before
+        // treating it as such, instead of blindly reinterpret_cast-ing. This QueryInterface hands
+        // back a new (AddRef'd) reference; released right after the callback returns, so the
+        // callback receives the same kind of non-owning, borrowed pointer it always did.
+        ID3D12CommandQueue* queue = nullptr;
+        if (SUCCEEDED(device->QueryInterface(IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue))) && queue) {
+            g_saw_independent_instance.store(true, std::memory_order_release);
+            if (g_callbacks.on_create_swap_chain) g_callbacks.on_create_swap_chain(hwnd, queue, *swap_chain);
+            queue->Release();
         }
     }
     return hr;
@@ -114,49 +124,59 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_trampoline(
 
 HRESULT STDMETHODCALLTYPE present_trampoline(IDXGISwapChain* self, UINT sync_interval, UINT flags) {
     InFlightGuard guard;
+    g_hit_counter.fetch_add(1, std::memory_order_acq_rel);
     auto* original = reinterpret_cast<PresentFn>(g_orig_present.load(std::memory_order_acquire));
     if (g_shutting_down.load(std::memory_order_acquire)) {
         return original ? original(self, sync_interval, flags) : E_UNEXPECTED;
     }
-    HRESULT hr = original ? original(self, sync_interval, flags) : E_UNEXPECTED;
-    if (is_known_dummy_swap_chain(self)) {
-        g_self_test_present_seen.store(true, std::memory_order_release);
-        return hr;
+    const bool armed = g_armed.load(std::memory_order_acquire);
+    if (armed) {
+        g_saw_independent_instance.store(true, std::memory_order_release);
+        if (g_callbacks.on_before_present) g_callbacks.on_before_present(self);
     }
-    g_saw_independent_instance.store(true, std::memory_order_release);
-    if (g_callbacks.on_present) g_callbacks.on_present(self, hr);
+    HRESULT hr = original ? original(self, sync_interval, flags) : E_UNEXPECTED;
+    if (armed && g_callbacks.on_present) g_callbacks.on_present(self, hr);
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE present1_trampoline(IDXGISwapChain1* self, UINT sync_interval, UINT flags,
                                                const DXGI_PRESENT_PARAMETERS* params) {
     InFlightGuard guard;
+    g_hit_counter.fetch_add(1, std::memory_order_acq_rel);
     auto* original = reinterpret_cast<Present1Fn>(g_orig_present1.load(std::memory_order_acquire));
     if (g_shutting_down.load(std::memory_order_acquire)) {
         return original ? original(self, sync_interval, flags, params) : E_UNEXPECTED;
     }
+    const bool armed = g_armed.load(std::memory_order_acquire);
+    auto* base = reinterpret_cast<IDXGISwapChain*>(self);
+    if (armed) {
+        g_saw_independent_instance.store(true, std::memory_order_release);
+        if (g_callbacks.on_before_present) g_callbacks.on_before_present(base);
+    }
     HRESULT hr = original ? original(self, sync_interval, flags, params) : E_UNEXPECTED;
-    if (is_known_dummy_swap_chain(self)) return hr;  // Present1 is not exercised by the self-test
-    g_saw_independent_instance.store(true, std::memory_order_release);
-    if (g_callbacks.on_present) g_callbacks.on_present(reinterpret_cast<IDXGISwapChain*>(self), hr);
+    if (armed && g_callbacks.on_present) g_callbacks.on_present(base, hr);
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE resize_buffers_trampoline(IDXGISwapChain* self, UINT buffer_count, UINT width,
                                                       UINT height, DXGI_FORMAT format, UINT flags) {
     InFlightGuard guard;
+    g_hit_counter.fetch_add(1, std::memory_order_acq_rel);
     auto* original = reinterpret_cast<ResizeBuffersFn>(g_orig_resize_buffers.load(std::memory_order_acquire));
     if (g_shutting_down.load(std::memory_order_acquire)) {
         return original ? original(self, buffer_count, width, height, format, flags) : E_UNEXPECTED;
     }
-    const bool dummy = is_known_dummy_swap_chain(self);
-    if (!dummy && g_callbacks.on_resize_buffers) g_callbacks.on_resize_buffers(self, /*before=*/true);
+    const bool armed = g_armed.load(std::memory_order_acquire);
+    if (armed && g_callbacks.on_resize_buffers) g_callbacks.on_resize_buffers(self, /*before=*/true);
     HRESULT hr = original ? original(self, buffer_count, width, height, format, flags) : E_UNEXPECTED;
-    if (!dummy && SUCCEEDED(hr) && g_callbacks.on_resize_buffers) g_callbacks.on_resize_buffers(self, /*before=*/false);
+    if (armed && SUCCEEDED(hr) && g_callbacks.on_resize_buffers) g_callbacks.on_resize_buffers(self, /*before=*/false);
     return hr;
 }
 
-// RAII cleanup for install()'s dummy objects, used on every exit path (success and failure).
+// RAII cleanup for install()'s dummy objects. destroy() is idempotent and callable explicitly
+// (install() calls it deliberately before arming, so teardown is provably complete before any
+// trampoline can reach `callbacks`) as well as implicitly via the destructor on every early-return
+// failure path.
 struct DummyRig {
     HWND hwnd = nullptr;
     // DXGI refuses a second swap chain bound to the same HWND while the first is still alive
@@ -169,38 +189,65 @@ struct DummyRig {
     IDXGISwapChain1* swap_chain1 = nullptr;
     IDXGISwapChain1* swap_chain2 = nullptr;
 
-    ~DummyRig() {
-        if (swap_chain2) swap_chain2->Release();
-        if (swap_chain1) swap_chain1->Release();
-        if (queue) queue->Release();
-        if (device) device->Release();
-        if (factory) factory->Release();
-        if (hwnd2) DestroyWindow(hwnd2);
-        if (hwnd) DestroyWindow(hwnd);
+    void destroy() {
+        if (swap_chain2) { swap_chain2->Release(); swap_chain2 = nullptr; }
+        if (swap_chain1) { swap_chain1->Release(); swap_chain1 = nullptr; }
+        if (queue) { queue->Release(); queue = nullptr; }
+        if (device) { device->Release(); device = nullptr; }
+        if (factory) { factory->Release(); factory = nullptr; }
+        if (hwnd2) { DestroyWindow(hwnd2); hwnd2 = nullptr; }
+        if (hwnd) { DestroyWindow(hwnd); hwnd = nullptr; }
     }
+    ~DummyRig() { destroy(); }
 };
 
 }  // namespace
 
-std::uintptr_t patch_slot(std::uintptr_t* vtable, std::size_t slot, std::uintptr_t new_value) {
+std::uintptr_t patch_slot(std::uintptr_t* vtable, std::size_t slot, std::uintptr_t new_value, bool& ok) {
     std::uintptr_t original = 0;
-    virtual_protect_patch(vtable + slot, new_value, original);
+    ok = virtual_protect_patch(vtable + slot, new_value, original);
     return original;
 }
 
 bool restore_slot_if_ours(const PatchedSlot& patched) {
     if (!patched.vtable) return false;
     std::uintptr_t* slot_ptr = patched.vtable + patched.slot;
-    if (*slot_ptr != patched.our_trampoline) return false;  // another module chained on top of us
-    std::uintptr_t ignored = 0;
-    return virtual_protect_patch(slot_ptr, patched.original, ignored);
+    std::uintptr_t observed = 0;
+    if (compare_and_swap_slot(slot_ptr, patched.our_trampoline, patched.original, observed)) return true;
+    kt::log::warn("dx12_hook: refused to restore vtable slot " + std::to_string(patched.slot) +
+                  " - live value " + to_hex(observed) + " is no longer our trampoline " +
+                  to_hex(patched.our_trampoline) + " (another module chained on top of us); leaving it installed");
+    return false;
+}
+
+bool restore_all_if_ours(std::vector<PatchedSlot>& slots) {
+    bool all_ok = true;
+    std::vector<PatchedSlot> remaining;
+    remaining.reserve(slots.size());
+    for (auto it = slots.rbegin(); it != slots.rend(); ++it) {
+        if (restore_slot_if_ours(*it)) continue;
+        all_ok = false;
+        remaining.push_back(*it);
+    }
+    slots = std::move(remaining);
+    return all_ok;
 }
 
 void rollback(const std::vector<PatchedSlot>& patched) {
     for (const auto& p : patched) {
         if (!p.vtable) continue;
-        std::uintptr_t ignored = 0;
-        virtual_protect_patch(p.vtable + p.slot, p.original, ignored);
+        if (restore_slot_if_ours(p)) continue;
+        // Exceedingly rare: install()'s self-test runs real DXGI calls (the dummy's second
+        // CreateSwapChainForHwnd, the dummy Present(0,0)) in the window between patching this slot
+        // and rolling it back, and another module could have chained on top of us during that
+        // narrow window. We cannot force the slot back without clobbering that module's hook, and
+        // must not try. There is nothing unsafe left to do here, though: `armed` is never set when
+        // rollback() runs (install() is failing in every path that calls it), so even if that other
+        // module's chain still calls through to what it captured as "original" (our trampoline),
+        // our trampoline just forwards to the real original it captured - it never invokes
+        // `callbacks`, which is exactly what a failed install() must guarantee.
+        kt::log::error("dx12_hook: rollback() could not restore vtable slot " + std::to_string(p.slot) +
+                        " (see source comment: left in place, inert, un-armed)");
     }
 }
 
@@ -213,11 +260,7 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
     g_callbacks = callbacks;
     g_saw_independent_instance.store(false, std::memory_order_release);
     g_shutting_down.store(false, std::memory_order_release);
-    g_self_test_create_seen.store(false, std::memory_order_release);
-    g_self_test_present_seen.store(false, std::memory_order_release);
-    g_dummy_factory_ptr.store(0, std::memory_order_release);
-    g_dummy_swap_chain1_ptr.store(0, std::memory_order_release);
-    g_dummy_swap_chain2_ptr.store(0, std::memory_order_release);
+    g_armed.store(false, std::memory_order_release);
 
     DummyRig rig;
     std::vector<PatchedSlot> patched;
@@ -256,7 +299,6 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
         return false;
     }
     IDXGIFactory2* factory2 = rig.factory;  // IDXGIFactory4 IS-A IDXGIFactory2; same vtable slot 15.
-    g_dummy_factory_ptr.store(reinterpret_cast<std::uintptr_t>(factory2), std::memory_order_release);
 
     DXGI_SWAP_CHAIN_DESC1 desc1{};
     desc1.Width = 2;
@@ -274,7 +316,6 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
         why = "CreateSwapChainForHwnd failed for the dummy install-time swap chain";
         return false;
     }
-    g_dummy_swap_chain1_ptr.store(reinterpret_cast<std::uintptr_t>(rig.swap_chain1), std::memory_order_release);
 
     // Patch, in this exact order, pushing each onto `patched` only once it has actually succeeded,
     // so a partial failure below can roll back exactly what was done so far.
@@ -307,10 +348,13 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
 
     // Self-test: exercise the just-installed trampolines against the same dummy objects. This
     // proves the patch mechanics are correct; it does NOT prove the vtable-sharing hypothesis
-    // (that is Task 7's job, against real, independent instances the game creates). The second
-    // swap chain targets hwnd2 (not hwnd): DXGI refuses two swap chains on the same live window.
+    // (that is Task 7's job, against real, independent instances the game creates). No pointer
+    // identity is compared anywhere here - only the unconditional hit counter, reset immediately
+    // before each call and checked immediately after. The second swap chain targets hwnd2 (not
+    // hwnd): DXGI refuses two swap chains on the same live window.
+    g_hit_counter.store(0, std::memory_order_release);
     hr = factory2->CreateSwapChainForHwnd(rig.queue, rig.hwnd2, &desc1, nullptr, nullptr, &rig.swap_chain2);
-    if (!g_self_test_create_seen.load(std::memory_order_acquire)) {
+    if (g_hit_counter.load(std::memory_order_acquire) == 0) {
         why = "install self-test failed: CreateSwapChainForHwnd trampoline was not observed";
         rollback(patched);
         return false;
@@ -320,35 +364,32 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
         rollback(patched);
         return false;
     }
-    g_dummy_swap_chain2_ptr.store(reinterpret_cast<std::uintptr_t>(rig.swap_chain2), std::memory_order_release);
 
+    g_hit_counter.store(0, std::memory_order_release);
     rig.swap_chain1->Present(0, 0);
-    if (!g_self_test_present_seen.load(std::memory_order_acquire)) {
+    if (g_hit_counter.load(std::memory_order_acquire) == 0) {
         why = "install self-test failed: Present trampoline was not observed";
         rollback(patched);
         return false;
     }
 
-    // Everything checked out: the four vtable patches persist (DummyRig's destructor below only
-    // destroys the throwaway *objects*, not the shared vtables they point into).
+    // Everything checked out: commit the patched-slot bookkeeping, then explicitly tear down the
+    // dummy objects (not merely rely on DummyRig's destructor firing after we return), and only
+    // then arm the hook - strictly after the self-test and dummy teardown are both complete, so no
+    // trampoline can ever reach `callbacks` with anything related to the dummies.
     g_patched_slots = std::move(patched);
     g_installed.store(true, std::memory_order_release);
+    rig.destroy();
+    g_armed.store(true, std::memory_order_release);
     why.clear();
     return true;
 }
 
 bool remove() {
-    bool all_ok = true;
-    std::vector<PatchedSlot> remaining;
-    remaining.reserve(g_patched_slots.size());
-    for (auto it = g_patched_slots.rbegin(); it != g_patched_slots.rend(); ++it) {
-        if (restore_slot_if_ours(*it)) continue;
-        all_ok = false;
-        remaining.push_back(*it);
-        log_warn("remove() refused to restore a vtable slot: its live value is no longer our "
-                 "trampoline (another overlay chained on top of us); leaving it installed");
-    }
-    g_patched_slots = std::move(remaining);
+    // Once remove() has been called at all, stop invoking callbacks even for slots we fail to
+    // restore below (the caller is tearing down; see dx12_hook.hpp's shutdown precondition).
+    g_armed.store(false, std::memory_order_release);
+    const bool all_ok = restore_all_if_ours(g_patched_slots);
     if (all_ok) g_installed.store(false, std::memory_order_release);
     return all_ok;
 }

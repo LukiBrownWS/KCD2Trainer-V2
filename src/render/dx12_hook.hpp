@@ -41,9 +41,21 @@ struct HookCallbacks {
     // Fired unambiguously paired: `queue` is exactly the ID3D12CommandQueue* the game passed as
     // CreateSwapChainForHwnd's pDevice parameter for this `hwnd` - not inferred from concurrent
     // ExecuteCommandLists traffic, which is ambiguous whenever more than one queue exists
-    // (compute/copy queues alongside the direct queue).
+    // (compute/copy queues alongside the direct queue). Only fired once the pDevice argument has
+    // been confirmed, via QueryInterface, to actually be an ID3D12CommandQueue - the same hooked
+    // factory slot also serves D3D11 swap-chain creation elsewhere in the process, whose pDevice
+    // is not a queue at all.
     void (*on_create_swap_chain)(HWND hwnd, ID3D12CommandQueue* queue, IDXGISwapChain1* swap_chain);
-    // `hr` is the real Present/Present1 HRESULT (S_OK, DXGI_ERROR_DEVICE_REMOVED, ...).
+    // Fired immediately BEFORE the original Present/Present1 call - this is where a renderer
+    // builds and submits its draw commands for the frame about to be presented. (A callback that
+    // only fired after Present is one frame too late: by the time Present returns, the current
+    // back buffer has already been handed to the compositor, so anything drawn from an
+    // after-Present callback lands in the *next* back buffer and is then overwritten by the
+    // game's own next frame - no overlay would ever be visible.)
+    void (*on_before_present)(IDXGISwapChain* swap_chain);
+    // Fired immediately AFTER the original Present/Present1 call returns. `hr` is the real
+    // HRESULT (S_OK, DXGI_ERROR_DEVICE_REMOVED, ...) - this is the renderer's only source of
+    // device-lost detection, which cannot be known before Present runs.
     void (*on_present)(IDXGISwapChain* swap_chain, HRESULT hr);
     // `before` true just before the original ResizeBuffers runs (release outstanding back-buffer
     // references here), false just after it returns successfully (recreate for the new size here).
@@ -53,25 +65,57 @@ struct HookCallbacks {
 // Plain, host-testable building blocks install()/remove() are built from (see test_dx12_hook.cpp).
 
 // Overwrites vtable[slot] with new_value using VirtualProtect + InterlockedExchange64 +
-// FlushInstructionCache, and returns the value that was there before. Best-effort: if the memory
-// cannot be made writable, returns the slot's current (unchanged) value.
-std::uintptr_t patch_slot(std::uintptr_t* vtable, std::size_t slot, std::uintptr_t new_value);
+// FlushInstructionCache, and returns the value that was there before. `ok` is set to false (and
+// the slot left untouched) if the memory could not be made writable - the return value is then
+// meaningless and must not be used as if it were a captured original (a real vtable slot can
+// legitimately be 0 on some ABIs, so a bare uintptr_t return cannot disambiguate failure from a
+// genuine zero original on its own).
+std::uintptr_t patch_slot(std::uintptr_t* vtable, std::size_t slot, std::uintptr_t new_value, bool& ok);
 
-// Restores patched.original into patched.vtable[patched.slot], but only if that live slot still
-// holds patched.our_trampoline - i.e. nobody else has re-hooked the same slot since we installed.
-// Returns false (leaving the live slot untouched) otherwise.
+// Restores patched.original into patched.vtable[patched.slot] via an atomic compare-and-swap that
+// only succeeds if that live slot still holds patched.our_trampoline - i.e. nobody else has
+// re-hooked the same slot since we installed (a plain check-then-write would race against exactly
+// that). Returns false (leaving the live slot untouched) and logs the slot and what it actually
+// held otherwise.
 bool restore_slot_if_ours(const PatchedSlot& patched);
 
-// Unconditionally restores every entry's original value. Used for install()'s own
-// partial-failure rollback, where nothing else could have touched the slots yet.
+// Attempts restore_slot_if_ours() for every entry in `slots`, in reverse (most-recently-patched
+// first) order. Slots that restore successfully are removed from `slots`; any that could not be
+// safely restored (another module chained on top in the meantime) are left in `slots` so a caller
+// can retry later or report exactly what remains installed. Returns true iff every slot restored
+// (i.e. `slots` ends up empty). The separately testable helper remove() is built from.
+bool restore_all_if_ours(std::vector<PatchedSlot>& slots);
+
+// Unconditionally attempts restore_slot_if_ours() for every entry (install()'s own
+// partial-failure rollback). Unlike a plain unconditional write, this still respects slot
+// ownership: install()'s self-test runs real DXGI calls in the window between patching and
+// rolling back, during which another overlay could legitimately chain on top of one of our slots.
+// A slot that fails to restore (CAS mismatch) is logged loudly and left exactly as it is - see the
+// comment above this function's definition for why that is safe even though install() is failing.
 void rollback(const std::vector<PatchedSlot>& patched);
 
 // Creates throwaway device/queue/window/factory/swap-chain objects purely to read and patch the
 // four vtable slots, self-tests the patch against those same throwaway objects (a *second*
 // throwaway CreateSwapChainForHwnd call, and one dummy Present(0,0)), then destroys them - the
-// patches persist in the shared runtime vtables. Patches all four slots or none: if any step
-// after the first successful patch fails, every slot patched so far is rolled back before
-// returning false, so a partial, inconsistent hook state is never observed by a caller.
+// patches persist in the shared runtime vtables. The self-test never compares pointers against
+// the (freed, reusable) dummy addresses: every trampoline unconditionally bumps an internal,
+// install()-local hit counter on every call it receives, which the self-test polls directly, and
+// only invokes `callbacks` at all once an internal "armed" flag is set - which install() sets only
+// in its own final, successful return path, strictly after the self-test and dummy teardown are
+// done. This means any call that ever reaches `callbacks` is, by construction, never the
+// self-test's own dummy call: saw_independent_instance() can and does just mean "an armed
+// callback has fired at all," with no stale-pointer comparison involved. Patches all four slots or
+// none: if any step after the first successful patch fails, every slot patched so far is rolled
+// back (via rollback(), which itself uses restore_slot_if_ours - never an unconditional write)
+// before returning false, so a partial, inconsistent hook state is never observed by a caller, and
+// `armed` is never set in that case.
+//
+// Must be called from a dedicated worker thread, never from DllMain/under the loader lock:
+// D3D12CreateDevice/CreateDXGIFactory2/window creation can themselves load other DLLs and pump
+// messages, which deadlocks or crashes if run while the loader lock is held.
+// install() and remove() share mutable module state and are not safe to call concurrently with
+// each other or with themselves (single-caller assumption: one controlling thread owns the
+// hook's lifecycle, matching how Task 6/7 actually use this module).
 bool install(const HookCallbacks& callbacks, std::string& why);
 
 // Restores every slot whose live value is still this module's own trampoline; leaves (and logs)
@@ -82,8 +126,10 @@ bool remove();
 
 bool is_installed();
 
-// True once any on_present/on_create_swap_chain call has reported a pointer other than the
-// dummy's own (Task 7's liveness diagnostic reads this; never writes to it).
+// True once any *armed* on_before_present/on_present/on_create_swap_chain call has actually
+// fired - i.e. a real, non-dummy instance (Task 7's liveness diagnostic reads this; never writes
+// to it). Because `armed` can only become true after install()'s own self-test calls have already
+// happened and finished, any call that reaches this far is never the self-test's own.
 bool saw_independent_instance();
 
 }  // namespace kt::render
