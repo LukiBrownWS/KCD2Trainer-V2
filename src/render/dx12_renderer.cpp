@@ -248,6 +248,9 @@ bool Dx12Renderer::reinit_gpu_resources(HWND hwnd, ID3D12CommandQueue* queue, ID
         why = "Dx12Renderer: CreateEventW for the fence failed";
         return false;
     }
+    // One recorded fence value per back buffer, all starting at 0 ("never submitted yet" - trivially
+    // already reached, so the first draw_frame() for each index never waits before Reset()).
+    frame_fence_values_.assign(buffer_count_, 0);
 
     ImGui::CreateContext();
     if (!ImGui_ImplWin32_Init(hwnd)) {
@@ -281,6 +284,17 @@ void Dx12Renderer::wait_for_gpu_idle() {
     if (!queue_ || !fence_ || !fence_event_) return;
     const UINT64 target = ++fence_value_;
     if (FAILED(queue_->Signal(fence_, target))) return;
+    if (fence_->GetCompletedValue() < target) {
+        fence_->SetEventOnCompletion(target, fence_event_);
+        WaitForSingleObject(fence_event_, 2000);
+    }
+}
+
+void Dx12Renderer::wait_for_frame_fence(UINT index) {
+    if (!fence_ || !fence_event_) return;
+    if (index >= frame_fence_values_.size()) return;
+    const UINT64 target = frame_fence_values_[index];
+    if (target == 0) return;  // this index was never submitted yet - nothing to wait for.
     if (fence_->GetCompletedValue() < target) {
         fence_->SetEventOnCompletion(target, fence_event_);
         WaitForSingleObject(fence_event_, 2000);
@@ -338,6 +352,7 @@ void Dx12Renderer::release_gpu_resources() {
     hwnd_ = nullptr;
     buffer_count_ = 0;
     rtv_descriptor_size_ = 0;
+    frame_fence_values_.clear();
     gpu_initialized_ = false;
 }
 
@@ -390,6 +405,13 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
     swap_chain3->Release();
     if (index >= back_buffers_.size() || index >= command_allocators_.size()) return;
 
+    // Resetting a command allocator while the GPU may still be executing commands previously
+    // recorded into it is illegal per the D3D12 contract - wait for this specific index's last
+    // recorded fence value (if any) before touching its allocator. Per-index, not a blanket
+    // wait-for-idle: this only blocks when that particular allocator's prior submission hasn't
+    // finished yet, not on every frame.
+    wait_for_frame_fence(index);
+
     ID3D12CommandAllocator* allocator = command_allocators_[index];
     allocator->Reset();
     command_list_->Reset(allocator, nullptr);
@@ -428,7 +450,14 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
     ID3D12CommandList* lists[] = {command_list_};
     queue_->ExecuteCommandLists(1, lists);
 
-    if (fence_) queue_->Signal(fence_, ++fence_value_);
+    if (fence_) {
+        const UINT64 value = ++fence_value_;
+        if (SUCCEEDED(queue_->Signal(fence_, value)) && index < frame_fence_values_.size()) {
+            // Record what this submission will reach, so a later draw_frame() for this same
+            // back-buffer index knows to wait_for_frame_fence() before Reset()-ing its allocator.
+            frame_fence_values_[index] = value;
+        }
+    }
 }
 
 }  // namespace kt

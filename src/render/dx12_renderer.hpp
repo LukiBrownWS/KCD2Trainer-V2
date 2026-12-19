@@ -128,6 +128,14 @@ private:
 
     D3D12_CPU_DESCRIPTOR_HANDLE rtv_handle_for(UINT buffer_index) const;
     void wait_for_gpu_idle();
+    // Blocks (bounded, same fence/event as wait_for_gpu_idle()) until the GPU has reached the
+    // fence value that was last recorded for back-buffer index `index` - i.e. until the commands
+    // previously recorded into that index's own command allocator have finished executing. Must
+    // be called before Reset()-ing that allocator: resetting a command allocator while the GPU may
+    // still be executing commands recorded into it is illegal per the D3D12 contract. A no-op if
+    // that index was never submitted yet (recorded value is 0, which the fence has trivially
+    // already reached).
+    void wait_for_frame_fence(UINT index);
 
     static Dx12Renderer* s_active;
 
@@ -154,6 +162,10 @@ private:
     ID3D12Fence* fence_ = nullptr;
     UINT64 fence_value_ = 0;
     HANDLE fence_event_ = nullptr;
+    // frame_fence_values_[i]: the fence value the GPU must reach before back-buffer index i's
+    // command allocator can be Reset() again (the value signaled by the submission that last used
+    // it). Sized to buffer_count_ in reinit_gpu_resources(); 0 means "never submitted yet."
+    std::vector<UINT64> frame_fence_values_;
     bool imgui_initialized_ = false;
 };
 
