@@ -26,15 +26,32 @@ DWORD WINAPI run_diagnostic(LPVOID param) {
     // for the single-digit-second delays this diagnostic is ever called with (Task 7: 10s).
     Sleep(static_cast<DWORD>(seconds * 1000));
 
+    // Finding I2: two independently logged outcomes - "did our swap-chain-creation hook capture a
+    // real queue/hwnd/swap-chain pairing" and "did an independent Present actually fire" - rather
+    // than one combined flag that could make either one falsely stand in for the other.
     char buf[256];
-    if (kt::render::saw_independent_instance()) {
+    if (kt::render::saw_independent_swap_chain_creation()) {
         std::snprintf(buf, sizeof(buf),
-                      "liveness diagnostic: independent SwapChain observed within %llds - "
+                      "liveness diagnostic: independent swap-chain creation observed within %llds - "
+                      "this hook captured a real queue/hwnd/swap-chain pairing to draw against",
+                      seconds);
+    } else {
+        std::snprintf(buf, sizeof(buf),
+                      "liveness diagnostic: no independent swap-chain creation observed after %llds - "
+                      "this hook has not captured any real queue/hwnd/swap-chain pairing; the "
+                      "renderer cannot draw even if Present itself is being intercepted",
+                      seconds);
+    }
+    kt::log::info(buf);
+
+    if (kt::render::saw_independent_present()) {
+        std::snprintf(buf, sizeof(buf),
+                      "liveness diagnostic: independent Present observed within %llds - "
                       "vtable-sharing hypothesis held for this build/driver",
                       seconds);
     } else {
         std::snprintf(buf, sizeof(buf),
-                      "liveness diagnostic: no independent SwapChain observed after %llds - hook "
+                      "liveness diagnostic: no independent Present observed after %llds - hook "
                       "is installed but has not intercepted the real game; vtable sharing may not "
                       "hold for this build/driver",
                       seconds);

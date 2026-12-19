@@ -14,6 +14,18 @@
 // IDXGIFactory2::CreateSwapChainForHwnd = 15, IDXGISwapChain::Present = 8,
 // IDXGISwapChain1::Present1 = 22, IDXGISwapChain::ResizeBuffers = 13 (IDXGISwapChain1::GetHwnd =
 // 20 is documented for callers that need it later; this module does not patch it).
+//
+// Finding I2 (final whole-branch review): the older IDXGIFactory::CreateSwapChain (the base,
+// non-ForHwnd, non-Present1-style overload) is also patched, at slot 10 - cross-checked the same
+// way against dxgi.h's IDXGIFactoryVtbl: slots 0-2 are IUnknown, 3-6 are IDXGIObject
+// (SetPrivateData/SetPrivateDataInterface/GetPrivateData/GetParent), then IDXGIFactory's own
+// EnumAdapters=7, MakeWindowAssociation=8, GetWindowAssociation=9, CreateSwapChain=10,
+// CreateSoftwareAdapter=11. Without this, a game that calls this older entry point instead of
+// CreateSwapChainForHwnd - or that has already created its swap chain via either path before a
+// late-injected trainer's install() runs - would never have its swap chain captured, leaving the
+// renderer permanently stuck at NotImplemented. CreateSwapChain's own parameters carry no HWND;
+// the created IDXGISwapChain::GetDesc()'s OutputWindow field supplies it for the same
+// HookCallbacks::on_create_swap_chain callback CreateSwapChainForHwnd already uses.
 #pragma once
 
 #include <chrono>
@@ -40,12 +52,17 @@ struct PatchedSlot {
 
 struct HookCallbacks {
     // Fired unambiguously paired: `queue` is exactly the ID3D12CommandQueue* the game passed as
-    // CreateSwapChainForHwnd's pDevice parameter for this `hwnd` - not inferred from concurrent
-    // ExecuteCommandLists traffic, which is ambiguous whenever more than one queue exists
-    // (compute/copy queues alongside the direct queue). Only fired once the pDevice argument has
-    // been confirmed, via QueryInterface, to actually be an ID3D12CommandQueue - the same hooked
-    // factory slot also serves D3D11 swap-chain creation elsewhere in the process, whose pDevice
-    // is not a queue at all.
+    // CreateSwapChainForHwnd's (or, per Finding I2, the older CreateSwapChain's) pDevice parameter
+    // for this `hwnd` - not inferred from concurrent ExecuteCommandLists traffic, which is
+    // ambiguous whenever more than one queue exists (compute/copy queues alongside the direct
+    // queue). Only fired once the pDevice argument has been confirmed, via QueryInterface, to
+    // actually be an ID3D12CommandQueue - the same hooked factory slots also serve D3D11
+    // swap-chain creation elsewhere in the process, whose pDevice is not a queue at all. For the
+    // CreateSwapChain path, `hwnd` comes from the newly created swap chain's own
+    // GetDesc().OutputWindow (CreateSwapChain's parameters carry no HWND directly), and this
+    // callback only fires at all if that swap chain also implements IDXGISwapChain1 (required so
+    // the rest of this callback's `swap_chain` parameter type can stay IDXGISwapChain1* for both
+    // creation paths).
     void (*on_create_swap_chain)(HWND hwnd, ID3D12CommandQueue* queue, IDXGISwapChain1* swap_chain);
     // Fired immediately BEFORE the original Present/Present1 call - this is where a renderer
     // builds and submits its draw commands for the frame about to be presented. (A callback that
@@ -96,18 +113,19 @@ bool restore_all_if_ours(std::vector<PatchedSlot>& slots);
 void rollback(const std::vector<PatchedSlot>& patched);
 
 // Creates throwaway device/queue/window/factory/swap-chain objects purely to read and patch the
-// four vtable slots, self-tests the patch against those same throwaway objects (a *second*
-// throwaway CreateSwapChainForHwnd call, and one dummy Present(0,0)), then destroys them - the
-// patches persist in the shared runtime vtables. The self-test never compares pointers against
-// the (freed, reusable) dummy addresses: every trampoline unconditionally bumps an internal,
-// install()-local hit counter on every call it receives, which the self-test polls directly, and
-// only invokes `callbacks` at all once an internal "armed" flag is set - which install() sets only
-// in its own final, successful return path, strictly after the self-test and dummy teardown are
-// done. This means any call that ever reaches `callbacks` is, by construction, never the
-// self-test's own dummy call: saw_independent_instance() can and does just mean "an armed
-// callback has fired at all," with no stale-pointer comparison involved. Patches all four slots or
-// none: if any step after the first successful patch fails, every slot patched so far is rolled
-// back (via rollback(), which itself uses restore_slot_if_ours - never an unconditional write)
+// five vtable slots (four plus Finding I2's IDXGIFactory::CreateSwapChain), self-tests the patch
+// against those same throwaway objects (a *second* throwaway CreateSwapChainForHwnd call, and one
+// dummy Present(0,0)), then destroys them - the patches persist in the shared runtime vtables. The
+// self-test never compares pointers against the (freed, reusable) dummy addresses: every
+// trampoline unconditionally bumps an internal, install()-local hit counter on every call it
+// receives, which the self-test polls directly, and only invokes `callbacks` at all once an
+// internal "armed" flag is set - which install() sets only in its own final, successful return
+// path, strictly after the self-test and dummy teardown are done. This means any call that ever
+// reaches `callbacks` is, by construction, never the self-test's own dummy call:
+// saw_independent_present()/saw_independent_swap_chain_creation() can and do just mean "an armed
+// callback of that kind has fired at all," with no stale-pointer comparison involved. Patches all
+// five slots or none: if any step after the first successful patch fails, every slot patched so
+// far is rolled back (via rollback(), which itself uses restore_slot_if_ours - never an unconditional write)
 // before returning false, so a partial, inconsistent hook state is never observed by a caller, and
 // `armed` is never set in that case.
 //
@@ -143,10 +161,23 @@ void begin_shutdown();
 // hang process shutdown.
 bool wait_for_quiescence(std::chrono::milliseconds timeout);
 
-// True once any *armed* on_before_present/on_present/on_create_swap_chain call has actually
-// fired - i.e. a real, non-dummy instance (Task 7's liveness diagnostic reads this; never writes
-// to it). Because `armed` can only become true after install()'s own self-test calls have already
-// happened and finished, any call that reaches this far is never the self-test's own.
-bool saw_independent_instance();
+// Finding I2 (final whole-branch review): saw_independent_instance() used to be a single flag set
+// by either an armed Present/Present1 call OR an armed swap-chain-creation call - which let a
+// Present on some vtable-shared-but-otherwise-unrelated instance make the liveness diagnostic
+// falsely report "vtable sharing held" even when our own swap-chain-creation hook never actually
+// fired for the chain being drawn against (no queue/hwnd pairing was ever captured for it). Split
+// into two independently logged signals instead:
+
+// True once any *armed* on_before_present/on_present call has actually fired for some real,
+// non-dummy swap chain (Task 7's liveness diagnostic reads this; never writes to it). Because
+// `armed` can only become true after install()'s own self-test calls have already happened and
+// finished, any call that reaches this far is never the self-test's own.
+bool saw_independent_present();
+
+// True once any *armed* on_create_swap_chain call has actually fired for a real, non-dummy
+// CreateSwapChainForHwnd or CreateSwapChain call (i.e. this hook captured an actual
+// queue/hwnd/swap-chain pairing it can draw against) - same self-test-exclusion guarantee as
+// saw_independent_present() above.
+bool saw_independent_swap_chain_creation();
 
 }  // namespace kt::render

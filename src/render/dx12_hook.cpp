@@ -57,7 +57,10 @@ std::uintptr_t* vtable_of(void* com_object) { return *reinterpret_cast<std::uint
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_shutting_down{false};
 std::atomic<long> g_in_flight{0};
-std::atomic<bool> g_saw_independent_instance{false};
+// Finding I2: split from one combined flag into two independently logged signals - see
+// saw_independent_present()/saw_independent_swap_chain_creation() in dx12_hook.hpp for why.
+std::atomic<bool> g_saw_independent_present{false};
+std::atomic<bool> g_saw_independent_swap_chain_creation{false};
 
 // Set only once install() has fully finished (self-test passed, dummy objects destroyed). Until
 // then every trampoline is a pure, silent passthrough to its captured original - this is what
@@ -74,6 +77,7 @@ HookCallbacks g_callbacks{};
 std::vector<PatchedSlot> g_patched_slots;
 
 std::atomic<std::uintptr_t> g_orig_create_swap_chain{0};
+std::atomic<std::uintptr_t> g_orig_create_swap_chain_legacy{0};  // Finding I2: IDXGIFactory::CreateSwapChain
 std::atomic<std::uintptr_t> g_orig_present{0};
 std::atomic<std::uintptr_t> g_orig_present1{0};
 std::atomic<std::uintptr_t> g_orig_resize_buffers{0};
@@ -87,6 +91,9 @@ struct InFlightGuard {
 using CreateSwapChainForHwndFn = HRESULT(STDMETHODCALLTYPE*)(
     IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*,
     IDXGIOutput*, IDXGISwapChain1**);
+// Finding I2: IDXGIFactory::CreateSwapChain, vtable slot 10 (the older, pre-DXGI-1.2 creation path).
+using CreateSwapChainFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*,
+                                                        IDXGISwapChain**);
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 using ResizeBuffersFn =
@@ -114,8 +121,46 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_trampoline(
         // callback receives the same kind of non-owning, borrowed pointer it always did.
         ID3D12CommandQueue* queue = nullptr;
         if (SUCCEEDED(device->QueryInterface(IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue))) && queue) {
-            g_saw_independent_instance.store(true, std::memory_order_release);
+            g_saw_independent_swap_chain_creation.store(true, std::memory_order_release);
             if (g_callbacks.on_create_swap_chain) g_callbacks.on_create_swap_chain(hwnd, queue, *swap_chain);
+            queue->Release();
+        }
+    }
+    return hr;
+}
+
+// Finding I2: the older IDXGIFactory::CreateSwapChain (slot 10) - late injection, or a game that
+// simply never calls CreateSwapChainForHwnd, would otherwise leave this hook's swap-chain capture
+// permanently empty even though Present/ResizeBuffers are still hooked on the resulting chain's
+// own vtable (which is shared regardless of which factory method created it).
+HRESULT STDMETHODCALLTYPE create_swap_chain_trampoline(IDXGIFactory* self, IUnknown* device,
+                                                        DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swap_chain) {
+    InFlightGuard guard;
+    g_hit_counter.fetch_add(1, std::memory_order_acq_rel);
+    auto* original = reinterpret_cast<CreateSwapChainFn>(g_orig_create_swap_chain_legacy.load(std::memory_order_acquire));
+    if (g_shutting_down.load(std::memory_order_acquire)) {
+        return original ? original(self, device, desc, swap_chain) : E_UNEXPECTED;
+    }
+    HRESULT hr = original ? original(self, device, desc, swap_chain) : E_UNEXPECTED;
+    if (g_armed.load(std::memory_order_acquire) && SUCCEEDED(hr) && swap_chain && *swap_chain && device) {
+        // Same D3D11-vs-D3D12 pDevice disambiguation as the ForHwnd path above.
+        ID3D12CommandQueue* queue = nullptr;
+        if (SUCCEEDED(device->QueryInterface(IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue))) && queue) {
+            // CreateSwapChain's own parameters carry no HWND - the created swap chain's own
+            // GetDesc().OutputWindow supplies it. And this callback's signature needs an
+            // IDXGISwapChain1* (shared with the ForHwnd path), so QueryInterface for that too; if
+            // the resulting swap chain does not implement IDXGISwapChain1 at all (legacy BitBlt
+            // swap chains on old feature levels), this creation cannot be reported through the
+            // shared callback - skip it rather than report a wrong/null HWND.
+            IDXGISwapChain1* swap_chain1 = nullptr;
+            if (SUCCEEDED((*swap_chain)->QueryInterface(IID_IDXGISwapChain1, reinterpret_cast<void**>(&swap_chain1))) &&
+                swap_chain1) {
+                DXGI_SWAP_CHAIN_DESC sc_desc{};
+                HWND hwnd = SUCCEEDED((*swap_chain)->GetDesc(&sc_desc)) ? sc_desc.OutputWindow : nullptr;
+                g_saw_independent_swap_chain_creation.store(true, std::memory_order_release);
+                if (g_callbacks.on_create_swap_chain) g_callbacks.on_create_swap_chain(hwnd, queue, swap_chain1);
+                swap_chain1->Release();
+            }
             queue->Release();
         }
     }
@@ -131,7 +176,7 @@ HRESULT STDMETHODCALLTYPE present_trampoline(IDXGISwapChain* self, UINT sync_int
     }
     const bool armed = g_armed.load(std::memory_order_acquire);
     if (armed) {
-        g_saw_independent_instance.store(true, std::memory_order_release);
+        g_saw_independent_present.store(true, std::memory_order_release);
         if (g_callbacks.on_before_present) g_callbacks.on_before_present(self);
     }
     HRESULT hr = original ? original(self, sync_interval, flags) : E_UNEXPECTED;
@@ -150,7 +195,7 @@ HRESULT STDMETHODCALLTYPE present1_trampoline(IDXGISwapChain1* self, UINT sync_i
     const bool armed = g_armed.load(std::memory_order_acquire);
     auto* base = reinterpret_cast<IDXGISwapChain*>(self);
     if (armed) {
-        g_saw_independent_instance.store(true, std::memory_order_release);
+        g_saw_independent_present.store(true, std::memory_order_release);
         if (g_callbacks.on_before_present) g_callbacks.on_before_present(base);
     }
     HRESULT hr = original ? original(self, sync_interval, flags, params) : E_UNEXPECTED;
@@ -258,7 +303,8 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
     }
 
     g_callbacks = callbacks;
-    g_saw_independent_instance.store(false, std::memory_order_release);
+    g_saw_independent_present.store(false, std::memory_order_release);
+    g_saw_independent_swap_chain_creation.store(false, std::memory_order_release);
     g_shutting_down.store(false, std::memory_order_release);
     g_armed.store(false, std::memory_order_release);
 
@@ -336,6 +382,12 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
     if (!try_patch(factory2, 15, reinterpret_cast<std::uintptr_t>(&create_swap_chain_for_hwnd_trampoline),
                    g_orig_create_swap_chain, "IDXGIFactory2::CreateSwapChainForHwnd"))
         return false;
+    // Finding I2: same factory COM object, base IDXGIFactory vtable slot 10 - IDXGIFactory4 (what
+    // `factory2`/`rig.factory` actually is) IS-A IDXGIFactory, so this patches the one shared
+    // vtable's slot 10, same as slot 15 above patches that same vtable's slot 15.
+    if (!try_patch(factory2, 10, reinterpret_cast<std::uintptr_t>(&create_swap_chain_trampoline),
+                   g_orig_create_swap_chain_legacy, "IDXGIFactory::CreateSwapChain"))
+        return false;
     if (!try_patch(rig.swap_chain1, 8, reinterpret_cast<std::uintptr_t>(&present_trampoline), g_orig_present,
                    "IDXGISwapChain::Present"))
         return false;
@@ -409,6 +461,10 @@ bool wait_for_quiescence(std::chrono::milliseconds timeout) {
     return true;
 }
 
-bool saw_independent_instance() { return g_saw_independent_instance.load(std::memory_order_acquire); }
+bool saw_independent_present() { return g_saw_independent_present.load(std::memory_order_acquire); }
+
+bool saw_independent_swap_chain_creation() {
+    return g_saw_independent_swap_chain_creation.load(std::memory_order_acquire);
+}
 
 }  // namespace kt::render

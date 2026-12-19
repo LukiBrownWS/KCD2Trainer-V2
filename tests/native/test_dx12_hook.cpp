@@ -1,8 +1,9 @@
 // Pure, host-testable parts of the D3D12/DXGI vtable hook: patch_slot/restore_slot_if_ours/
 // rollback/restore_all_if_ours bookkeeping against fake buffers standing in for real COM vtables,
-// and remove()'s chain-safety contract. Live DXGI/D3D12 behavior (the real
-// install()/saw_independent_instance()) is proven only by install()'s own self-test at real
-// install time and Task 7's real-game liveness diagnostic, never claimed proven here.
+// and remove()'s chain-safety contract. Live DXGI/D3D12 behavior (the real install()/
+// saw_independent_present()/saw_independent_swap_chain_creation()) is proven only by install()'s
+// own self-test at real install time and Task 7's real-game liveness diagnostic, never claimed
+// proven here.
 #include "render/dx12_hook.hpp"
 #include "test.hpp"
 
@@ -112,5 +113,6 @@ TEST(dx12_hook_restore_all_if_ours_restores_what_it_can_and_reports_the_rest) {
 
 TEST(dx12_hook_reports_not_installed_before_install_is_called) {
     CHECK(!is_installed());
-    CHECK(!saw_independent_instance());
+    CHECK(!saw_independent_present());
+    CHECK(!saw_independent_swap_chain_creation());
 }
