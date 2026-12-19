@@ -22,6 +22,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/engine/rtti.cpp
   src/engine/genv.cpp
   src/injector/install_check.cpp
+  src/features/registry.cpp
 )
 if(WIN32)
   list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp src/loader/loader_paths.cpp)
