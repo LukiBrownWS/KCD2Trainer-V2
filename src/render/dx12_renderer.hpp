@@ -55,6 +55,18 @@ public:
     // code; a fake override would only be testing itself.
     int reinit_count_for_test() const { return reinit_count_; }
 
+    // Test-only. Same reasoning as reinit_count_for_test(): the counting itself (not the real
+    // D3D12 Release()/GetBuffer()/CreateRenderTargetView() calls, which stay behind the protected
+    // virtual seam below) lives in handle_before_present()/handle_resize_buffers(), in production
+    // code shared with FakeDx12Renderer's simulate_* helpers.
+    // held_buffer_refs_for_test(): how many back-buffer ID3D12Resource COM references this renderer
+    // currently holds - must reach 0 before a resize's `before=true` handling returns (correction
+    // point 4: any outstanding reference makes the game's own ResizeBuffers call fail).
+    unsigned int held_buffer_refs_for_test() const { return held_buffer_refs_; }
+    // rtv_count_for_test(): the RTV heap's current logical size (0 while a resize is between its
+    // before=true and before=false handling; the new buffer count once before=false completes).
+    unsigned int rtv_count_for_test() const { return rtv_count_; }
+
 protected:
     // ---- test seam: real D3D12/ImGui work, overridden by FakeDx12Renderer in tests ----
 
@@ -82,6 +94,35 @@ protected:
     // be determined (treated the same as a zero size: skip drawing, do not divide by zero).
     virtual bool get_back_buffer_size(IDXGISwapChain* swap_chain, UINT& width, UINT& height) const;
 
+    // Re-queries `swap_chain`'s current buffer count/width/height (real implementation: QueryInterface
+    // to IDXGISwapChain1 + GetDesc1). Used both to seed held_buffer_refs_/rtv_count_ right after a
+    // normal (non-resize) reinit, and - more importantly - inside handle_resize_buffers(before=false)
+    // to independently verify the real ResizeBuffers call actually took effect: HookCallbacks::
+    // on_resize_buffers carries no HRESULT, so this is this renderer's only way to detect "asked to
+    // handle a resize that didn't actually happen" rather than blindly assuming success. Returns
+    // false (or a zero count/width/height) on failure - FakeDx12Renderer's override stands in for
+    // GetDesc1's result in tests.
+    virtual bool get_swap_chain_buffer_desc(IDXGISwapChain* swap_chain, UINT& count, UINT& width,
+                                             UINT& height) const;
+
+    // Releases every back-buffer ID3D12Resource COM reference this renderer holds (Reset()/Release(),
+    // not merely marking an RTV heap slot free) - what handle_resize_buffers(before=true) calls
+    // before the real, wrapped ResizeBuffers runs, so that call does not fail with
+    // DXGI_ERROR_INVALID_CALL because of a reference the game doesn't know about. Does not touch
+    // rtv_heap_/command_allocators_/fence_ - those are only resized in recreate_back_buffer_resources()
+    // if the buffer count actually changes. No-op override in tests (no real D3D12 object exists).
+    virtual void release_back_buffer_resources();
+
+    // Recreates back-buffer resources/RTVs for `new_count` buffers (what handle_resize_buffers
+    // (before=false) calls once get_swap_chain_buffer_desc() has confirmed the resize actually took
+    // effect): destroys and recreates the RTV descriptor heap itself when new_count differs from the
+    // heap's current capacity (a D3D12 descriptor heap's NumDescriptors is fixed at creation time, so
+    // a changed buffer count cannot be handled by re-populating the old heap), then GetBuffer()/
+    // CreateRenderTargetView() for every new index, then resizes command_allocators_ and
+    // frame_fence_values_ to match (a stale fence value from before the resize must never be waited
+    // on against a resized/recreated fence-index array). Returns false (with `why` set) on failure.
+    virtual bool recreate_back_buffer_resources(IDXGISwapChain* swap_chain, UINT new_count, std::string& why);
+
     // Builds and submits one ImGui frame into `swap_chain`'s current back buffer, on this
     // renderer's own command list, submitted to the captured queue. Only called when the back
     // buffer is known to be non-zero-sized and gpu resources are initialized.
@@ -102,10 +143,21 @@ protected:
     // Active/frame_count_ bookkeeping for a frame that was actually submitted this call.
     void handle_present(IDXGISwapChain* swap_chain, HRESULT hr);
 
+    // Real HookCallbacks::on_resize_buffers target. `before=true`: wait for the GPU to be done with
+    // every back buffer, then release every held back-buffer COM reference (not just its RTV heap
+    // slot) - runs before the real, wrapped ResizeBuffers call. `before=false`: independently verify
+    // (via get_swap_chain_buffer_desc(), since the callback itself carries no HRESULT) that the
+    // resize actually took effect before recreating anything for the new size; on a count change,
+    // the RTV heap is destroyed and recreated at the new size, not merely re-populated.
+    void handle_resize_buffers(IDXGISwapChain* swap_chain, bool before);
+
     void set_status(RendererStatus status, std::string reason);
 
     int reinit_count_ = 0;
     unsigned long long frame_count_ = 0;
+    // See held_buffer_refs_for_test()/rtv_count_for_test() above.
+    unsigned int held_buffer_refs_ = 0;
+    unsigned int rtv_count_ = 0;
 
 private:
     struct PendingSwapChain {
@@ -117,6 +169,7 @@ private:
     static void trampoline_on_create_swap_chain(HWND hwnd, ID3D12CommandQueue* queue, IDXGISwapChain1* swap_chain);
     static void trampoline_on_before_present(IDXGISwapChain* swap_chain);
     static void trampoline_on_present(IDXGISwapChain* swap_chain, HRESULT hr);
+    static void trampoline_on_resize_buffers(IDXGISwapChain* swap_chain, bool before);
 
     // ImGui_ImplDX12_InitInfo::SrvDescriptorAllocFn/FreeFn targets - this renderer's SRV heap holds
     // exactly one descriptor (the ImGui font atlas), so allocation is just "hand back the heap's

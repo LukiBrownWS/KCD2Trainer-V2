@@ -34,6 +34,23 @@ public:
         handle_present(sc, hr);
     }
 
+    // Stands in for the real trampoline_on_resize_buffers -> handle_resize_buffers call. `new_count`
+    // /`width`/`height` stand in for what a real IDXGISwapChain1::GetDesc1() call would report after
+    // the real ResizeBuffers call - get_swap_chain_buffer_desc() (overridden below) hands these back
+    // instead of touching a real swap chain. Before `before=false` is ever asked, the "default fake
+    // buffer count" (2) is what a normal (non-resize) reinit sees too - see the ctor default below.
+    void simulate_resize_buffers(int id, bool before, UINT new_count, UINT width, UINT height) {
+        desc_count_ = new_count;
+        desc_width_ = width;
+        desc_height_ = height;
+        handle_resize_buffers(fake_swap_chain_base(id), before);
+    }
+
+    // Makes the next get_swap_chain_buffer_desc() call (i.e. the next before=false handling) report
+    // failure, standing in for "ResizeBuffers appears to have failed" - GetDesc1 itself failing, or
+    // reporting a zero buffer count/size, in production.
+    void simulate_resize_buffers_desc_failure() { desc_should_fail_ = true; }
+
     // Returns whether draw_frame() actually ran for this call (i.e. the back buffer was not
     // zero-sized) - standing in for "a frame was drawn, nothing was divided by zero."
     bool simulate_present_with_buffer_size(int id, UINT width, UINT height) {
@@ -77,6 +94,17 @@ protected:
 
     void draw_frame(IDXGISwapChain*) override { drew_this_call_ = true; }
 
+    // ---- resize-handling seam: no real D3D12 object is ever touched through these ----
+    bool get_swap_chain_buffer_desc(IDXGISwapChain*, UINT& count, UINT& width, UINT& height) const override {
+        if (desc_should_fail_) return false;
+        count = desc_count_;
+        width = desc_width_;
+        height = desc_height_;
+        return true;
+    }
+    void release_back_buffer_resources() override {}
+    bool recreate_back_buffer_resources(IDXGISwapChain*, UINT, std::string&) override { return true; }
+
 private:
     bool install_ok_ = true;
     std::string install_why_;
@@ -87,6 +115,11 @@ private:
     UINT override_width_ = 0;
     UINT override_height_ = 0;
     bool drew_this_call_ = false;
+    // "default fake buffer count" a normal (non-resize) reinit sees via get_swap_chain_buffer_desc().
+    UINT desc_count_ = 2;
+    UINT desc_width_ = 1920;
+    UINT desc_height_ = 1080;
+    bool desc_should_fail_ = false;
 };
 
 }  // namespace
@@ -141,4 +174,64 @@ TEST(dx12_renderer_skips_drawing_on_a_zero_size_back_buffer) {
     r.try_install();
     r.simulate_create_swap_chain(1);
     CHECK(r.simulate_present_with_buffer_size(1, 0, 0) == false);  // drew nothing, no divide-by-zero
+}
+
+TEST(dx12_renderer_releases_every_backbuffer_reference_before_resize) {
+    // Not just the descriptor-heap slot: ResizeBuffers itself fails if any COM reference to a back
+    // buffer is still outstanding (correction point 4) - so the *reference count*, not only the RTV
+    // heap's logical size, must reach zero before `before=true` returns.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.held_buffer_refs_for_test() > 0);
+    r.simulate_resize_buffers(1, /*before=*/true, /*new_count=*/2, /*width=*/1920, /*height=*/1080);
+    CHECK_EQ(r.held_buffer_refs_for_test(), 0u);
+    CHECK_EQ(r.rtv_count_for_test(), 0u);
+}
+
+TEST(dx12_renderer_recreates_rtv_heap_when_buffer_count_changes) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);  // default fake buffer count (2)
+    r.simulate_resize_buffers(1, true, /*new_count=*/3, 2560, 1440);
+    r.simulate_resize_buffers(1, false, /*new_count=*/3, 2560, 1440);
+    CHECK_EQ(r.rtv_count_for_test(), 3u);  // not still sized for the old count
+    CHECK_EQ(r.held_buffer_refs_for_test(), 3u);
+    CHECK(r.status() == RendererStatus::Active);  // resize alone must not leave the renderer in Error
+}
+
+TEST(dx12_renderer_resize_round_trip_preserves_active_status_across_multiple_resizes) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    r.simulate_resize_buffers(1, true, 2, 1920, 1080);
+    r.simulate_resize_buffers(1, false, 2, 1920, 1080);
+    CHECK_EQ(r.rtv_count_for_test(), 2u);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+TEST(dx12_renderer_goes_to_error_when_resize_buffers_did_not_actually_take_effect) {
+    // HookCallbacks::on_resize_buffers's signature is just (swap_chain, before) - no HRESULT. This
+    // renderer must not blindly assume the real ResizeBuffers call succeeded just because
+    // `before=false` was asked for; if the swap chain cannot report a valid buffer count/size right
+    // after, that is the failure signal, and the renderer goes to Error rather than recreating
+    // against stale/wrong state.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+    r.simulate_resize_buffers(1, true, 2, 1920, 1080);
+    r.simulate_resize_buffers_desc_failure();
+    r.simulate_resize_buffers(1, false, 2, 1920, 1080);
+    CHECK(r.status() == RendererStatus::Error);
+    CHECK(!r.unavailable_reason().empty());
 }

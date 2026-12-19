@@ -66,7 +66,7 @@ bool Dx12Renderer::do_install(std::string& why) {
     callbacks.on_create_swap_chain = &Dx12Renderer::trampoline_on_create_swap_chain;
     callbacks.on_before_present = &Dx12Renderer::trampoline_on_before_present;
     callbacks.on_present = &Dx12Renderer::trampoline_on_present;
-    callbacks.on_resize_buffers = nullptr;  // Task 4's job; dx12_hook.cpp null-checks before calling.
+    callbacks.on_resize_buffers = &Dx12Renderer::trampoline_on_resize_buffers;
     if (!kt::render::install(callbacks, why)) {
         if (s_active == this) s_active = nullptr;
         return false;
@@ -93,6 +93,10 @@ void Dx12Renderer::trampoline_on_before_present(IDXGISwapChain* swap_chain) {
 
 void Dx12Renderer::trampoline_on_present(IDXGISwapChain* swap_chain, HRESULT hr) {
     if (s_active) s_active->handle_present(swap_chain, hr);
+}
+
+void Dx12Renderer::trampoline_on_resize_buffers(IDXGISwapChain* swap_chain, bool before) {
+    if (s_active) s_active->handle_resize_buffers(swap_chain, before);
 }
 
 // ---- the state machine (shared by production and FakeDx12Renderer's simulate_*) ----------------
@@ -131,6 +135,14 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         }
         current_swap_chain_ = swap_chain;
         ++reinit_count_;
+        // Seed the resize-tracking counters from the same seam handle_resize_buffers() uses to
+        // verify a resize - keeps "how many back-buffer refs/RTVs are currently valid" accurate
+        // from the very first reinit, not only after the first resize.
+        UINT count = 0, width = 0, height = 0;
+        if (get_swap_chain_buffer_desc(swap_chain, count, width, height)) {
+            held_buffer_refs_ = count;
+            rtv_count_ = count;
+        }
     }
 
     UINT width = 0, height = 0;
@@ -159,6 +171,50 @@ void Dx12Renderer::handle_present(IDXGISwapChain* swap_chain, HRESULT hr) {
         set_status(RendererStatus::Active, std::string());
     }
     frame_submitted_this_call_ = false;
+}
+
+void Dx12Renderer::handle_resize_buffers(IDXGISwapChain* swap_chain, bool before) {
+    if (!swap_chain) return;
+
+    if (before) {
+        // Must complete before the real, wrapped ResizeBuffers call runs (dx12_hook.cpp's
+        // resize_buffers_trampoline calls on_resize_buffers(before=true) first, then the original):
+        // the GPU must not still be using a back buffer we are about to Release(), and every COM
+        // reference this renderer holds must be gone - otherwise the game's own ResizeBuffers call
+        // fails with DXGI_ERROR_INVALID_CALL because of a reference it doesn't know about.
+        wait_for_gpu_idle();
+        release_back_buffer_resources();
+        held_buffer_refs_ = 0;
+        rtv_count_ = 0;
+        return;
+    }
+
+    // before == false. dx12_hook.cpp's resize_buffers_trampoline currently only fires this once the
+    // real ResizeBuffers call has already returned a success HRESULT (it gates on SUCCEEDED(hr)) -
+    // but HookCallbacks::on_resize_buffers's own signature carries no HRESULT, and this renderer
+    // must not rely on that gate as its only line of defense (a future change to the gate, or this
+    // callback being reused in a context without it, must not silently corrupt renderer state). So:
+    // independently verify the resize actually took effect by re-querying the swap chain's own
+    // buffer count/size. A swap chain that cannot report a valid (nonzero) count/width/height right
+    // after a resize is treated as a failed resize, not assumed to have worked.
+    UINT new_count = 0, width = 0, height = 0;
+    if (!get_swap_chain_buffer_desc(swap_chain, new_count, width, height) || new_count == 0 || width == 0 ||
+        height == 0) {
+        set_status(RendererStatus::Error,
+                   "Dx12Renderer: ResizeBuffers appears to have failed - the resized swap chain did "
+                   "not report a valid buffer count/size; not recreating resources against stale state");
+        return;
+    }
+
+    std::string why;
+    if (!recreate_back_buffer_resources(swap_chain, new_count, why)) {
+        set_status(RendererStatus::Error,
+                   why.empty() ? "Dx12Renderer: failed to recreate back-buffer resources after ResizeBuffers"
+                               : why);
+        return;
+    }
+    held_buffer_refs_ = new_count;
+    rtv_count_ = new_count;
 }
 
 // ---- real D3D12/ImGui work (not exercised by host tests - see FakeDx12Renderer) -----------------
@@ -371,6 +427,118 @@ bool Dx12Renderer::get_back_buffer_size(IDXGISwapChain* swap_chain, UINT& width,
     if (FAILED(hr)) return false;
     width = desc.Width;
     height = desc.Height;
+    return true;
+}
+
+bool Dx12Renderer::get_swap_chain_buffer_desc(IDXGISwapChain* swap_chain, UINT& count, UINT& width,
+                                               UINT& height) const {
+    count = 0;
+    width = 0;
+    height = 0;
+    if (!swap_chain) return false;
+    IDXGISwapChain1* swap_chain1 = nullptr;
+    if (FAILED(swap_chain->QueryInterface(IID_IDXGISwapChain1, reinterpret_cast<void**>(&swap_chain1))) ||
+        !swap_chain1) {
+        return false;
+    }
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    const HRESULT hr = swap_chain1->GetDesc1(&desc);
+    swap_chain1->Release();
+    if (FAILED(hr)) return false;
+    count = desc.BufferCount;
+    width = desc.Width;
+    height = desc.Height;
+    return true;
+}
+
+void Dx12Renderer::release_back_buffer_resources() {
+    for (auto*& buffer : back_buffers_) {
+        if (buffer) {
+            buffer->Release();
+            buffer = nullptr;
+        }
+    }
+    back_buffers_.clear();
+    // rtv_heap_ itself is deliberately left alone here - it is only destroyed/recreated in
+    // recreate_back_buffer_resources(), and only if the new buffer count actually differs from its
+    // current capacity. Dropping the per-buffer COM references above is what the real DXGI contract
+    // requires before the original ResizeBuffers call; the heap object surviving in the meantime
+    // holds no back-buffer reference of its own (a descriptor heap owns no resource references).
+}
+
+bool Dx12Renderer::recreate_back_buffer_resources(IDXGISwapChain* swap_chain, UINT new_count, std::string& why) {
+    if (!gpu_initialized_ || !device_) {
+        why = "Dx12Renderer: cannot recreate back-buffer resources after ResizeBuffers - GPU resources "
+              "are not initialized";
+        return false;
+    }
+
+    // A D3D12 descriptor heap's NumDescriptors is fixed at creation time - a changed buffer count
+    // cannot be handled by re-populating the existing RTV heap, it must be destroyed and recreated.
+    if (new_count != buffer_count_ || !rtv_heap_) {
+        if (rtv_heap_) {
+            rtv_heap_->Release();
+            rtv_heap_ = nullptr;
+        }
+        D3D12_DESCRIPTOR_HEAP_DESC rtv_heap_desc{};
+        rtv_heap_desc.NumDescriptors = new_count;
+        rtv_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        rtv_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+        const HRESULT hr = device_->CreateDescriptorHeap(&rtv_heap_desc, IID_ID3D12DescriptorHeap,
+                                                           reinterpret_cast<void**>(&rtv_heap_));
+        if (FAILED(hr)) {
+            why = "Dx12Renderer: CreateDescriptorHeap (RTV) failed while recreating for the new "
+                  "ResizeBuffers count";
+            return false;
+        }
+        rtv_descriptor_size_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    }
+
+    IDXGISwapChain1* swap_chain1 = nullptr;
+    if (FAILED(swap_chain->QueryInterface(IID_IDXGISwapChain1, reinterpret_cast<void**>(&swap_chain1))) ||
+        !swap_chain1) {
+        why = "Dx12Renderer: resized swap chain does not implement IDXGISwapChain1 - cannot GetBuffer";
+        return false;
+    }
+
+    back_buffers_.assign(new_count, nullptr);
+    for (UINT i = 0; i < new_count; ++i) {
+        const HRESULT hr =
+            swap_chain1->GetBuffer(i, IID_ID3D12Resource, reinterpret_cast<void**>(&back_buffers_[i]));
+        if (FAILED(hr)) {
+            why = "Dx12Renderer: IDXGISwapChain1::GetBuffer failed for buffer " + std::to_string(i) +
+                  " after ResizeBuffers";
+            swap_chain1->Release();
+            return false;
+        }
+        device_->CreateRenderTargetView(back_buffers_[i], nullptr, rtv_handle_for(i));
+    }
+    swap_chain1->Release();
+
+    // Per-back-buffer-index command allocators and frame_fence_values_ must track the new buffer
+    // count too: wait_for_frame_fence()/draw_frame() index frame_fence_values_/command_allocators_
+    // by back-buffer index, which is only meaningful sized to the current buffer count - a stale
+    // fence value recorded before the resize must never be waited on against a resized/recreated
+    // index array.
+    if (new_count != command_allocators_.size()) {
+        for (auto* allocator : command_allocators_) {
+            if (allocator) allocator->Release();
+        }
+        command_allocators_.assign(new_count, nullptr);
+        for (UINT i = 0; i < new_count; ++i) {
+            const HRESULT hr = device_->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT, IID_ID3D12CommandAllocator,
+                reinterpret_cast<void**>(&command_allocators_[i]));
+            if (FAILED(hr)) {
+                why = "Dx12Renderer: CreateCommandAllocator failed for buffer " + std::to_string(i) +
+                      " after ResizeBuffers";
+                return false;
+            }
+        }
+    }
+    frame_fence_values_.assign(new_count, 0);
+
+    buffer_count_ = new_count;
     return true;
 }
 
