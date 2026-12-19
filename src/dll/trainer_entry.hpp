@@ -14,6 +14,8 @@
 namespace kt {
 
 void InitializeTrainer(HMODULE module);
-void ShutdownTrainer();
+// Explicit FreeLibrary only: removes the hooks, leaves GPU/ImGui state allocated (see the comment on
+// UnloadTrainerHooksOnly() in trainer_entry.cpp for why).
+void UnloadTrainerHooksOnly();
 
 }  // namespace kt

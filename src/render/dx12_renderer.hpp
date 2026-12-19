@@ -51,6 +51,12 @@ public:
     // this method does not retry on failure - that policy belongs to the caller, not here.
     bool try_install();
 
+    // Explicit-unload teardown only (see src/dll/entry.cpp's DLL_PROCESS_DETACH): quiescent removal
+    // of the win32 input subclass and the D3D12/DXGI hook, nothing else. It never calls
+    // release_gpu_resources(), wait_for_gpu_idle() or any ImGui shutdown, because those are what
+    // deadlock under the loader lock during FreeLibrary. Leaves GPU/ImGui state allocated.
+    void shutdown_hooks_only();
+
     // Test-only, but kept on the real class (not just the fake) because the state machine that
     // increments it - the reinit branch inside handle_before_present() - lives here, in production
     // code; a fake override would only be testing itself.

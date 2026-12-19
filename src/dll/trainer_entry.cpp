@@ -19,13 +19,11 @@ namespace {
 HANDLE g_mutex = nullptr;
 SinglePlayerDataSource g_sp_source;
 MultiplayerDataSource g_mp_source;
-// std::optional, not a bare Dx12Renderer, so ShutdownTrainer() can force ~Dx12Renderer() to run
-// explicitly (g_renderer.reset()) at the exact point in ShutdownTrainer() the quiescent-shutdown
-// sequence requires, rather than relying on this global's static-destructor timing - which would
-// run only after FreeLibraryAndExitThread, too late to guarantee no dx12_hook trampoline is
-// mid-execution when this function's own log::close()/mutex cleanup runs (see the comment that
-// used to live on this line, now resolved below in ShutdownTrainer()).
-std::optional<Dx12Renderer> g_renderer;
+// A raw, heap-allocated pointer that is never deleted. Destroying it would run ~Dx12Renderer()'s GPU
+// and ImGui teardown, which deadlocks under the loader lock during an explicit FreeLibrary (Task 9).
+// On explicit unload, UnloadTrainerHooksOnly() removes the hooks and deliberately leaks this object.
+// Process termination never reaches here (src/dll/entry.cpp skips teardown entirely in that case).
+Dx12Renderer* g_renderer = nullptr;
 FeatureRegistry g_registry;
 
 }  // namespace
@@ -54,7 +52,7 @@ void InitializeTrainer(HMODULE module) {
     // only fails if d3d12.dll/dxgi.dll are not yet loaded into this process or no GPU adapter is
     // available at this exact moment. Retry up to 5 times on a 200ms sleep (1s total) on this same
     // init thread (already off the loader lock - see src/dll/entry.cpp) to cover that narrow race.
-    g_renderer.emplace();
+    g_renderer = new Dx12Renderer();
     constexpr int kInstallAttempts = 5;
     constexpr DWORD kInstallRetryDelayMs = 200;
     bool install_ok = false;
@@ -92,19 +90,16 @@ void InitializeTrainer(HMODULE module) {
     log::info(build_attach_summary(summary));
 }
 
-void ShutdownTrainer() {
-    // Quiescent renderer/hook teardown (Stage 2A Task 6, correction point 6), BEFORE the
-    // "detaching" log line below: g_renderer's destructor (src/render/dx12_renderer.cpp) already
-    // implements the full required sequence in order - remove_win32_input() ->
-    // kt::render::begin_shutdown() -> kt::render::wait_for_quiescence() (bounded, logs a warning and
-    // proceeds on timeout, never an unbounded wait) -> the renderer's own GPU fence wait -> ImGui
-    // shutdown -> ImGui::DestroyContext() -> kt::render::remove(). g_renderer is a
-    // std::optional<Dx12Renderer> specifically so this reset() can force that destructor to run
-    // right here, explicitly, rather than relying on static/global destructor timing - which would
-    // run only after FreeLibraryAndExitThread, too late to guarantee no trampoline is mid-execution
-    // when this function's own log::close()/mutex cleanup below runs.
-    g_renderer.reset();
-    log::info("KCD2Trainer-V2 detaching");
+void UnloadTrainerHooksOnly() {
+    // Explicit FreeLibrary only (src/dll/entry.cpp). Removes the input subclass and the D3D12/DXGI
+    // vtable hooks, bounded by wait_for_quiescence(), and nothing else. The hook removal is
+    // safety-critical: the host game keeps running after the unload, so any still-patched vtable slot
+    // would jump into unmapped memory on the next Present(). GPU/ImGui teardown is deliberately NOT
+    // done: it deadlocks when run under the loader lock during FreeLibrary (Task 9, two failed
+    // attempts). So g_renderer is never reset or deleted here and its GPU/ImGui state is leaked for
+    // the remaining life of the process. No code in this project calls FreeLibrary on this DLL today.
+    if (g_renderer) g_renderer->shutdown_hooks_only();
+    log::info("KCD2Trainer-V2 detaching: hooks removed; GPU/ImGui state intentionally not released");
     log::close();
     if (g_mutex) {
         ReleaseMutex(g_mutex);

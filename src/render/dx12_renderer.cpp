@@ -92,6 +92,18 @@ bool Dx12Renderer::do_install(std::string& why) {
     return true;
 }
 
+void Dx12Renderer::shutdown_hooks_only() {
+    if (!install_succeeded_) return;
+    // Same quiescent ordering as the destructor's first steps, minus every GPU/ImGui step.
+    kt::render::remove_win32_input();
+    kt::render::begin_shutdown();
+    if (!kt::render::wait_for_quiescence(std::chrono::milliseconds(2000))) {
+        kt::log::warn("Dx12Renderer: timed out after 2s waiting for in-flight dx12_hook "
+                       "trampoline calls to drain before hook removal; proceeding anyway");
+    }
+    do_remove();  // kt::render::remove() restores every patched vtable slot, then s_active = nullptr
+}
+
 void Dx12Renderer::do_remove() {
     if (kt::render::is_installed()) {
         if (!kt::render::remove()) {

@@ -27,3 +27,8 @@ real engine hooking:
 This test has not been run. Running it is the first task of the real-game verification that must
 happen before any feature in the Feature Registry can move from `NotImplemented` to `Implemented` or
 `Tested`.
+
+Known, deliberate limitation (Stage 2A, Task 9): an explicit `FreeLibrary` of `KCD2Trainer-V2.dll` removes the
+D3D12/DXGI vtable hooks and the input subclass, but does not release the GPU/ImGui state (it is leaked until the
+host process exits), because that teardown deadlocks under the loader lock during `FreeLibrary`. Process termination
+does no teardown at all. No code in this project calls `FreeLibrary` on this DLL today.
