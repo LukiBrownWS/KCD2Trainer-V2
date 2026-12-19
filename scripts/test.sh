@@ -16,7 +16,9 @@ if [ -z "${TMP:-}" ] || [ -z "${TEMP:-}" ]; then
 fi
 
 cmake -S . -B build -G Ninja
-ninja -C build -j1 kt_v2_native_tests
+ninja -C build -j1
 ./build/kt_v2_native_tests.exe
+
+./scripts/check_distribution.sh
 
 echo "ALL TEST SUITES PASSED"

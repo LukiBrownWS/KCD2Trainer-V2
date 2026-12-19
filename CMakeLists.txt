@@ -11,6 +11,12 @@ set(KT_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(WIN32)
   add_compile_definitions(KT_VERSION="${PROJECT_VERSION}" KT_VERSION_W=L"${PROJECT_VERSION}")
+  # Statically link the MinGW runtime (libgcc, libstdc++, libwinpthread) into every binary that
+  # ships to a machine without this toolchain installed. Without this, KCD2Trainer-V2.exe and
+  # KCD2TrainerV2.dll depend on libgcc_s_seh-1.dll/libstdc++-6.dll/libwinpthread-1.dll, which exist
+  # only inside MSYS2/MinGW and are absent on a stock Windows install ("... libgcc_s_seh-1.dll was
+  # not found"). Confirmed by objdump -p on both binaries before this fix.
+  set(KT_V2_WIN_LINK -static -static-libgcc -static-libstdc++ -Wl,--gc-sections -s)
 endif()
 
 # ---------------- portable core (unit tested natively) ----------------
@@ -47,7 +53,7 @@ if(WIN32)
   set_target_properties(KCD2TrainerV2Loader PROPERTIES OUTPUT_NAME "KCD2Trainer-V2")
   target_include_directories(KCD2TrainerV2Loader PRIVATE src)
   target_compile_definitions(KCD2TrainerV2Loader PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-  target_link_options(KCD2TrainerV2Loader PRIVATE -municode)
+  target_link_options(KCD2TrainerV2Loader PRIVATE -municode ${KT_V2_WIN_LINK})
   target_link_libraries(KCD2TrainerV2Loader PRIVATE kt_v2_portable shell32 ole32 advapi32 user32)
 endif()
 
@@ -57,5 +63,6 @@ if(WIN32)
   set_target_properties(KCD2TrainerV2 PROPERTIES PREFIX "" OUTPUT_NAME "KCD2Trainer-V2")
   target_include_directories(KCD2TrainerV2 PRIVATE src)
   target_compile_definitions(KCD2TrainerV2 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_options(KCD2TrainerV2 PRIVATE ${KT_V2_WIN_LINK})
   target_link_libraries(KCD2TrainerV2 PRIVATE kt_v2_portable shell32 ole32)
 endif()
