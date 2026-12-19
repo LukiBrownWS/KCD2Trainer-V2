@@ -37,6 +37,19 @@ endif()
 add_library(kt_v2_portable STATIC ${KT_V2_PORTABLE_SOURCES})
 target_include_directories(kt_v2_portable PUBLIC src)
 
+# ---------------- D3D12/DXGI vtable hook (Stage 2A renderer core) ----------------
+if(WIN32)
+  set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp)
+  add_library(kt_v2_render STATIC ${KT_V2_RENDER_SOURCES})
+  target_include_directories(kt_v2_render PUBLIC src)
+  target_compile_definitions(kt_v2_render PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  # dxguid provides the IID_* GUID storage (IID_ID3D12Device, IID_IDXGIFactory4, ...) that
+  # DEFINE_GUID only declares extern on this (non-MSVC) toolchain - needed in addition to the
+  # brief's own d3d12/dxgi for dx12_hook.cpp to link.
+  target_link_libraries(kt_v2_render PUBLIC d3d12 dxgi dxguid)
+  target_link_options(kt_v2_render PRIVATE ${KT_V2_WIN_LINK})
+endif()
+
 # ---------------- native unit tests ----------------
 file(GLOB KT_V2_NATIVE_TESTS tests/native/test_*.cpp)
 add_executable(kt_v2_native_tests tests/native/main.cpp ${KT_V2_NATIVE_TESTS})
@@ -44,7 +57,7 @@ target_link_libraries(kt_v2_native_tests PRIVATE kt_v2_portable)
 target_include_directories(kt_v2_native_tests PRIVATE tests/native)
 if(WIN32)
   target_compile_definitions(kt_v2_native_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-  target_link_libraries(kt_v2_native_tests PRIVATE shell32 ole32)
+  target_link_libraries(kt_v2_native_tests PRIVATE shell32 ole32 kt_v2_render)
 endif()
 
 # ---------------- loader executable ----------------
