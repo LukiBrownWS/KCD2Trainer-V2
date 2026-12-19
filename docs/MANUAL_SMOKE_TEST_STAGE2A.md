@@ -100,9 +100,13 @@ Pass/Fail/Could not test — actual line observed:
    — that is a real, reportable outcome, not a step to silently retry until it says `Active`.
 4. Confirm the line `Frames presented since last (re)init: <N>` shows a non-zero value that
    visibly increases (watch it for a couple of seconds; it should count up every frame).
+5. Confirm the window also shows the line `Press INSERT or ESC to close.` (source:
+   `proof_of_life.cpp` line 18) — this is a quick way to confirm you are looking at the real
+   proof-of-life window and not something else drawn by the game or another overlay.
 
 Record: window title seen, status text seen, frame-count behavior (did it increase, stay at
-0, not appear at all) — Pass/Fail/Could not test.
+0, not appear at all), and whether the "Press INSERT or ESC to close." line was present —
+Pass/Fail/Could not test.
 
 ## 4. Mouse-look capture while menu open, release on close (INSERT and ESC, separately)
 
@@ -111,9 +115,10 @@ since the brief calls these out as distinct cases to verify independently.
 
 ### 4a. Close via INSERT
 1. Press `INSERT` to open the menu.
-2. Confirm mouse-look (camera turning via mouse movement) is captured by the menu, i.e.
-   moving the mouse over the game view no longer turns the camera while a widget area would
-   otherwise consume it (see step 5 for the nuance here).
+2. Confirm the expected behavior plainly: with the cursor over an ImGui window, camera look
+   does not turn; with the cursor off any ImGui widget (still over the bare game view, menu
+   still open), camera look does turn (see Section 5 for the nuance of testing this transition
+   without closing the menu).
 3. Press `INSERT` again to close the menu.
 4. Confirm mouse-look returns to the game **immediately** — no delay, no need to click into
    the game window first.
@@ -161,9 +166,16 @@ observed.
 2. Confirm no crash.
 3. If (and only if) the game actually reports a device-removed/reset event — this may not be
    reliably reproducible by Alt-Tab alone on every system, so treat "nothing happened" as a
-   legitimate, recordable outcome rather than something to force — confirm `trainer.log` shows
-   a reinit, and confirm the proof-of-life window reappears and is functional (updating frame
-   count, `Active` status) afterward, rather than staying in `Error`.
+   legitimate, recordable outcome rather than something to force — confirm a reinit actually
+   happened and the proof-of-life window is functional afterward. **There is no dedicated
+   reinit-success log line to search for**: `Dx12Renderer`'s reinit path
+   (`src/render/dx12_renderer.cpp`, around `++reinit_count_; frame_count_ = 0;`) only
+   increments an internal counter and resets the frame counter — it does not call
+   `log::info`/`log::warn`/`log::error` on the success path (those exist only for failure
+   cases elsewhere in the file). The actually-observable signal is the proof-of-life window's
+   own `Frames presented since last (re)init: <N>` counter (see Section 3): confirm it drops
+   back down to a low value and then rises again after the Alt-Tab, and confirm the window
+   still reports `D3D12 renderer: Active` afterward rather than staying in `Error`.
 4. If no device-loss event occurred, record that explicitly (e.g. "Could not test the
    reinit-after-device-loss path: Alt-Tab did not trigger a device-removed/reset event on this
    system/driver").
@@ -214,8 +226,8 @@ close.
 
 ## Summary table (fill in after running)
 
-| # | Item | Result | Actual observation |
-|---|------|--------|---------------------|
+| # | Item | Result (Pass / Fail / Could not test) | Actual observation |
+|---|------|----------------------------------------|---------------------|
 | 0 | Build/deploy baseline | | |
 | 1 | Install retry/success line | | |
 | 2 | Liveness diagnostic outcome | | |
