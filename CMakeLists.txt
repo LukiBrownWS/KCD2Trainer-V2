@@ -37,9 +37,30 @@ endif()
 add_library(kt_v2_portable STATIC ${KT_V2_PORTABLE_SOURCES})
 target_include_directories(kt_v2_portable PUBLIC src)
 
-# ---------------- D3D12/DXGI vtable hook (Stage 2A renderer core) ----------------
+# ---------------- ImGui 1.91.9 (vendored, Stage 2A renderer) ----------------
+# Defined before kt_v2_render (below) so that target can link it directly, instead of relying on a
+# forward reference to a target CMake has not parsed yet.
 if(WIN32)
-  set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp)
+  set(KT_V2_IMGUI_DIR ${KT_ROOT}/third_party/imgui)
+  add_library(kt_v2_imgui STATIC
+    ${KT_V2_IMGUI_DIR}/imgui.cpp ${KT_V2_IMGUI_DIR}/imgui_draw.cpp
+    ${KT_V2_IMGUI_DIR}/imgui_tables.cpp ${KT_V2_IMGUI_DIR}/imgui_widgets.cpp
+    ${KT_V2_IMGUI_DIR}/backends/imgui_impl_win32.cpp ${KT_V2_IMGUI_DIR}/backends/imgui_impl_dx12.cpp)
+  target_include_directories(kt_v2_imgui PUBLIC ${KT_V2_IMGUI_DIR} ${KT_V2_IMGUI_DIR}/backends)
+  target_compile_definitions(kt_v2_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+  target_link_options(kt_v2_imgui PRIVATE ${KT_V2_WIN_LINK})
+  # dwmapi.dll (imgui_impl_win32.cpp's DWM blur/colorization calls) and d3dcompiler_47.dll
+  # (imgui_impl_dx12.cpp's D3DCompile of its embedded HLSL shaders at first use) are both stock
+  # Windows system components - not a MinGW runtime DLL and not something the trainer ships -
+  # confirmed present at C:\Windows\System32 on a current Windows 10/11 box, same standing as
+  # d3d12.dll/dxgi.dll. check_distribution.sh only screens for MinGW-runtime DLLs, so this does not
+  # change what it checks; noted here since the plan text named only d3d12/dxgi explicitly.
+  target_link_libraries(kt_v2_imgui PUBLIC dwmapi d3dcompiler)
+endif()
+
+# ---------------- D3D12/DXGI vtable hook + Dx12Renderer (Stage 2A renderer core) ----------------
+if(WIN32)
+  set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp src/render/dx12_renderer.cpp)
   add_library(kt_v2_render STATIC ${KT_V2_RENDER_SOURCES})
   target_include_directories(kt_v2_render PUBLIC src)
   target_compile_definitions(kt_v2_render PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -47,8 +68,10 @@ if(WIN32)
   # DEFINE_GUID only declares extern on this (non-MSVC) toolchain - needed in addition to the
   # brief's own d3d12/dxgi for dx12_hook.cpp to link. kt_v2_portable provides kt::log, used for
   # this module's own chain-safety/rollback diagnostics instead of stderr (invisible once this
-  # code is running inside the injected game process).
-  target_link_libraries(kt_v2_render PUBLIC d3d12 dxgi dxguid kt_v2_portable)
+  # code is running inside the injected game process). kt_v2_imgui is pulled in here (not by
+  # dx12_hook.cpp, which is pure Win32/D3D12/DXGI) because Dx12Renderer (Task 3) is the first thing
+  # in this target that actually drives ImGui_ImplDX12_*/ImGui_ImplWin32_*/ImGui::*.
+  target_link_libraries(kt_v2_render PUBLIC d3d12 dxgi dxguid kt_v2_portable kt_v2_imgui)
   target_link_options(kt_v2_render PRIVATE ${KT_V2_WIN_LINK})
 endif()
 
@@ -80,14 +103,4 @@ if(WIN32)
   target_compile_definitions(KCD2TrainerV2 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_options(KCD2TrainerV2 PRIVATE ${KT_V2_WIN_LINK})
   target_link_libraries(KCD2TrainerV2 PRIVATE kt_v2_portable shell32 ole32)
-
-  # ---------------- ImGui 1.91.9 (vendored, Stage 2A renderer) ----------------
-  set(KT_V2_IMGUI_DIR ${KT_ROOT}/third_party/imgui)
-  add_library(kt_v2_imgui STATIC
-    ${KT_V2_IMGUI_DIR}/imgui.cpp ${KT_V2_IMGUI_DIR}/imgui_draw.cpp
-    ${KT_V2_IMGUI_DIR}/imgui_tables.cpp ${KT_V2_IMGUI_DIR}/imgui_widgets.cpp
-    ${KT_V2_IMGUI_DIR}/backends/imgui_impl_win32.cpp ${KT_V2_IMGUI_DIR}/backends/imgui_impl_dx12.cpp)
-  target_include_directories(kt_v2_imgui PUBLIC ${KT_V2_IMGUI_DIR} ${KT_V2_IMGUI_DIR}/backends)
-  target_compile_definitions(kt_v2_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
-  target_link_options(kt_v2_imgui PRIVATE ${KT_V2_WIN_LINK})
 endif()

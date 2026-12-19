@@ -11,6 +11,7 @@ namespace kt {
 enum class RendererStatus {
     Active,          // hooked into the game's swap chain and drawing
     NotImplemented,  // no renderer backend has been built yet
+    Error,           // install/runtime failure or a detected device loss - see unavailable_reason()
 };
 
 class IRenderer {
