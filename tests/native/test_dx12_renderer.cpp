@@ -68,6 +68,14 @@ public:
 
     int reinit_calls_for_test() const { return reinit_calls_; }
 
+    // Stands in for recreate_back_buffer_resources()'s real GetBuffer/CreateCommandAllocator loops
+    // failing partway through (e.g. a transient OOM) - lets a test drive handle_resize_buffers()'s
+    // failure branch without needing a real D3D12 object.
+    void set_recreate_back_buffer_result(bool ok, std::string why) {
+        recreate_ok_ = ok;
+        recreate_why_ = std::move(why);
+    }
+
 protected:
     bool do_install(std::string& why) override {
         why = install_why_;
@@ -103,7 +111,13 @@ protected:
         return true;
     }
     void release_back_buffer_resources() override {}
-    bool recreate_back_buffer_resources(IDXGISwapChain*, UINT, std::string&) override { return true; }
+    bool recreate_back_buffer_resources(IDXGISwapChain*, UINT, std::string& why) override {
+        if (!recreate_ok_) {
+            why = recreate_why_;
+            return false;
+        }
+        return true;
+    }
 
 private:
     bool install_ok_ = true;
@@ -120,6 +134,8 @@ private:
     UINT desc_width_ = 1920;
     UINT desc_height_ = 1080;
     bool desc_should_fail_ = false;
+    bool recreate_ok_ = true;
+    std::string recreate_why_;
 };
 
 }  // namespace
@@ -234,4 +250,34 @@ TEST(dx12_renderer_goes_to_error_when_resize_buffers_did_not_actually_take_effec
     r.simulate_resize_buffers(1, false, 2, 1920, 1080);
     CHECK(r.status() == RendererStatus::Error);
     CHECK(!r.unavailable_reason().empty());
+}
+
+TEST(dx12_renderer_resize_recreate_failure_sets_error_and_recovers_on_next_present) {
+    // If the real recreate_back_buffer_resources() (its GetBuffer/CreateCommandAllocator loops)
+    // fails partway through, it must never leave back_buffers_/command_allocators_ sized to the new
+    // count with some null entries inside - draw_frame()'s guards only check .empty()/.size(), not
+    // individual entries, so a half-filled vector would crash the next frame instead of being safely
+    // skipped. This also proves the state-machine half of that fix: on this failure,
+    // handle_resize_buffers() must report Error AND reset current_swap_chain_ (same recovery pattern
+    // as handle_before_present()'s own reinit-failure branch) so the very next Present against this
+    // same, unchanged swap-chain pointer is treated as an identity change and forces a full, clean
+    // reinit - instead of the renderer staying permanently wedged against this one failed resize.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+    r.simulate_resize_buffers(1, true, 2, 1920, 1080);
+    r.set_recreate_back_buffer_result(false, "simulated GetBuffer failure after ResizeBuffers");
+    r.simulate_resize_buffers(1, false, 2, 1920, 1080);
+    CHECK(r.status() == RendererStatus::Error);
+    CHECK_EQ(r.unavailable_reason(), std::string("simulated GetBuffer failure after ResizeBuffers"));
+    CHECK_EQ(r.held_buffer_refs_for_test(), 0u);  // no stale/partial count survives the failure
+    CHECK_EQ(r.rtv_count_for_test(), 0u);
+    const int reinit_before = r.reinit_calls_for_test();
+    r.simulate_present(1, S_OK);  // same swap-chain pointer as ever - no new on_create_swap_chain
+    CHECK_EQ(r.reinit_calls_for_test(), reinit_before + 1);  // forced a fresh reinit, not a draw
+                                                              // against corrupted leftover state
+    CHECK(r.status() == RendererStatus::Active);  // the fresh reinit recovered cleanly
 }

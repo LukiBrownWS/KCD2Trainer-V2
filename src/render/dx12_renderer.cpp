@@ -208,6 +208,12 @@ void Dx12Renderer::handle_resize_buffers(IDXGISwapChain* swap_chain, bool before
 
     std::string why;
     if (!recreate_back_buffer_resources(swap_chain, new_count, why)) {
+        // Same recovery pattern as handle_before_present()'s reinit-failure branch: reset
+        // current_swap_chain_ so the next Present against this same (unchanged) swap-chain pointer
+        // is necessarily treated as an identity change, triggering a full, clean
+        // release_gpu_resources()+reinit_gpu_resources() cycle - rather than the renderer staying
+        // permanently wedged against this one failed resize.
+        current_swap_chain_ = nullptr;
         set_status(RendererStatus::Error,
                    why.empty() ? "Dx12Renderer: failed to recreate back-buffer resources after ResizeBuffers"
                                : why);
@@ -473,6 +479,33 @@ bool Dx12Renderer::recreate_back_buffer_resources(IDXGISwapChain* swap_chain, UI
         return false;
     }
 
+    // Partial-acquisition safety net: draw_frame()'s only guards are back_buffers_.empty() and a
+    // size-only bounds check against command_allocators_ - neither catches a null *entry* inside a
+    // correctly-sized vector. If GetBuffer()/CreateCommandAllocator() fails partway through either
+    // loop below, we must never leave a vector sized to new_count with some valid and some null
+    // entries (the next GetCurrentBackBufferIndex() could land on a null one and crash). On any
+    // failure, release whatever was successfully acquired so far (don't leak it) and clear both
+    // vectors back to empty, so draw_frame()'s existing .empty()/.size() guards stay effective until
+    // a full reinit rebuilds everything from scratch.
+    auto fail = [&](std::string reason) -> bool {
+        why = std::move(reason);
+        for (auto*& buffer : back_buffers_) {
+            if (buffer) {
+                buffer->Release();
+                buffer = nullptr;
+            }
+        }
+        back_buffers_.clear();
+        for (auto*& allocator : command_allocators_) {
+            if (allocator) {
+                allocator->Release();
+                allocator = nullptr;
+            }
+        }
+        command_allocators_.clear();
+        return false;
+    };
+
     // A D3D12 descriptor heap's NumDescriptors is fixed at creation time - a changed buffer count
     // cannot be handled by re-populating the existing RTV heap, it must be destroyed and recreated.
     if (new_count != buffer_count_ || !rtv_heap_) {
@@ -487,9 +520,8 @@ bool Dx12Renderer::recreate_back_buffer_resources(IDXGISwapChain* swap_chain, UI
         const HRESULT hr = device_->CreateDescriptorHeap(&rtv_heap_desc, IID_ID3D12DescriptorHeap,
                                                            reinterpret_cast<void**>(&rtv_heap_));
         if (FAILED(hr)) {
-            why = "Dx12Renderer: CreateDescriptorHeap (RTV) failed while recreating for the new "
-                  "ResizeBuffers count";
-            return false;
+            return fail("Dx12Renderer: CreateDescriptorHeap (RTV) failed while recreating for the new "
+                        "ResizeBuffers count");
         }
         rtv_descriptor_size_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     }
@@ -497,8 +529,7 @@ bool Dx12Renderer::recreate_back_buffer_resources(IDXGISwapChain* swap_chain, UI
     IDXGISwapChain1* swap_chain1 = nullptr;
     if (FAILED(swap_chain->QueryInterface(IID_IDXGISwapChain1, reinterpret_cast<void**>(&swap_chain1))) ||
         !swap_chain1) {
-        why = "Dx12Renderer: resized swap chain does not implement IDXGISwapChain1 - cannot GetBuffer";
-        return false;
+        return fail("Dx12Renderer: resized swap chain does not implement IDXGISwapChain1 - cannot GetBuffer");
     }
 
     back_buffers_.assign(new_count, nullptr);
@@ -506,10 +537,9 @@ bool Dx12Renderer::recreate_back_buffer_resources(IDXGISwapChain* swap_chain, UI
         const HRESULT hr =
             swap_chain1->GetBuffer(i, IID_ID3D12Resource, reinterpret_cast<void**>(&back_buffers_[i]));
         if (FAILED(hr)) {
-            why = "Dx12Renderer: IDXGISwapChain1::GetBuffer failed for buffer " + std::to_string(i) +
-                  " after ResizeBuffers";
             swap_chain1->Release();
-            return false;
+            return fail("Dx12Renderer: IDXGISwapChain1::GetBuffer failed for buffer " + std::to_string(i) +
+                        " after ResizeBuffers");
         }
         device_->CreateRenderTargetView(back_buffers_[i], nullptr, rtv_handle_for(i));
     }
@@ -530,9 +560,8 @@ bool Dx12Renderer::recreate_back_buffer_resources(IDXGISwapChain* swap_chain, UI
                 D3D12_COMMAND_LIST_TYPE_DIRECT, IID_ID3D12CommandAllocator,
                 reinterpret_cast<void**>(&command_allocators_[i]));
             if (FAILED(hr)) {
-                why = "Dx12Renderer: CreateCommandAllocator failed for buffer " + std::to_string(i) +
-                      " after ResizeBuffers";
-                return false;
+                return fail("Dx12Renderer: CreateCommandAllocator failed for buffer " + std::to_string(i) +
+                            " after ResizeBuffers");
             }
         }
     }
