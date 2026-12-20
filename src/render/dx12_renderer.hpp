@@ -360,6 +360,22 @@ private:
     // still bound) apart from some entirely unrelated swap chain belonging to a different window.
     HWND bound_hwnd_ = nullptr;
 
+    // C-1 (independent review, Critical): Fix 4 erases a pending_swap_chains_ entry as soon as it is
+    // consumed by a successful bind. But the renderer legitimately needs to *re*-bind the exact same
+    // swap-chain pointer later - e.g. after recreate_back_buffer_resources() fails inside
+    // handle_resize_buffers(before=false), or any FAILED Present in handle_present() - both of which
+    // clear current_swap_chain_ to null so the next handle_before_present() for that SAME pointer is
+    // necessarily treated as an identity change again, with no new on_create_swap_chain in between
+    // (the game didn't recreate the swap chain, this is a transient blip on the existing one). With
+    // the pending entry already erased, there would be no hwnd/queue/swap_chain1 left to rebind from.
+    // bound_key_/bound_entry_ retain the most recently successfully-consumed entry (overwritten on
+    // every successful bind, whichever pointer it was for) specifically so handle_before_present()
+    // can fall back to it when the presenting pointer equals bound_key_ but has no pending_swap_chains_
+    // entry of its own anymore. Guarded by state_mutex_ (only ever touched from inside
+    // handle_before_present(), which already holds it).
+    void* bound_key_ = nullptr;
+    PendingSwapChain bound_entry_{};
+
     // Finding I3: frame-count-based backoff for a failing reinit, so handle_before_present() does
     // not retry on literally every single Present call once a swap chain's reinit has failed.
     // last_failed_swap_chain_ is deliberately a bare pointer used only for identity comparison

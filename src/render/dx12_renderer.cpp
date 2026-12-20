@@ -248,6 +248,21 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
             return;
         }
 
+        // C-1 (independent review, Critical): no pending entry survives for this pointer (Fix 4
+        // erased it when it was first consumed), but this is the SAME pointer we were last
+        // successfully bound to - fall back to the retained bound_entry_ rather than attempting
+        // reinit_gpu_resources() with null hwnd/queue/swap_chain1 forever. Only applies while
+        // UNbound (current_swap_chain_ == nullptr already returned/continued past the check above
+        // for the bound case) - i.e. this chain's own binding was cleared by a transient
+        // Present/ResizeBuffers failure, not replaced by a genuinely different chain.
+        if (!has_pending && key == bound_key_ && bound_key_ != nullptr) {
+            hwnd = bound_entry_.hwnd;
+            queue = bound_entry_.queue;
+            swap_chain1 = bound_entry_.swap_chain1;
+            has_pending = true;  // treat as found for the rest of this method (erase below is then a
+                                  // harmless no-op, since this key isn't actually in the map anymore)
+        }
+
         // Finding I3: frame-count-based backoff - if this exact swap-chain pointer already failed a
         // reinit attempt recently, do not retry on literally every single Present call; wait until
         // kReinitRetryIntervalCalls calls have passed since the last attempt. (Any OTHER swap-chain
@@ -276,12 +291,19 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         calls_since_last_failed_reinit_ = 0;
         current_swap_chain_ = swap_chain;
         bound_hwnd_ = hwnd;
+        // C-1: remember this successful bind's full entry, keyed by this pointer, so a later
+        // same-pointer rebind (after a transient failure clears current_swap_chain_ with no new
+        // on_create_swap_chain in between) always has somewhere to recover hwnd/queue/swap_chain1
+        // from, even once Fix 4 has erased the original pending_swap_chains_ entry below.
+        bound_key_ = key;
+        bound_entry_ = PendingSwapChain{hwnd, queue, swap_chain1};
         ++reinit_count_;
         frame_count_ = 0;  // proof-of-life label is "frames presented since last (re)init"
 
         // Fix 4: erase the pending entry now that it has actually been consumed by a successful
         // bind - don't leave an already-bound entry sitting in the map for the rest of the game
-        // process's lifetime.
+        // process's lifetime. (A no-op if this bind came from the C-1 bound_entry_ fallback above,
+        // since that key is already absent from the map.)
         if (has_pending) {
             std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
             erase_pending_locked(key);

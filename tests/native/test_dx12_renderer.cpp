@@ -100,8 +100,21 @@ protected:
     }
     void do_remove() override {}
 
-    bool reinit_gpu_resources(HWND, ID3D12CommandQueue*, IDXGISwapChain1*, std::string& why) override {
+    bool reinit_gpu_resources(HWND hwnd, ID3D12CommandQueue* queue, IDXGISwapChain1* swap_chain,
+                               std::string& why) override {
         ++reinit_calls_;
+        // C-1 (independent review, Critical): match production's own reinit_gpu_resources() null
+        // check (dx12_renderer.cpp's real implementation fails immediately with "missing
+        // hwnd/queue/swap-chain" if any of these is null). Before this fix, this fake silently
+        // ignored null arguments and returned success/failure based only on reinit_ok_ - which hid a
+        // real regression (Fix 4 erasing a pending entry on consume meant a later same-pointer
+        // rebind, after a transient failure cleared current_swap_chain_, had no pending entry left
+        // to supply hwnd/queue/swap_chain1 from, so production would have called this with nulls
+        // forever) that this fidelity gap let the existing recovery tests pass despite the bug.
+        if (!hwnd || !queue || !swap_chain) {
+            why = "FakeDx12Renderer: missing hwnd/queue/swap-chain (matches production's own check)";
+            return false;
+        }
         if (!reinit_ok_) {
             why = reinit_why_;
             return false;
@@ -285,6 +298,14 @@ TEST(dx12_renderer_resize_recreate_failure_sets_error_and_recovers_on_next_prese
     // as handle_before_present()'s own reinit-failure branch) so the very next Present against this
     // same, unchanged swap-chain pointer is treated as an identity change and forces a full, clean
     // reinit - instead of the renderer staying permanently wedged against this one failed resize.
+    //
+    // C-1 (independent review, Critical): this is also the test that exposed the Fix-4 regression -
+    // by the time this test's final simulate_present(1, S_OK) runs, Fix 4 has already erased this
+    // swap chain's pending_swap_chains_ entry (consumed by the very first successful bind above), so
+    // there is no pending entry left to supply hwnd/queue/swap_chain1 from. Before C-1's fix,
+    // reinit_gpu_resources() below was called with all-null arguments and - once FakeDx12Renderer's
+    // own null check (added for this same review round) matched production's real check - would fail
+    // forever instead of recovering. See Dx12Renderer::bound_entry_/bound_key_ in dx12_renderer.hpp.
     FakeDx12Renderer r;
     r.set_install_result(true, "");
     r.try_install();
@@ -303,6 +324,31 @@ TEST(dx12_renderer_resize_recreate_failure_sets_error_and_recovers_on_next_prese
     CHECK_EQ(r.reinit_calls_for_test(), reinit_before + 1);  // forced a fresh reinit, not a draw
                                                               // against corrupted leftover state
     CHECK(r.status() == RendererStatus::Active);  // the fresh reinit recovered cleanly
+}
+
+TEST(dx12_renderer_recovers_the_same_swap_chain_pointer_after_a_failed_present_device_lost) {
+    // C-1 (independent review, Critical), second call site: handle_present()'s FAILED(hr) branch
+    // also clears current_swap_chain_ for recovery, with no new on_create_swap_chain in between (the
+    // game didn't recreate the swap chain - this is a transient device-lost blip on the SAME
+    // pointer). Once Fix 4 erases the pending entry on consume, there is nothing left in
+    // pending_swap_chains_ to rebind from; the renderer must still recover via the retained
+    // bound_entry_/bound_key_ fallback.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+    CHECK_EQ(r.pending_swap_chain_count_for_test(), static_cast<std::size_t>(0));  // consumed (Fix 4)
+
+    const HRESULT device_removed = static_cast<HRESULT>(0x887A0005);
+    r.simulate_present(1, device_removed);  // device-lost on the SAME pointer - no new create_swap_chain
+    CHECK(r.status() == RendererStatus::Error);
+
+    const int reinit_before = r.reinit_calls_for_test();
+    r.simulate_present(1, S_OK);  // same pointer as ever - must still be able to recover
+    CHECK_EQ(r.reinit_calls_for_test(), reinit_before + 1);
+    CHECK(r.status() == RendererStatus::Active);
 }
 
 // ---- Finding I3: failed-reinit retry backoff -----------------------------------------------
