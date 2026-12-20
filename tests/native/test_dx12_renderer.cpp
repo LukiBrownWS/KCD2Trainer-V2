@@ -254,6 +254,39 @@ TEST(dx12_renderer_releases_every_backbuffer_reference_before_resize) {
     CHECK_EQ(r.rtv_count_for_test(), 0u);
 }
 
+// ---- Problem B (real-game log): a ResizeBuffers call that arrives before this renderer's first
+// real Present (i.e. before handle_before_present() has ever run reinit_gpu_resources() for this
+// swap chain) used to fall into recreate_back_buffer_resources(), which immediately failed with
+// "GPU resources are not initialized" because device_ is only ever set inside
+// reinit_gpu_resources() - a real, observed false-Error transition, self-healing only once the
+// game's first real Present arrived ~4 seconds later. is_bound_swap_chain() accepts this swap
+// chain (it has a pending_swap_chains_ entry from on_create_swap_chain), but current_swap_chain_ is
+// still null - the chain was never actually bound/initialized. There is nothing to release and
+// nothing to recreate for it: the eventual first bind picks up the then-current dimensions off
+// IDXGISwapChain1::GetDesc1() itself. This must be a silent no-op, not an Error, and must not touch
+// state meant for a bound chain.
+TEST(dx12_renderer_resize_before_first_bind_is_a_silent_noop) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);  // on_create_swap_chain seen - but never presented/bound yet
+    CHECK(r.status() == RendererStatus::NotImplemented);  // installed, no Present yet (honest status)
+
+    r.simulate_resize_buffers(1, /*before=*/true, /*new_count=*/2, /*width=*/1920, /*height=*/1080);
+    r.simulate_resize_buffers(1, /*before=*/false, /*new_count=*/2, /*width=*/1920, /*height=*/1080);
+
+    CHECK(r.status() == RendererStatus::NotImplemented);  // no false Error transition
+    CHECK_EQ(r.reinit_calls_for_test(), 0);                // never attempted a reinit for this resize
+    CHECK(r.current_swap_chain_for_test() == nullptr);     // still genuinely unbound
+    CHECK_EQ(r.held_buffer_refs_for_test(), 0u);           // untouched - nothing was ever bound
+    CHECK_EQ(r.rtv_count_for_test(), 0u);
+
+    // The eventual first real Present must still work normally afterward - this fix must not wedge
+    // the renderer, only skip the premature resize.
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+}
+
 TEST(dx12_renderer_recreates_rtv_heap_when_buffer_count_changes) {
     FakeDx12Renderer r;
     r.set_install_result(true, "");

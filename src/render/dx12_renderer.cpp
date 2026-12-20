@@ -425,6 +425,26 @@ void Dx12Renderer::handle_resize_buffers(IDXGISwapChain* swap_chain, bool before
     // foreign swap chain's buffers if that chain belongs to a different device.
     if (!is_bound_swap_chain(swap_chain)) return;
 
+    // Problem B (real-game log): is_bound_swap_chain() above also accepts a swap chain this
+    // renderer has only ever seen an on_create_swap_chain for - never actually bound via a
+    // successful reinit_gpu_resources() call (current_swap_chain_ is still null, or some other
+    // pointer, right now). CryEngine-family games (KCD2's own engine family) commonly call
+    // ResizeBuffers once, right after creating a swap chain at a default size, before the first
+    // real Present - i.e. before handle_before_present() has ever run reinit_gpu_resources() for
+    // this chain. device_ (recreate_back_buffer_resources()'s own gate below) is only ever set
+    // inside reinit_gpu_resources(), so proceeding here used to fail immediately with "GPU
+    // resources are not initialized" - a real, observed false Error transition that self-healed
+    // only once the game's first real Present arrived. There is genuinely nothing to release (no
+    // GPU resources exist yet for this chain) and nothing to recreate (the eventual first bind via
+    // handle_before_present() already picks up the then-current dimensions straight off
+    // IDXGISwapChain1::GetDesc1() itself) - so this is an honest no-op, not a masked error, and it
+    // must not touch current_swap_chain_/held_buffer_refs_/rtv_count_, which are only meaningful
+    // for the chain this renderer is actually bound to. A resize on the chain this renderer IS
+    // bound to (swap_chain == current_swap_chain_) falls through to the unchanged logic below.
+    if (swap_chain != current_swap_chain_) {
+        return;
+    }
+
     if (before) {
         // Must complete before the real, wrapped ResizeBuffers call runs (dx12_hook.cpp's
         // resize_buffers_trampoline calls on_resize_buffers(before=true) first, then the original):
