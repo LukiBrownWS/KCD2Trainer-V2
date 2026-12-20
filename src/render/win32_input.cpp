@@ -4,6 +4,7 @@
 
 #include <atomic>
 
+#include <imgui.h>
 #include <imgui_impl_win32.h>
 
 // imgui_impl_win32.h intentionally comments this declaration out (in a #if 0 block) to avoid
@@ -60,6 +61,36 @@ bool is_keyboard_message(UINT msg) {
     }
 }
 
+}  // namespace
+
+// I-3 (independent review, Important): see win32_input.hpp's own doc comment. Not in the anonymous
+// namespace - declared in win32_input.hpp so it is directly testable, same pattern as
+// should_swallow().
+bool is_queueable_message(UINT msg) {
+    if (is_mouse_message(msg)) return true;
+    switch (msg) {
+        case WM_NCMOUSEMOVE:
+        case WM_MOUSELEAVE:
+        case WM_NCMOUSELEAVE:
+        case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDBLCLK:
+        case WM_MBUTTONDBLCLK:
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONUP:
+        case WM_XBUTTONDBLCLK:
+        case WM_MOUSEHWHEEL:
+        case WM_SYSKEYDOWN:
+        case WM_SYSKEYUP:
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
+            return true;
+        default:
+            return is_keyboard_message(msg);  // WM_KEYDOWN/WM_KEYUP/WM_CHAR
+    }
+}
+
+namespace {
+
 // ---- module state: single live subclass, matching dx12_hook.cpp's single-controlling-thread/
 // single-installation assumption. ----
 HWND g_hwnd = nullptr;
@@ -86,7 +117,16 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
     // one that calls ImGui::NewFrame()/Render(). Queue the raw message instead; the Present thread
     // replays it through ImGui_ImplWin32_WndProcHandler() via drain_input_queue_for_imgui(),
     // immediately before its own NewFrame() call.
-    g_input_queue.push(QueuedInputMessage{hwnd, msg, wparam, lparam});
+    //
+    // I-3 (independent review, Important): only queue what is_queueable_message() says this ImGui
+    // backend actually processes - a real window receives many more messages per frame
+    // (WM_NCHITTEST/WM_SETCURSOR typically precede every WM_MOUSEMOVE, plus WM_TIMER, WM_INPUT,
+    // WM_PAINT, ...) that do nothing once replayed through ImGui_ImplWin32_WndProcHandler(), and
+    // queueing them anyway both wasted capacity and meant WM_MOUSEMOVE was rarely actually at the
+    // back of the queue for Fix 1's coalescing to find.
+    if (is_queueable_message(msg)) {
+        g_input_queue.push(QueuedInputMessage{hwnd, msg, wparam, lparam});
+    }
 
     if (g_toggle) {
         const bool want_mouse = g_want_capture_mouse.load(std::memory_order_acquire);
@@ -177,56 +217,93 @@ void InputMessageQueue::push_impl(const QueuedInputMessage& message, std::chrono
     QueuedInputMessage stamped = message;
     stamped.timestamp = now;
 
-    std::lock_guard<std::mutex> lock(mutex_);
+    // I-3 (independent review, Important): compute whether/what to log while the lock is held (the
+    // decision itself depends on dropped_/last_overflow_log_time_), but do not call kt::log::warn()
+    // until AFTER the lock is released below - logging while holding this mutex meant the window
+    // thread's subclass proc could block on log I/O (kt::log::write() does an fflush()) while
+    // holding the lock the Present thread's drain()/push() also needs.
+    bool should_log = false;
+    unsigned long long dropped_snapshot = 0;
+    unsigned long long coalesced_snapshot = 0;
+    unsigned long long stale_snapshot = 0;
+    bool pathological = false;
 
-    // Coalesce redundant WM_MOUSEMOVE: if the most recently queued entry is also a WM_MOUSEMOVE for
-    // the same window, overwrite it in place instead of appending - mouse-move spam alone must never
-    // be able to fill the queue.
-    if (stamped.msg == WM_MOUSEMOVE && !messages_.empty()) {
-        QueuedInputMessage& back = messages_.back();
-        if (back.msg == WM_MOUSEMOVE && back.hwnd == stamped.hwnd) {
-            back = stamped;
-            ++coalesced_;
-            return;
-        }
-    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
 
-    if (messages_.size() >= kCapacity) {
-        // Overflow: evict the OLDEST entry (FIFO) to make room. Never evict a WM_KEYUP/WM_SYSKEYUP
-        // while any other entry can be evicted instead - losing one of those would leave ImGui
-        // believing that key is still held down forever (no key-up ever arrives to release it),
-        // which is strictly worse than losing some other, soon-replaceable event.
-        auto victim = messages_.end();
-        for (auto it = messages_.begin(); it != messages_.end(); ++it) {
-            if (!is_key_up_message(it->msg)) {
-                victim = it;
-                break;
+        // Coalesce redundant WM_MOUSEMOVE: if the most recently queued entry is also a WM_MOUSEMOVE
+        // for the same window, overwrite it in place instead of appending - mouse-move spam alone
+        // must never be able to fill the queue.
+        if (stamped.msg == WM_MOUSEMOVE && !messages_.empty()) {
+            QueuedInputMessage& back = messages_.back();
+            if (back.msg == WM_MOUSEMOVE && back.hwnd == stamped.hwnd) {
+                back = stamped;
+                ++coalesced_;
+                return;
             }
         }
-        bool pathological = false;
-        if (victim == messages_.end()) {
-            // Every single queued entry is itself a KEYUP/SYSKEYUP - a genuine pathological case
-            // (cannot occur with real input: a key actually held down does not re-send KEYUP). There
-            // is no eviction left that avoids dropping a key-up; evict the oldest entry anyway -
-            // growing unbounded would be strictly worse. Documented and exercised by
-            // input_message_queue_pathological_all_keyup_overflow_still_bounds_the_queue.
-            victim = messages_.begin();
-            pathological = true;
+
+        if (messages_.size() >= kCapacity) {
+            // Overflow: evict the OLDEST entry (FIFO) to make room. Never evict a critical message
+            // (is_critical_message()) while any other entry can be evicted instead - losing one of
+            // those would leave ImGui believing a key/button is still held down, or never learn a
+            // real focus loss happened, which is strictly worse than losing some other,
+            // soon-replaceable event.
+            auto victim = messages_.end();
+            for (auto it = messages_.begin(); it != messages_.end(); ++it) {
+                if (!is_critical_message(it->msg)) {
+                    victim = it;
+                    break;
+                }
+            }
+            if (victim == messages_.end()) {
+                // Every single queued entry is itself critical - a genuine pathological case (e.g.
+                // 256 consecutive key releases with no consumer ever draining - documented and
+                // exercised by input_message_queue_pathological_all_keyup_overflow_still_bounds_the_queue).
+                // There is no eviction left that avoids dropping one; evict the oldest entry anyway -
+                // growing unbounded would be strictly worse. I-2 (independent review): this is
+                // exactly the gap the input_lost_ flag below closes - even though a specific critical
+                // message is unavoidably lost here, consume_input_lost() still reports a loss
+                // happened, so drain_input_queue_for_imgui() still does its full
+                // ClearInputKeys()/ClearInputMouse() before replaying survivors, independently of
+                // which specific message this eviction had to sacrifice.
+                victim = messages_.begin();
+                pathological = true;
+            }
+            messages_.erase(victim);
+            ++dropped_;
+            input_lost_ = true;  // I-1: something was lost - let the Present thread know on drain.
+
+            // I-3: rate-limit by elapsed time, not call count - a count-based limiter ("every 50th
+            // drop") can still log many lines per second if messages arrive fast enough; an
+            // elapsed-time limiter cannot.
+            if (!has_logged_overflow_ || (now - last_overflow_log_time_) >= kOverflowLogInterval) {
+                has_logged_overflow_ = true;
+                last_overflow_log_time_ = now;
+                ++overflow_log_events_;
+                should_log = true;
+                // M-3 (independent review): surface dropped/coalesced/stale-discarded together, not
+                // just the drop count - the user's original Fix 1 requirement explicitly asked for
+                // "diagnostyka liczby odrzuconych i scalonych komunikatów" (diagnostics of
+                // dropped/coalesced counts), and these accessors previously had no production caller.
+                dropped_snapshot = dropped_;
+                coalesced_snapshot = coalesced_;
+                stale_snapshot = stale_discarded_;
+            }
         }
-        messages_.erase(victim);
-        ++dropped_;
-        // Diagnostics: log on overflow, rate-limited so sustained overflow cannot flood trainer.log
-        // - the first occurrence, then only every 50th drop after that.
-        if (dropped_ == 1 || dropped_ % 50 == 0) {
-            kt::log::warn("win32_input: input queue overflow - dropped " + std::to_string(dropped_) +
-                           " message(s) so far" +
-                           (pathological ? " (including a KEYUP/SYSKEYUP - queue was saturated with "
-                                           "key-ups, a pathological condition)"
-                                         : ""));
-        }
+
+        messages_.push_back(stamped);
     }
 
-    messages_.push_back(stamped);
+    if (should_log) {
+        kt::log::warn("win32_input: input queue overflow - dropped " + std::to_string(dropped_snapshot) +
+                       " total, coalesced " + std::to_string(coalesced_snapshot) + ", stale-discarded " +
+                       std::to_string(stale_snapshot) + " so far" +
+                       (pathological
+                            ? " (this overflow evicted a critical/never-normally-evicted message - "
+                              "queue was saturated with critical messages, a pathological condition)"
+                            : ""));
+    }
 }
 
 std::vector<QueuedInputMessage> InputMessageQueue::drain_impl(std::chrono::steady_clock::time_point now) {
@@ -236,16 +313,14 @@ std::vector<QueuedInputMessage> InputMessageQueue::drain_impl(std::chrono::stead
         taken.swap(messages_);
     }
 
-    // Discard (never replay) a long-stale backlog - except WM_KEYUP/WM_SYSKEYUP, which are always
-    // replayed regardless of age. Losing a stale mouse position/keydown is harmless (a fresh one
-    // follows soon); losing a key-up is not - it would leave ImGui believing that key is still held
-    // down, with no key-up ever arriving to release it.
+    // Discard (never replay) a long-stale backlog - except a critical message (is_critical_message()),
+    // which is always replayed regardless of age. Losing a stale mouse position/keydown is harmless
+    // (a fresh one follows soon); losing a critical message is not - see the class comment.
     std::vector<QueuedInputMessage> fresh;
     fresh.reserve(taken.size());
     unsigned long long discarded = 0;
     for (const auto& m : taken) {
-        const bool is_release = is_key_up_message(m.msg);
-        if (!is_release && (now - m.timestamp) > kStaleAfter) {
+        if (!is_critical_message(m.msg) && (now - m.timestamp) > kStaleAfter) {
             ++discarded;
             continue;
         }
@@ -255,6 +330,7 @@ std::vector<QueuedInputMessage> InputMessageQueue::drain_impl(std::chrono::stead
     if (discarded > 0) {
         std::lock_guard<std::mutex> lock(mutex_);
         stale_discarded_ += discarded;
+        input_lost_ = true;  // I-1
     }
     return fresh;
 }
@@ -274,12 +350,36 @@ unsigned long long InputMessageQueue::stale_discarded_count() const {
     return stale_discarded_;
 }
 
+bool InputMessageQueue::consume_input_lost() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool lost = input_lost_;
+    input_lost_ = false;
+    return lost;
+}
+
 std::size_t InputMessageQueue::size_for_test() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return messages_.size();
 }
 
+unsigned long long InputMessageQueue::overflow_log_events_for_test() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return overflow_log_events_;
+}
+
 void drain_input_queue_for_imgui() {
+    // I-1 (independent review, Important): if anything was lost (overflow-evicted or
+    // stale-discarded) since the last drain, we don't know what specifically - conservatively clear
+    // ALL ImGui key/mouse state before replaying survivors, rather than risk a specific lost
+    // KEYUP/BUTTONUP/KILLFOCUS leaving something logically stuck. ClearInputKeys()/ClearInputMouse()
+    // are called directly (not via io.AddFocusEvent(false)) so this does not also flip
+    // io.AppFocusLost - we are not asserting the OS window actually lost focus, only that our own
+    // queue dropped something.
+    if (g_input_queue.consume_input_lost() && ImGui::GetCurrentContext()) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.ClearInputKeys();
+        io.ClearInputMouse();
+    }
     for (const auto& message : g_input_queue.drain()) {
         ImGui_ImplWin32_WndProcHandler(message.hwnd, message.msg, message.wparam, message.lparam);
     }

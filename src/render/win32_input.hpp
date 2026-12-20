@@ -44,6 +44,20 @@ namespace kt::render {
 bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_capture_keyboard,
                      MenuToggle& toggle);
 
+// I-3 (independent review, Important): true iff `msg` is one this vendored ImGui_ImplWin32's own
+// WndProcHandler actually processes (confirmed by reading third_party/imgui/backends/
+// imgui_impl_win32.cpp's own switch statement: mouse move/leave/button-down-incl-dblclk/button-up/
+// wheel, keyboard incl. WM_SYSKEYDOWN/UP, WM_CHAR, and WM_SETFOCUS/WM_KILLFOCUS - nothing else).
+// Exposed as a free function (same pattern as should_swallow()) so subclass_wndproc() can filter
+// what it queues to exactly this set - every other message a window receives (WM_NCHITTEST,
+// WM_SETCURSOR, WM_TIMER, WM_PAINT, WM_INPUT, ...) is pure waste to queue: it does nothing once
+// replayed, and in real game traffic several of those (WM_NCHITTEST/WM_SETCURSOR in particular)
+// precede almost every WM_MOUSEMOVE, which meant the back of the queue was rarely actually a
+// WM_MOUSEMOVE and Fix 1's coalescing rarely fired. Host-testable without a real window, unlike the
+// actual wiring into subclass_wndproc (which calls it) - same pre-existing limitation as
+// install_win32_input/remove_win32_input, see this file's own header comment.
+bool is_queueable_message(UINT msg);
+
 // One raw Win32 message, captured on the window thread for later replay on the Present thread.
 //
 // Fix 1 (final whole-branch re-review): `timestamp` is stamped by InputMessageQueue::push() itself
@@ -71,19 +85,33 @@ struct QueuedInputMessage {
 //   - never grows past kCapacity entries (no unbounded allocation, ever);
 //   - coalesces consecutive WM_MOUSEMOVE for the same window into one entry in place, so mouse-move
 //     spam alone cannot fill the queue;
-//   - on overflow, evicts the OLDEST entry (FIFO) to make room - except it never evicts a
-//     WM_KEYUP/WM_SYSKEYUP while any other entry can be evicted instead (losing a key-up, not a
-//     stale mouse position, is what would leave ImGui believing a key is still held down forever);
-//     if literally every queued entry is itself a KEYUP/SYSKEYUP (a pathological case that cannot
-//     occur with real input - a key actually held down does not re-send KEYUP), the oldest entry is
-//     evicted anyway, since growing unbounded would be strictly worse - documented and tested as
-//     that exact edge case;
-//   - on drain(), discards (never replays) any entry older than kStaleAfter - except
-//     WM_KEYUP/WM_SYSKEYUP, which are ALWAYS replayed regardless of age, for the same stuck-key
-//     reason as above: as long as a KEYUP was ever successfully pushed (i.e. not lost to the
-//     pathological overflow fallback just described), it will eventually be replayed to ImGui;
+//   - on overflow, evicts the OLDEST entry (FIFO) to make room - except it never evicts a "critical"
+//     message (is_critical_message() below) while any other entry can be evicted instead; if
+//     literally every queued entry is itself critical (a pathological case - see is_critical_message()),
+//     the oldest entry is evicted anyway, since growing unbounded would be strictly worse -
+//     documented and tested as that exact edge case;
+//   - on drain(), discards (never replays) any entry older than kStaleAfter - except a critical
+//     message, which is ALWAYS replayed regardless of age;
 //   - tracks dropped/coalesced/stale-discarded counts for diagnostics (test-observable via the
-//     accessors below; overflow is also logged, rate-limited, by win32_input.cpp's push()).
+//     accessors below; overflow is also logged - rate-limited by elapsed time, not call count, and
+//     after releasing the queue mutex - by win32_input.cpp's push());
+//   - I-1/I-2 (independent review, Important): sets input_lost_ whenever ANYTHING is overflow-evicted
+//     or stale-discarded, consumed exactly once by drain_input_queue_for_imgui() to call ImGui's own
+//     ClearInputKeys()/ClearInputMouse() before replaying survivors - this bounds stuck state no
+//     matter which specific message type was actually lost (see consume_input_lost() below).
+//
+// I-1 (independent review, Important): "critical" (never evicted/stale-discarded unless nothing
+// else is evictable) originally meant only WM_KEYUP/WM_SYSKEYUP. That missed two real stuck-input
+// risks: ImGui's own mouse-button state (io.MouseDown[]) is tracked purely from
+// WM_LBUTTONUP/RBUTTONUP/MBUTTONUP/XBUTTONUP messages, so losing one of those is exactly as
+// dangerous as losing a KEYUP; and WM_KILLFOCUS/WM_SETFOCUS are what
+// ImGui_ImplWin32_WndProcHandler uses to call io.AddFocusEvent(), which per imgui.h's own doc
+// comment on ConfigDebugIgnoreFocusLoss is what actually calls ClearInputKeys()/ClearInputMouse() on
+// real focus loss - losing a KILLFOCUS during an extended minimized/no-draw period (the realistic
+// Alt-Tab-on-a-fullscreen-game case) is exactly the "stuck LeftAlt forever" scenario. Deliberately
+// NOT included: WM_ACTIVATEAPP/WM_CAPTURECHANGED (suggested by the review, but confirmed absent
+// from this vendored imgui_impl_win32.cpp's own WndProcHandler switch entirely - protecting them
+// would cost queue slots for messages that have zero effect on ImGui state in this ImGui version).
 class InputMessageQueue {
 public:
     // Fixed, bounded capacity. 256 is generous for one frame's worth of real input - even a flood of
@@ -93,23 +121,30 @@ public:
     static constexpr std::size_t kCapacity = 256;
 
     // An entry still queued this long after it was pushed is discarded (never replayed) on drain()
-    // - except WM_KEYUP/WM_SYSKEYUP, see the class comment above. 250ms is several frames even at a
+    // - except a critical message (is_critical_message() above). 250ms is several frames even at a
     // low/degraded frame rate: old enough that the input can no longer reflect the user's current
     // intent, young enough that one slow frame does not lose real input.
     static constexpr std::chrono::milliseconds kStaleAfter{250};
+
+    // I-3 (independent review, Important): minimum elapsed time between overflow log lines - replaces
+    // the previous "every 50th drop" count-based limiter, which under sustained overflow (no
+    // consumer draining at all) could still log many lines per second since messages can arrive far
+    // faster than 50 per second. 2 seconds keeps trainer.log informative without flooding it, while
+    // still logging promptly (immediately) on the very first overflow.
+    static constexpr std::chrono::milliseconds kOverflowLogInterval{2000};
 
     // Stamps `message` with steady_clock::now() (overwriting any timestamp the caller set) and
     // enqueues it, applying coalescing/overflow-eviction as described above.
     void push(const QueuedInputMessage& message);
     // Moves every currently-queued message out (the queue is empty after this call), discarding any
-    // entry stale per kStaleAfter (except KEYUP/SYSKEYUP - see above), and returns the rest in the
-    // order they were pushed (FIFO).
+    // entry stale per kStaleAfter (except a critical message - see above), and returns the rest in
+    // the order they were pushed (FIFO).
     std::vector<QueuedInputMessage> drain();
 
     // Test-only: push()/drain() with an explicit timestamp/"now" instead of the real clock, so a
-    // test can deterministically exercise staleness without sleeping. Apply the exact same
-    // coalescing/eviction/staleness logic as push()/drain() - just with the clock reading supplied
-    // by the caller instead of steady_clock::now().
+    // test can deterministically exercise staleness/log-rate-limiting without sleeping. Apply the
+    // exact same coalescing/eviction/staleness logic as push()/drain() - just with the clock reading
+    // supplied by the caller instead of steady_clock::now().
     void push_for_test(const QueuedInputMessage& message, std::chrono::steady_clock::time_point timestamp);
     std::vector<QueuedInputMessage> drain_for_test(std::chrono::steady_clock::time_point now);
 
@@ -119,12 +154,42 @@ public:
     unsigned long long coalesced_count() const;         // WM_MOUSEMOVE merged into an existing entry
     unsigned long long stale_discarded_count() const;   // discarded on drain() for being too old
 
+    // I-1: returns whether anything has been lost (overflow-evicted or stale-discarded) since the
+    // last call to this method, and clears that flag as a side effect (so it is reported exactly
+    // once per loss, not repeatedly). Present-thread-only in production (called from
+    // drain_input_queue_for_imgui(), immediately before replaying drain()'s own result) - but pure
+    // bookkeeping, like the rest of this class, so host-testable without a real window or ImGui.
+    bool consume_input_lost();
+
     // Test-only: current queue depth without draining it (same "_for_test" convention as
     // dx12_renderer.hpp's reinit_count_for_test() etc.).
     std::size_t size_for_test() const;
 
+    // Test-only: how many times push() actually decided to log an overflow (i.e. how many real
+    // kt::log::warn() calls the production code path would have made) - lets a test prove the
+    // elapsed-time rate limit without capturing real log output (kt::log has no in-memory capture
+    // facility, and write() is a silent no-op when kt::log::open() was never called, which it never
+    // is in this test binary).
+    unsigned long long overflow_log_events_for_test() const;
+
 private:
-    static bool is_key_up_message(UINT msg) { return msg == WM_KEYUP || msg == WM_SYSKEYUP; }
+    // I-1: broadened from the original "is_key_up_message" (WM_KEYUP/WM_SYSKEYUP only) - see the
+    // class comment above for exactly which messages this covers and why.
+    static bool is_critical_message(UINT msg) {
+        switch (msg) {
+            case WM_KEYUP:
+            case WM_SYSKEYUP:
+            case WM_LBUTTONUP:
+            case WM_RBUTTONUP:
+            case WM_MBUTTONUP:
+            case WM_XBUTTONUP:
+            case WM_KILLFOCUS:
+            case WM_SETFOCUS:
+                return true;
+            default:
+                return false;
+        }
+    }
 
     void push_impl(const QueuedInputMessage& message, std::chrono::steady_clock::time_point now);
     std::vector<QueuedInputMessage> drain_impl(std::chrono::steady_clock::time_point now);
@@ -134,6 +199,13 @@ private:
     unsigned long long dropped_ = 0;
     unsigned long long coalesced_ = 0;
     unsigned long long stale_discarded_ = 0;
+    unsigned long long overflow_log_events_ = 0;
+    // I-3: elapsed-time (not call-count) rate limit for the overflow log line.
+    bool has_logged_overflow_ = false;
+    std::chrono::steady_clock::time_point last_overflow_log_time_{};
+    // I-1: set whenever push_impl() overflow-evicts or drain_impl() stale-discards anything; cleared
+    // only by consume_input_lost().
+    bool input_lost_ = false;
 };
 
 // Subclasses hwnd's WndProc (via SetWindowLongPtrW(GWLP_WNDPROC)), saving the original proc. The

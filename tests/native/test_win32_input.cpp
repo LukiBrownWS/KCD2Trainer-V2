@@ -246,3 +246,181 @@ TEST(input_message_queue_pathological_all_keyup_overflow_still_bounds_the_queue)
     CHECK_EQ(q.size_for_test(), InputMessageQueue::kCapacity);  // bound holds even in this edge case
     CHECK_EQ(q.dropped_count(), 1ull);
 }
+
+// ---- I-1/I-2 (independent review, Important): "no logically-stuck input" previously only covered
+// KEYUP/SYSKEYUP. ImGui's own mouse-button state (MouseButtonsDown) is tracked purely from
+// messages too, so a lost WM_*BUTTONUP is exactly as dangerous as a lost WM_KEYUP; and
+// WM_KILLFOCUS/WM_SETFOCUS are what ImGui_ImplWin32_WndProcHandler uses to call
+// io.AddFocusEvent(), which is what actually releases ALL key/mouse state on focus loss (confirmed
+// by reading third_party/imgui/backends/imgui_impl_win32.cpp's WM_SETFOCUS/WM_KILLFOCUS case) - so
+// losing a KILLFOCUS during a minimized/no-draw period is exactly the "stuck LeftAlt after Alt-Tab"
+// scenario the reviewer described. is_critical_message() (renamed from the narrower
+// is_key_up_message()) now covers *BUTTONUP and KILLFOCUS/SETFOCUS too, both for overflow-eviction
+// and for staleness-discard.
+
+TEST(input_message_queue_never_evicts_a_button_up_for_overflow_when_another_entry_is_evictable) {
+    InputMessageQueue q;
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF300));
+    q.push(QueuedInputMessage{hwnd, static_cast<UINT>(WM_LBUTTONUP), 0, 0});
+    for (std::size_t i = 1; i < InputMessageQueue::kCapacity; ++i) {
+        q.push(QueuedInputMessage{hwnd, static_cast<UINT>(WM_RBUTTONDOWN), static_cast<WPARAM>(i), 0});
+    }
+    CHECK_EQ(q.size_for_test(), InputMessageQueue::kCapacity);
+    q.push(QueuedInputMessage{hwnd, static_cast<UINT>(WM_RBUTTONDOWN), static_cast<WPARAM>(12345), 0});
+
+    const auto drained = q.drain();
+    bool found = false;
+    for (const auto& m : drained) {
+        if (m.msg == WM_LBUTTONUP) found = true;
+    }
+    CHECK(found);  // the button-up was never silently dropped - no stuck mouse button
+}
+
+TEST(input_message_queue_button_up_is_replayed_even_if_stale) {
+    InputMessageQueue q;
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF301));
+    const auto t0 = std::chrono::steady_clock::now();
+    q.push_for_test(QueuedInputMessage{hwnd, static_cast<UINT>(WM_RBUTTONUP), 0, 0}, t0);
+    const auto much_later = t0 + InputMessageQueue::kStaleAfter * 10;
+    const auto drained = q.drain_for_test(much_later);
+    CHECK_EQ(drained.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(drained[0].msg, static_cast<UINT>(WM_RBUTTONUP));
+    CHECK_EQ(q.stale_discarded_count(), 0ull);
+}
+
+TEST(input_message_queue_never_evicts_kill_focus_for_overflow_when_another_entry_is_evictable) {
+    InputMessageQueue q;
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF302));
+    q.push(QueuedInputMessage{hwnd, static_cast<UINT>(WM_KILLFOCUS), 0, 0});
+    for (std::size_t i = 1; i < InputMessageQueue::kCapacity; ++i) {
+        q.push(QueuedInputMessage{hwnd, static_cast<UINT>(WM_MOUSEWHEEL), static_cast<WPARAM>(i), 0});
+    }
+    CHECK_EQ(q.size_for_test(), InputMessageQueue::kCapacity);
+    q.push(QueuedInputMessage{hwnd, static_cast<UINT>(WM_MOUSEWHEEL), static_cast<WPARAM>(12345), 0});
+
+    const auto drained = q.drain();
+    bool found = false;
+    for (const auto& m : drained) {
+        if (m.msg == WM_KILLFOCUS) found = true;
+    }
+    CHECK(found);  // WM_KILLFOCUS was never silently dropped - the Alt-Tab stuck-key scenario
+}
+
+TEST(input_message_queue_kill_focus_is_replayed_even_if_stale) {
+    InputMessageQueue q;
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF303));
+    const auto t0 = std::chrono::steady_clock::now();
+    q.push_for_test(QueuedInputMessage{hwnd, static_cast<UINT>(WM_KILLFOCUS), 0, 0}, t0);
+    const auto much_later = t0 + InputMessageQueue::kStaleAfter * 10;
+    const auto drained = q.drain_for_test(much_later);
+    CHECK_EQ(drained.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(drained[0].msg, static_cast<UINT>(WM_KILLFOCUS));
+    CHECK_EQ(q.stale_discarded_count(), 0ull);
+}
+
+// ---- I-1 (recommended, more robust mechanism): an input_lost_ flag, set whenever ANYTHING is
+// overflow-evicted or stale-discarded (not just a specific message type), consumed exactly once by
+// drain_input_queue_for_imgui() (real ImGui call, not host-testable - see that function's own
+// comment) to call ImGui's own ClearInputKeys()/ClearInputMouse() before replaying survivors. This
+// bounds stuck state no matter WHICH message type was actually lost, and is what makes I-2's
+// "pathological all-critical overflow" case moot: even if a specific KEYUP is lost to that fallback,
+// the general clear-all already released every key by the time replay happens.
+
+TEST(input_message_queue_does_not_report_input_lost_when_nothing_was_dropped) {
+    InputMessageQueue q;
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF400));
+    q.push(QueuedInputMessage{hwnd, static_cast<UINT>(WM_LBUTTONDOWN), 0, 0});
+    q.drain();
+    CHECK(!q.consume_input_lost());
+}
+
+TEST(input_message_queue_reports_input_lost_after_an_overflow_eviction_and_resets_after_consuming) {
+    InputMessageQueue q;
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF401));
+    for (std::size_t i = 0; i < InputMessageQueue::kCapacity + 1; ++i) {
+        q.push(QueuedInputMessage{hwnd, static_cast<UINT>(WM_LBUTTONDOWN), static_cast<WPARAM>(i), 0});
+    }
+    CHECK(q.consume_input_lost());
+    CHECK(!q.consume_input_lost());  // consuming clears it - not reported twice for one loss
+}
+
+TEST(input_message_queue_reports_input_lost_after_a_stale_discard) {
+    InputMessageQueue q;
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF402));
+    const auto t0 = std::chrono::steady_clock::now();
+    q.push_for_test(QueuedInputMessage{hwnd, static_cast<UINT>(WM_LBUTTONDOWN), 0, 0}, t0);
+    const auto much_later = t0 + InputMessageQueue::kStaleAfter * 10;
+    q.drain_for_test(much_later);
+    CHECK(q.consume_input_lost());
+}
+
+// ---- I-3 (independent review, Important): only queue what ImGui/this trainer actually needs -
+// WM_NCHITTEST/WM_SETCURSOR/WM_TIMER/etc. are NOT handled by this vendored ImGui_ImplWin32's own
+// WndProcHandler at all (confirmed by reading third_party/imgui/backends/imgui_impl_win32.cpp's own
+// switch statement - it handles exactly the mouse move/leave/button/wheel, keyboard incl. SYSKEY,
+// CHAR, and SETFOCUS/KILLFOCUS cases tested below, nothing else), so queueing them was pure waste
+// that also broke WM_MOUSEMOVE coalescing in real traffic (the back of the queue was rarely actually
+// a WM_MOUSEMOVE once WM_SETCURSOR/WM_NCHITTEST were interleaved in between). is_queueable_message()
+// is exposed as a free function (same pattern as should_swallow()) specifically so this filtering
+// decision is host-testable without a real window, even though the actual wiring into
+// subclass_wndproc (which calls it) is not - same pre-existing limitation as
+// install_win32_input/remove_win32_input (see this file's own header comment).
+
+TEST(is_queueable_message_accepts_the_messages_imgui_win32_backend_actually_handles) {
+    CHECK(is_queueable_message(WM_MOUSEMOVE));
+    CHECK(is_queueable_message(WM_LBUTTONDOWN));
+    CHECK(is_queueable_message(WM_LBUTTONUP));
+    CHECK(is_queueable_message(WM_RBUTTONDOWN));
+    CHECK(is_queueable_message(WM_MBUTTONDOWN));
+    CHECK(is_queueable_message(WM_XBUTTONDOWN));
+    CHECK(is_queueable_message(WM_XBUTTONUP));
+    CHECK(is_queueable_message(WM_MOUSEWHEEL));
+    CHECK(is_queueable_message(WM_MOUSEHWHEEL));
+    CHECK(is_queueable_message(WM_KEYDOWN));
+    CHECK(is_queueable_message(WM_KEYUP));
+    CHECK(is_queueable_message(WM_SYSKEYDOWN));
+    CHECK(is_queueable_message(WM_SYSKEYUP));
+    CHECK(is_queueable_message(WM_CHAR));
+    CHECK(is_queueable_message(WM_SETFOCUS));
+    CHECK(is_queueable_message(WM_KILLFOCUS));
+}
+
+TEST(is_queueable_message_rejects_messages_this_imgui_backend_does_not_process) {
+    // Confirmed absent from imgui_impl_win32.cpp's own WndProcHandler switch (WM_SETCURSOR is
+    // handled there, but only for cosmetic cursor-shape updates, not state ImGui tracks across
+    // frames - dropping it is a deliberate, documented trade-off, not an oversight).
+    CHECK(!is_queueable_message(WM_NCHITTEST));
+    CHECK(!is_queueable_message(WM_SETCURSOR));
+    CHECK(!is_queueable_message(WM_TIMER));
+    CHECK(!is_queueable_message(WM_PAINT));
+    CHECK(!is_queueable_message(WM_INPUT));
+}
+
+// ---- I-3 (time-based log rate limit, verified via the exposed event counter rather than real log
+// text - this project's kt::log has no in-memory capture facility for tests, and write() is a
+// silent no-op when kt::log::open() was never called, which it never is in this test binary) ----
+
+TEST(input_message_queue_rate_limits_overflow_log_events_by_elapsed_time_not_count) {
+    InputMessageQueue q;
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF500));
+    const auto t0 = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < InputMessageQueue::kCapacity; ++i) {
+        q.push_for_test(QueuedInputMessage{hwnd, static_cast<UINT>(WM_LBUTTONDOWN), static_cast<WPARAM>(i), 0}, t0);
+    }
+    // First overflow past capacity logs immediately.
+    q.push_for_test(QueuedInputMessage{hwnd, static_cast<UINT>(WM_LBUTTONDOWN), 9001, 0}, t0);
+    CHECK_EQ(q.overflow_log_events_for_test(), 1ull);
+
+    // Many more overflow-causing pushes within the same rate-limit interval must NOT log again,
+    // however many of them there are (this is the count-vs-time distinction I-3 asked for).
+    for (int i = 0; i < 500; ++i) {
+        q.push_for_test(QueuedInputMessage{hwnd, static_cast<UINT>(WM_LBUTTONDOWN), static_cast<WPARAM>(9002 + i), 0},
+                         t0);
+    }
+    CHECK_EQ(q.overflow_log_events_for_test(), 1ull);
+
+    // Once kOverflowLogInterval has actually elapsed, the next overflow logs again.
+    const auto later = t0 + InputMessageQueue::kOverflowLogInterval + std::chrono::milliseconds(1);
+    q.push_for_test(QueuedInputMessage{hwnd, static_cast<UINT>(WM_LBUTTONDOWN), 9999, 0}, later);
+    CHECK_EQ(q.overflow_log_events_for_test(), 2ull);
+}
