@@ -28,6 +28,15 @@ public:
         handle_create_swap_chain(fake_hwnd_, fake_queue_, fake_swap_chain(id));
     }
 
+    // Fix 3 coverage: lets a test create a pending entry for a DIFFERENT window than fake_hwnd_ (a
+    // genuinely different swap chain/window, as opposed to the same-hwnd-recreation legitimate
+    // rebind case every other simulate_create_swap_chain() call exercises).
+    void simulate_create_swap_chain_for_hwnd(int id, HWND hwnd) {
+        handle_create_swap_chain(hwnd, fake_queue_, fake_swap_chain(id));
+    }
+
+    HWND fake_hwnd_for_test() const { return fake_hwnd_; }
+
     void simulate_present(int id, HRESULT hr) {
         IDXGISwapChain* sc = fake_swap_chain_base(id);
         handle_before_present(sc);
@@ -366,6 +375,14 @@ TEST(dx12_renderer_ignores_resize_buffers_for_a_swap_chain_it_is_not_bound_to) {
 }
 
 TEST(dx12_renderer_present_failure_does_not_overwrite_an_unrelated_failed_reinit_reason) {
+    // Finding I4 (handle_present filtered to is_bound_swap_chain()) combined with Fix 3
+    // (handle_before_present ignoring an unrelated swap chain outright while bound) means an
+    // unrelated swap chain (id 99, never passed through on_create_swap_chain) now has NO effect at
+    // all on an already-bound, Active renderer - not even an attempted-and-failed reinit. This is a
+    // strictly stronger guarantee than this test's pre-Fix-3 version (which asserted only that a
+    // reinit failure's *reason* wasn't overwritten); see
+    // dx12_renderer_ignores_an_unrelated_swap_chain_presenting_while_bound_and_drawing below for the
+    // dedicated Fix 3 coverage.
     FakeDx12Renderer r;
     r.set_install_result(true, "");
     r.try_install();
@@ -373,14 +390,111 @@ TEST(dx12_renderer_present_failure_does_not_overwrite_an_unrelated_failed_reinit
     r.simulate_present(1, S_OK);
     CHECK(r.status() == RendererStatus::Active);
 
-    // A second, unrelated swap chain (id 99) has its own before_present-triggered reinit fail -
-    // current_swap_chain_ is cleared and the specific failure reason is recorded.
     r.set_reinit_result(false, "simulated reinit failure for an unrelated swap chain");
     const HRESULT device_removed = static_cast<HRESULT>(0x887A0005);
     r.simulate_present(99, device_removed);
-    CHECK(r.status() == RendererStatus::Error);
-    // Finding I4: handle_present()'s device-lost branch must be filtered to is_bound_swap_chain() -
-    // it must not run (and overwrite the reinit failure's own specific reason with a generic
-    // "device lost" one) for a swap chain this renderer is not bound or pending-bound to.
-    CHECK_EQ(r.unavailable_reason(), std::string("simulated reinit failure for an unrelated swap chain"));
+    // Fix 3: id 99 was never seen by on_create_swap_chain and is not the hwnd we're bound to, so
+    // handle_before_present(99) must ignore it entirely - no reinit is even attempted, and the
+    // already-Active renderer (still bound to chain 1) is left completely untouched.
+    CHECK(r.status() == RendererStatus::Active);
+    CHECK(r.unavailable_reason().empty());
+    CHECK(r.current_swap_chain_for_test() == fake_swap_chain_base(1));
+}
+
+// ---- Fix 3 (final whole-branch re-review): handle_before_present must not unconditionally
+// rebind/rebuild on every unrelated presenting swap chain ------------------------------------------
+
+TEST(dx12_renderer_ignores_an_unrelated_swap_chain_presenting_while_bound_and_drawing) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+    const int reinit_before = r.reinit_calls_for_test();
+    const unsigned long long frames_before = r.frame_count_for_test();
+
+    // Id 99 presenting several times in a row - never seen by on_create_swap_chain (no pending
+    // entry) and not our bound hwnd - must never cause a rebind/teardown of the renderer's real,
+    // actively-bound-and-drawing state.
+    for (int i = 0; i < 5; ++i) {
+        r.simulate_present(99, S_OK);
+    }
+
+    CHECK_EQ(r.reinit_calls_for_test(), reinit_before);  // no reinit attempt was made for it
+    CHECK(r.current_swap_chain_for_test() == fake_swap_chain_base(1));  // still bound to chain 1
+    CHECK(r.status() == RendererStatus::Active);
+
+    // Confirm chain 1 is still the one actually being drawn - a real present against it still
+    // advances frame_count_.
+    r.simulate_present(1, S_OK);
+    CHECK_EQ(r.frame_count_for_test(), frames_before + 1);
+}
+
+TEST(dx12_renderer_ignores_a_pending_but_differently_hwnd_swap_chain_while_bound) {
+    // A swap chain CAN have a pending_swap_chains_ entry (a legitimate on_create_swap_chain was
+    // seen for it) and still be unrelated to this renderer's actual binding, if it was created for a
+    // different window (e.g. a second overlay's own window). Fix 3 requires this to be ignored too,
+    // not just the "no pending entry at all" case.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+    const int reinit_before = r.reinit_calls_for_test();
+
+    const HWND other_hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0x9999));
+    r.simulate_create_swap_chain_for_hwnd(99, other_hwnd);  // pending, but a different window
+    r.simulate_present(99, S_OK);
+
+    CHECK_EQ(r.reinit_calls_for_test(), reinit_before);
+    CHECK(r.current_swap_chain_for_test() == fake_swap_chain_base(1));
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+TEST(dx12_renderer_rebinds_to_a_new_swap_chain_for_the_same_hwnd_while_still_bound) {
+    // The legitimate "bound, same-HWND recreation" rebind case (Fix 3's condition (b)): the game
+    // creates a brand-new swap chain object for the SAME window while we are still actively bound to
+    // and drawing on the old one - no Present failure/device-lost event on the old chain first. This
+    // must still rebind, not be ignored.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+    const int reinit_before = r.reinit_calls_for_test();
+
+    r.simulate_create_swap_chain(2);  // simulate_create_swap_chain() always uses the same fake hwnd
+    r.simulate_present(2, S_OK);
+
+    CHECK_EQ(r.reinit_calls_for_test(), reinit_before + 1);  // the rebind actually happened
+    CHECK(r.current_swap_chain_for_test() == fake_swap_chain_base(2));
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+// ---- Fix 4 (final whole-branch re-review): pending_swap_chains_ must not grow unboundedly --------
+
+TEST(dx12_renderer_erases_pending_entry_once_consumed_by_a_successful_bind) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    CHECK_EQ(r.pending_swap_chain_count_for_test(), static_cast<std::size_t>(1));
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+    // Consumed by the successful bind - must not be left sitting in the map forever.
+    CHECK_EQ(r.pending_swap_chain_count_for_test(), static_cast<std::size_t>(0));
+}
+
+TEST(dx12_renderer_caps_pending_swap_chains_under_a_flood_of_unconsumed_creations) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    for (int i = 0; i < 50; ++i) {
+        r.simulate_create_swap_chain_for_hwnd(i, reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0x8000 + i)));
+        CHECK(r.pending_swap_chain_count_for_test() <= Dx12Renderer::kMaxPendingSwapChains);
+    }
+    CHECK_EQ(r.pending_swap_chain_count_for_test(), Dx12Renderer::kMaxPendingSwapChains);
 }

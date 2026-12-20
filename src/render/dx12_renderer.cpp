@@ -162,7 +162,36 @@ void Dx12Renderer::handle_create_swap_chain(HWND hwnd, ID3D12CommandQueue* queue
     // Finding C2 (small instance #4): whatever thread creates a swap chain inserts here; the
     // Present thread reads it (handle_before_present()/is_bound_swap_chain()) - guard with a mutex.
     std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
-    pending_swap_chains_[reinterpret_cast<void*>(swap_chain)] = PendingSwapChain{hwnd, queue, swap_chain};
+    void* key = reinterpret_cast<void*>(swap_chain);
+    if (pending_swap_chains_.find(key) == pending_swap_chains_.end()) {
+        // Fix 4: cap unconsumed entries - evict the oldest unconsumed one before inserting a new
+        // entry that would otherwise exceed kMaxPendingSwapChains. A pathological flood of
+        // swap-chain creations that are never consumed (e.g. the hwnd this renderer eventually
+        // binds to never matches any of them) must not grow this map for the rest of the game
+        // process's lifetime.
+        if (pending_swap_chains_.size() >= kMaxPendingSwapChains && !pending_order_.empty()) {
+            void* oldest = pending_order_.front();
+            pending_order_.erase(pending_order_.begin());
+            pending_swap_chains_.erase(oldest);
+        }
+        pending_order_.push_back(key);
+    }
+    pending_swap_chains_[key] = PendingSwapChain{hwnd, queue, swap_chain};
+}
+
+void Dx12Renderer::erase_pending_locked(void* key) {
+    pending_swap_chains_.erase(key);
+    for (auto it = pending_order_.begin(); it != pending_order_.end(); ++it) {
+        if (*it == key) {
+            pending_order_.erase(it);
+            break;
+        }
+    }
+}
+
+std::size_t Dx12Renderer::pending_swap_chain_count_for_test() const {
+    std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
+    return pending_swap_chains_.size();
 }
 
 bool Dx12Renderer::is_bound_swap_chain(IDXGISwapChain* swap_chain) const {
@@ -182,6 +211,39 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
     if (!swap_chain) return;
 
     if (swap_chain != current_swap_chain_) {
+        HWND hwnd = nullptr;
+        ID3D12CommandQueue* queue = nullptr;
+        IDXGISwapChain1* swap_chain1 = nullptr;
+        bool has_pending = false;
+        void* key = reinterpret_cast<void*>(swap_chain);
+        {
+            // Finding C2 (small instance #4): the Present thread reads what some other thread may
+            // have inserted via handle_create_swap_chain() - guard with the same mutex.
+            std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
+            auto it = pending_swap_chains_.find(key);
+            if (it != pending_swap_chains_.end()) {
+                has_pending = true;
+                hwnd = it->second.hwnd;
+                queue = it->second.queue;
+                swap_chain1 = it->second.swap_chain1;
+            }
+        }
+
+        // Fix 3 (final whole-branch re-review): a renderer already bound to a swap chain must not
+        // be knocked loose by some entirely unrelated D3D12 swap chain presenting in the same
+        // process (a second overlay, a different window, a D3D11 caller sharing the same hooked
+        // vtable slots). A legitimate rebind while already bound is only the same-HWND device-lost-
+        // recovery/recreation case - the pending entry's hwnd matches the hwnd we are currently
+        // bound to (bound_hwnd_). Anything else (no pending entry at all, or a pending entry for a
+        // genuinely different window) is ignored outright here: no teardown, no reinit attempt, no
+        // draw for it - current_swap_chain_/bound_hwnd_/status are left completely untouched.
+        // (While UNbound - current_swap_chain_ == nullptr, covering both "the very first real
+        // Present we ever see" and "the game recreated its device after a loss" - any pending entry
+        // is a legitimate rebind target, same as before this fix; there is nothing to knock loose.)
+        if (current_swap_chain_ != nullptr && (!has_pending || hwnd != bound_hwnd_)) {
+            return;
+        }
+
         // Finding I3: frame-count-based backoff - if this exact swap-chain pointer already failed a
         // reinit attempt recently, do not retry on literally every single Present call; wait until
         // kReinitRetryIntervalCalls calls have passed since the last attempt. (Any OTHER swap-chain
@@ -194,25 +256,8 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
             calls_since_last_failed_reinit_ = 0;
         }
 
-        // Covers both "the very first real Present we ever see" (current_swap_chain_ starts null)
-        // and "the game recreated its device after a loss" (current_swap_chain_ was cleared by a
-        // prior handle_present's device-removed branch). Run synchronously, right here, on this
-        // same call/thread - never a retry loop, never a background thread.
-        HWND hwnd = nullptr;
-        ID3D12CommandQueue* queue = nullptr;
-        IDXGISwapChain1* swap_chain1 = nullptr;
-        {
-            // Finding C2 (small instance #4): the Present thread reads what some other thread may
-            // have inserted via handle_create_swap_chain() - guard with the same mutex.
-            std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
-            auto it = pending_swap_chains_.find(reinterpret_cast<void*>(swap_chain));
-            if (it != pending_swap_chains_.end()) {
-                hwnd = it->second.hwnd;
-                queue = it->second.queue;
-                swap_chain1 = it->second.swap_chain1;
-            }
-        }
-
+        // Run synchronously, right here, on this same call/thread - never a retry loop, never a
+        // background thread.
         release_gpu_resources();
         std::string why;
         if (!reinit_gpu_resources(hwnd, queue, swap_chain1, why)) {
@@ -226,8 +271,18 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         last_failed_swap_chain_ = nullptr;
         calls_since_last_failed_reinit_ = 0;
         current_swap_chain_ = swap_chain;
+        bound_hwnd_ = hwnd;
         ++reinit_count_;
         frame_count_ = 0;  // proof-of-life label is "frames presented since last (re)init"
+
+        // Fix 4: erase the pending entry now that it has actually been consumed by a successful
+        // bind - don't leave an already-bound entry sitting in the map for the rest of the game
+        // process's lifetime.
+        if (has_pending) {
+            std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
+            erase_pending_locked(key);
+        }
+
         // Seed the resize-tracking counters from the same seam handle_resize_buffers() uses to
         // verify a resize - keeps "how many back-buffer refs/RTVs are currently valid" accurate
         // from the very first reinit, not only after the first resize.

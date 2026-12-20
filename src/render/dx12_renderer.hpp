@@ -50,6 +50,7 @@
 #include "render/input_toggle.hpp"
 #include "render/renderer.hpp"
 
+#include <cstddef>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -109,6 +110,24 @@ public:
     // constant) so tests/native/test_dx12_renderer.cpp can drive exactly this many simulated calls
     // without hardcoding the number in two places.
     static constexpr int kReinitRetryIntervalCalls = 60;
+
+    // Fix 4 (final whole-branch re-review): small cap on unconsumed pending_swap_chains_ entries -
+    // legitimately there should rarely be more than one or two outstanding at once (one real
+    // on_create_swap_chain, consumed by the very next handle_before_present for it). Guards against
+    // a pathological flood of swap-chain creations that are never consumed (e.g. the hwnd this
+    // renderer eventually binds to never matches any of them) growing the map unboundedly for the
+    // life of the game process - see handle_create_swap_chain()'s eviction of the oldest unconsumed
+    // entry once this cap would otherwise be exceeded. Exposed so
+    // tests/native/test_dx12_renderer.cpp can drive exactly this many simulated creations without
+    // hardcoding the number in two places.
+    static constexpr std::size_t kMaxPendingSwapChains = 8;
+
+    // Test-only accessors for Fix 3/Fix 4 coverage - same reasoning as reinit_count_for_test() etc.
+    // above: the bookkeeping itself (not any real D3D12/COM call) lives in production code shared
+    // with FakeDx12Renderer's simulate_* helpers.
+    std::size_t pending_swap_chain_count_for_test() const;
+    unsigned long long frame_count_for_test() const { return frame_count_; }
+    IDXGISwapChain* current_swap_chain_for_test() const { return current_swap_chain_; }
 
 protected:
     // ---- test seam: real D3D12/ImGui work, overridden by FakeDx12Renderer in tests ----
@@ -272,6 +291,10 @@ private:
     // current_swap_chain_ to a new value.
     bool is_bound_swap_chain(IDXGISwapChain* swap_chain) const;
 
+    // Fix 4: erases `key` from both pending_swap_chains_ and pending_order_ (its insertion-order
+    // bookkeeping) in one step - caller must already hold pending_swap_chains_mutex_.
+    void erase_pending_locked(void* key);
+
     D3D12_CPU_DESCRIPTOR_HANDLE rtv_handle_for(UINT buffer_index) const;
     void wait_for_gpu_idle();
     // Blocks (bounded, same fence/event as wait_for_gpu_idle()) until the GPU has reached the
@@ -295,8 +318,22 @@ private:
     // is_bound_swap_chain() (the Present thread) - guarded by pending_swap_chains_mutex_. Swap-chain
     // creation is rare, so a plain lock around every access is fine.
     std::unordered_map<void*, PendingSwapChain> pending_swap_chains_;
+    // Fix 4: insertion order of the keys currently in pending_swap_chains_ (oldest first) - lets
+    // handle_create_swap_chain() evict the oldest unconsumed entry in O(1) amortized when the cap
+    // (kMaxPendingSwapChains) would otherwise be exceeded, and lets erase_pending_locked() remove a
+    // consumed entry's position too, so eviction always targets the genuinely oldest surviving
+    // entry. Guarded by the same pending_swap_chains_mutex_ as the map itself - never touched
+    // without it.
+    std::vector<void*> pending_order_;
     mutable std::mutex pending_swap_chains_mutex_;
     bool frame_submitted_this_call_ = false;
+
+    // Fix 3: the hwnd this renderer is currently bound to, as tracked by the shared state machine
+    // itself (handle_before_present()) - distinct from hwnd_ below, which is only ever set by the
+    // real reinit_gpu_resources() and therefore never populated when FakeDx12Renderer overrides that
+    // method entirely for tests. Used to tell a legitimate same-window swap-chain recreation (while
+    // still bound) apart from some entirely unrelated swap chain belonging to a different window.
+    HWND bound_hwnd_ = nullptr;
 
     // Finding I3: frame-count-based backoff for a failing reinit, so handle_before_present() does
     // not retry on literally every single Present call once a swap chain's reinit has failed.
