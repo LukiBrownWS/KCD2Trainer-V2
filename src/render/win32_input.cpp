@@ -61,21 +61,32 @@ bool is_keyboard_message(UINT msg) {
     }
 }
 
-// Problem A (real-game report): should_swallow()'s own mouse-message classification - deliberately
-// separate from is_mouse_message() above. is_mouse_message() stays scoped to exactly what
-// is_queueable_message() needs (the legacy mouse messages ImGui's own vendored backend actually
-// processes - confirmed by reading third_party/imgui/backends/imgui_impl_win32.cpp's own
-// WndProcHandler switch statement, which has no WM_INPUT case at all, so queueing WM_INPUT for
-// replay would be pure waste). should_swallow()'s job is different: it decides whether a message
-// reaches the GAME at all while the menu has mouse capture, and CryEngine-family games (KCD2's own
-// engine family) commonly read mouse-look via raw input (RegisterRawInputDevices + WM_INPUT +
-// GetRawInputData) rather than legacy WM_MOUSEMOVE - never touching any message is_mouse_message()
-// covers. Before this fix, should_swallow() fell through to `return false` for WM_INPUT
-// unconditionally, so a WM_INPUT message was always forwarded to the game regardless of menu state
-// or want_capture_mouse - letting the mouse keep turning the camera the whole time.
-bool is_swallow_gated_mouse_message(UINT msg) { return is_mouse_message(msg) || msg == WM_INPUT; }
+// Independent-review finding 1 (Problem A fix-round 2): reads WM_INPUT's own RAWINPUTHEADER (via
+// the real GetRawInputData(RID_HEADER)) to find out whether this specific WM_INPUT message is
+// mouse-type (RIM_TYPEMOUSE) - WM_INPUT is not mouse-only, it also carries
+// RIM_TYPEKEYBOARD/RIM_TYPEHID. Reading only the header (not the full RAWINPUT payload) does not
+// consume or invalidate the message's actual input data, so this is safe to call before the normal
+// dispatch below runs. Not host-testable here (needs a real lParam/HRAWINPUT kernel object - same
+// pre-existing boundary as install_win32_input/remove_win32_input; see this file's own header
+// comment) - is_mouse_type_raw_input_header() below is the host-testable pure-logic half of this
+// decision.
+bool wm_input_is_mouse_type(LPARAM lparam) {
+    RAWINPUTHEADER header{};
+    UINT size = sizeof(header);
+    const UINT result = GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_HEADER, &header, &size,
+                                         sizeof(RAWINPUTHEADER));
+    if (result == static_cast<UINT>(-1)) {
+        return false;  // couldn't read the header - treat conservatively as not mouse-type
+    }
+    return is_mouse_type_raw_input_header(header.dwType);
+}
 
 }  // namespace
+
+// Independent-review finding 1 (Problem A fix-round 2): see win32_input.hpp's own doc comment. Not
+// in the anonymous namespace - declared in win32_input.hpp so it is directly testable, same
+// pattern as should_swallow()/is_queueable_message().
+bool is_mouse_type_raw_input_header(DWORD dw_type) { return dw_type == RIM_TYPEMOUSE; }
 
 // I-3 (independent review, Important): see win32_input.hpp's own doc comment. Not in the anonymous
 // namespace - declared in win32_input.hpp so it is directly testable, same pattern as
@@ -145,7 +156,23 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
     if (g_toggle) {
         const bool want_mouse = g_want_capture_mouse.load(std::memory_order_acquire);
         const bool want_keyboard = g_want_capture_keyboard.load(std::memory_order_acquire);
-        if (should_swallow(msg, wparam, want_mouse, want_keyboard, *g_toggle)) {
+        // Independent-review finding 1 (Problem A fix-round 2): resolve WM_INPUT's own raw-input
+        // device type here, on the window thread, which alone has the real lParam/HRAWINPUT this
+        // needs - should_swallow() stays pure logic over the resolved bool.
+        const bool wm_input_is_mouse =
+            (msg == WM_INPUT) && wm_input_is_mouse_type(lparam);
+        if (should_swallow(msg, wparam, want_mouse, want_keyboard, *g_toggle, wm_input_is_mouse)) {
+            // Independent-review finding 2 (Problem A fix-round 2): per Microsoft's own WM_INPUT
+            // documentation, an application that receives WM_INPUT must call DefWindowProc so the
+            // system can perform its own internal cleanup - this runs at mouse-polling rate
+            // (potentially 1000Hz+) for as long as the menu stays open, so skipping it here would
+            // leak that cleanup for the whole time the menu is open. DefWindowProcW is the
+            // system's own handler, not a forward to the game's saved original WndProc - the game
+            // itself still never sees this message. Every other swallowed message type keeps
+            // returning bare 0, as before; this is a WM_INPUT-specific exception.
+            if (msg == WM_INPUT) {
+                return DefWindowProcW(hwnd, msg, wparam, lparam);
+            }
             return 0;  // swallowed - never forwarded to the original WndProc
         }
     }
@@ -170,12 +197,22 @@ void remove_win32_input_impl() {
 }  // namespace
 
 bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_capture_keyboard,
-                     MenuToggle& toggle) {
+                     MenuToggle& toggle, bool wm_input_is_mouse_type) {
     if (!toggle.is_open()) return false;  // menu closed: always click-through
-    // Problem A: gated on is_swallow_gated_mouse_message() (is_mouse_message() plus WM_INPUT), not
-    // is_mouse_message() alone - see that function's own comment above for why WM_INPUT must be
-    // gated here but never queued for ImGui replay.
-    if (is_swallow_gated_mouse_message(msg)) return want_capture_mouse;
+    if (msg == WM_INPUT) {
+        // Independent-review finding 1 (Problem A fix-round 2): WM_INPUT is not mouse-only - it
+        // also carries RIM_TYPEKEYBOARD/RIM_TYPEHID. Gating every WM_INPUT on mouse-capture state
+        // without checking this would swallow a keyboard key-up delivered via raw input while the
+        // cursor happened to be hovering an ImGui window, leaving that key logically stuck down in
+        // the game. wm_input_is_mouse_type is resolved by the caller (subclass_wndproc(), which
+        // alone has the real lParam/HRAWINPUT needed to call GetRawInputData(RID_HEADER) - see
+        // that call site) and is only ever true for RIM_TYPEMOUSE; non-mouse-type raw input is
+        // never swallowed here, so it can never be left logically stuck down in the game. Still
+        // hover-gated on want_capture_mouse here, same as legacy mouse messages below - see
+        // finding 3 (separate commit) for why that turned out to be insufficient on its own.
+        return wm_input_is_mouse_type && want_capture_mouse;
+    }
+    if (is_mouse_message(msg)) return want_capture_mouse;
     if (is_keyboard_message(msg)) {
         if (wparam == static_cast<WPARAM>(kVkInsert) || wparam == static_cast<WPARAM>(kVkEscape)) {
             return false;  // INSERT/ESC are MenuToggle's own, never ImGui-want-capture-gated

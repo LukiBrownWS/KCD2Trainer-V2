@@ -41,19 +41,38 @@
 
 namespace kt::render {
 
+// `wm_input_is_mouse_type` is only consulted when msg == WM_INPUT (ignored otherwise - every
+// existing non-WM_INPUT call site is unaffected and may omit it, hence the default) - see the
+// WM_INPUT branch's own comment in win32_input.cpp for why WM_INPUT needs a dedicated parameter
+// instead of being folded into is_mouse_message()'s want_capture_mouse gate.
 bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_capture_keyboard,
-                     MenuToggle& toggle);
+                     MenuToggle& toggle, bool wm_input_is_mouse_type = false);
+
+// Independent-review finding 1 (Problem A fix-round 2): true iff `dw_type` (a RAWINPUTHEADER's own
+// dwType field) is RIM_TYPEMOUSE - the only raw-input device type should_swallow() means to treat
+// as mouse-capture-relevant. WM_INPUT is not mouse-only - it also carries
+// RIM_TYPEKEYBOARD/RIM_TYPEHID - so gating every WM_INPUT message on mouse-capture state without
+// checking this would swallow a keyboard key-up delivered via raw input while the cursor happened
+// to be hovering an ImGui window, leaving that key logically stuck down in the game (e.g. a held W
+// that never releases). Pure logic over a DWORD, host-testable without a real raw-input device -
+// unlike the actual RAWINPUTHEADER extraction (win32_input.cpp's anonymous-namespace
+// wm_input_is_mouse_type(LPARAM), which calls the real GetRawInputData(RID_HEADER) against a real
+// lParam/HRAWINPUT), which is not.
+bool is_mouse_type_raw_input_header(DWORD dw_type);
 
 // Problem A (real-game report, Stage 2A): decides ImGuiIO::MouseDrawCursor purely from menu-open
 // state - true (ImGui draws its own software mouse cursor) while the menu is open, false while
-// closed. Deliberately NOT ShowCursor()/ClipCursor(): ShowCursor() has a single global,
-// per-process nesting counter shared with the game itself, so an unbalanced call there can leave
-// the real OS cursor permanently hidden or visible - routing the decision through ImGui's own flag
-// instead means this renderer never touches the OS cursor's visibility state at all. Pure logic
-// over a bool, host-testable without a live ImGui context (same pattern as should_swallow() above).
-// Wired into production by Dx12Renderer::draw_frame() (dx12_renderer.cpp), in the same
-// Present-thread per-frame flow that already reads menu_toggle_.is_open() (for draw_proof_of_life())
-// and calls publish_want_capture_flags() right after ImGui::Render().
+// closed. Deliberately NOT ShowCursor(): ShowCursor() has a single global, per-process nesting
+// counter shared with the game itself, so an unbalanced call there can leave the real OS cursor
+// permanently hidden or visible - that specific failure mode is what routing the decision through
+// ImGui's own flag avoids. (Independent-review minor finding, fix-round 2: this does NOT mean this
+// renderer never touches the OS cursor's visible shape at all - ImGui's own Win32 backend calls
+// ::SetCursor() internally while MouseDrawCursor is on, which has no nesting counter and is not the
+// mechanism this comment warns against.) Pure logic over a bool, host-testable without a live
+// ImGui context (same pattern as should_swallow() above). Wired into production by
+// Dx12Renderer::draw_frame() (dx12_renderer.cpp), in the same Present-thread per-frame flow that
+// already reads menu_toggle_.is_open() (for draw_proof_of_life()) and calls
+// publish_want_capture_flags() right after ImGui::Render().
 bool desired_mouse_draw_cursor(bool menu_open);
 
 // I-3 (independent review, Important): true iff `msg` is one this vendored ImGui_ImplWin32's own

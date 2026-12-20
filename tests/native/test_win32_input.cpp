@@ -48,26 +48,60 @@ TEST(keyboard_messages_respect_want_capture_keyboard_independently_of_mouse) {
 // is_queueable_message() to decide what to replay through ImGui) deliberately never covered
 // WM_INPUT - CryEngine-family games (KCD2's own engine family) commonly read mouse-look via raw
 // input (RegisterRawInputDevices + WM_INPUT + GetRawInputData), which never touches
-// WM_MOUSEMOVE/button messages at all. should_swallow() must gate WM_INPUT on want_capture_mouse
-// exactly like every other mouse message, even though WM_INPUT must never be queued for ImGui
-// replay (confirmed by reading third_party/imgui/backends/imgui_impl_win32.cpp's own
-// WndProcHandler switch - it has no WM_INPUT case at all, so queueing it would be pure waste,
-// exactly the pre-existing reasoning that already excludes it from is_queueable_message()).
-TEST(wm_input_is_swallowed_when_imgui_wants_the_mouse_and_menu_is_open) {
+// WM_MOUSEMOVE/button messages at all. WM_INPUT must never be queued for ImGui replay (confirmed
+// by reading third_party/imgui/backends/imgui_impl_win32.cpp's own WndProcHandler switch - it has
+// no WM_INPUT case at all, so queueing it would be pure waste, exactly the pre-existing reasoning
+// that already excludes it from is_queueable_message()).
+//
+// Fix-round 2, finding 1 (independent review, Important): the first round of this fix gated every
+// WM_INPUT on want_capture_mouse, exactly like a legacy mouse message - but WM_INPUT is not
+// mouse-only, it also carries RIM_TYPEKEYBOARD/RIM_TYPEHID. Gating every WM_INPUT on mouse-capture
+// state would swallow a keyboard key-up delivered via raw input while the cursor happened to be
+// hovering an ImGui window, leaving that key logically stuck down in the game. should_swallow()
+// now takes an explicit wm_input_is_mouse_type parameter (resolved by the real caller from the
+// message's own RAWINPUTHEADER - see win32_input.cpp) instead of inferring it. Still hover-gated
+// on want_capture_mouse here, same as legacy mouse messages - see the separate finding-3 commit
+// for why that turns out to be insufficient on its own.
+
+TEST(wm_input_mouse_type_is_swallowed_when_imgui_wants_the_mouse_and_menu_is_open) {
     MenuToggle t;
     t.on_key(VK_INSERT, true, false);  // menu open
-    CHECK(should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
+    CHECK(should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/false, t,
+                          /*wm_input_is_mouse_type=*/true));
 }
 
-TEST(wm_input_passes_through_when_the_menu_is_closed) {
+TEST(wm_input_mouse_type_passes_through_when_imgui_does_not_want_the_mouse) {
+    MenuToggle t;
+    t.on_key(VK_INSERT, true, false);  // menu open
+    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/false, /*want_kb=*/true, t,
+                           /*wm_input_is_mouse_type=*/true));
+}
+
+TEST(wm_input_mouse_type_passes_through_when_the_menu_is_closed) {
     MenuToggle t;  // starts closed
-    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/true, t));
+    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/true, t,
+                           /*wm_input_is_mouse_type=*/true));
 }
 
-TEST(wm_input_passes_through_when_imgui_does_not_want_the_mouse) {
+// Finding 1: a WM_INPUT message whose own RAWINPUTHEADER says it is NOT mouse-type (keyboard/HID)
+// must never be swallowed here, even with the menu open and want_capture_mouse true - otherwise a
+// keyboard key-up delivered via raw input could be lost exactly like a legacy WM_KEYUP would be if
+// it were wrongly gated the same way.
+TEST(wm_input_non_mouse_type_is_never_swallowed_even_when_menu_is_open) {
     MenuToggle t;
     t.on_key(VK_INSERT, true, false);  // menu open
-    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/false, /*want_kb=*/true, t));
+    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/true, t,
+                           /*wm_input_is_mouse_type=*/false));
+}
+
+// is_mouse_type_raw_input_header(): the pure-logic half of resolving a WM_INPUT message's raw
+// device type - the real RAWINPUTHEADER extraction (win32_input.cpp's wm_input_is_mouse_type(),
+// which calls the real GetRawInputData()) needs a real lParam/HRAWINPUT and is not host-testable;
+// this is.
+TEST(is_mouse_type_raw_input_header_is_true_only_for_rim_typemouse) {
+    CHECK(is_mouse_type_raw_input_header(RIM_TYPEMOUSE));
+    CHECK(!is_mouse_type_raw_input_header(RIM_TYPEKEYBOARD));
+    CHECK(!is_mouse_type_raw_input_header(RIM_TYPEHID));
 }
 
 // is_queueable_message() must stay exactly as it was for WM_INPUT - replaying it through
