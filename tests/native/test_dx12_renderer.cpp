@@ -266,11 +266,21 @@ TEST(dx12_renderer_releases_every_backbuffer_reference_before_resize) {
 // IDXGISwapChain1::GetDesc1() itself. This must be a silent no-op, not an Error, and must not touch
 // state meant for a bound chain.
 TEST(dx12_renderer_resize_before_first_bind_is_a_silent_noop) {
+    // Independent-review minor finding (Problem B, fix-round 2): FakeDx12Renderer's own
+    // recreate_back_buffer_resources() override defaults to success (recreate_ok_ = true) and does
+    // not model production's real "device_ is null -> fail" gate at all - so without explicitly
+    // forcing a failure here, this test would never actually exercise the real production failure
+    // mode (recreate_back_buffer_resources() returning false because device_/gpu_initialized_ were
+    // never set) that the real-game log showed. set_recreate_back_buffer_result(false, ...) below
+    // makes this fake mirror "this would have failed in production before the first bind" - so the
+    // assertions below prove the fix skips the resize entirely (recreate_back_buffer_resources() is
+    // never even reached), not merely that this fake happened not to fail on its own.
     FakeDx12Renderer r;
     r.set_install_result(true, "");
     r.try_install();
     r.simulate_create_swap_chain(1);  // on_create_swap_chain seen - but never presented/bound yet
     CHECK(r.status() == RendererStatus::NotImplemented);  // installed, no Present yet (honest status)
+    r.set_recreate_back_buffer_result(false, "GPU resources are not initialized");
 
     r.simulate_resize_buffers(1, /*before=*/true, /*new_count=*/2, /*width=*/1920, /*height=*/1080);
     r.simulate_resize_buffers(1, /*before=*/false, /*new_count=*/2, /*width=*/1920, /*height=*/1080);
@@ -282,7 +292,9 @@ TEST(dx12_renderer_resize_before_first_bind_is_a_silent_noop) {
     CHECK_EQ(r.rtv_count_for_test(), 0u);
 
     // The eventual first real Present must still work normally afterward - this fix must not wedge
-    // the renderer, only skip the premature resize.
+    // the renderer, only skip the premature resize. set_recreate_back_buffer_result(false, ...)
+    // above only affects handle_resize_buffers()'s own recreate call, not reinit_gpu_resources(), so
+    // this still succeeds.
     r.simulate_present(1, S_OK);
     CHECK(r.status() == RendererStatus::Active);
 }
