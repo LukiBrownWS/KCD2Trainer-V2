@@ -32,6 +32,8 @@
 
 #include "render/input_toggle.hpp"
 
+#include <chrono>
+#include <cstddef>
 #include <mutex>
 #include <vector>
 
@@ -43,27 +45,95 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
                      MenuToggle& toggle);
 
 // One raw Win32 message, captured on the window thread for later replay on the Present thread.
+//
+// Fix 1 (final whole-branch re-review): `timestamp` is stamped by InputMessageQueue::push() itself
+// (steady_clock::now() at push time, overwriting whatever the caller set) - not by whoever
+// constructs this struct. drain() uses it to discard (never replay) a long-stale backlog rather
+// than bursting it through ImGui the moment drawing resumes after an outage. See
+// InputMessageQueue::kStaleAfter.
 struct QueuedInputMessage {
     HWND hwnd = nullptr;
     UINT msg = 0;
     WPARAM wparam = 0;
     LPARAM lparam = 0;
+    std::chrono::steady_clock::time_point timestamp{};
 };
 
-// Mutex-guarded FIFO of QueuedInputMessage: the window thread only ever push()es, the Present
-// thread only ever drain()s (via drain_input_queue_for_imgui() below) - decoupling the two so
-// neither ever touches ImGui from the other's thread. Pure bookkeeping: push()/drain() never touch
-// ImGui or any D3D12 state, so this class is host-testable without a real window.
+// Mutex-guarded, BOUNDED FIFO of QueuedInputMessage: the window thread only ever push()es, the
+// Present thread only ever drain()s (via drain_input_queue_for_imgui() below) - decoupling the two
+// so neither ever touches ImGui from the other's thread. Pure bookkeeping: push()/drain() never
+// touch ImGui or any D3D12 state, so this class is host-testable without a real window.
+//
+// Fix 1 (final whole-branch re-review): before this fix, this queue had no size limit at all. If
+// the renderer stops draining - Error status, minimized, repeatedly failing reinit, or any other
+// reason draw_frame() stops running - every window message queued forever: unbounded memory growth,
+// then a burst replay of a long stale backlog the moment drawing resumed. This class now:
+//   - never grows past kCapacity entries (no unbounded allocation, ever);
+//   - coalesces consecutive WM_MOUSEMOVE for the same window into one entry in place, so mouse-move
+//     spam alone cannot fill the queue;
+//   - on overflow, evicts the OLDEST entry (FIFO) to make room - except it never evicts a
+//     WM_KEYUP/WM_SYSKEYUP while any other entry can be evicted instead (losing a key-up, not a
+//     stale mouse position, is what would leave ImGui believing a key is still held down forever);
+//     if literally every queued entry is itself a KEYUP/SYSKEYUP (a pathological case that cannot
+//     occur with real input - a key actually held down does not re-send KEYUP), the oldest entry is
+//     evicted anyway, since growing unbounded would be strictly worse - documented and tested as
+//     that exact edge case;
+//   - on drain(), discards (never replays) any entry older than kStaleAfter - except
+//     WM_KEYUP/WM_SYSKEYUP, which are ALWAYS replayed regardless of age, for the same stuck-key
+//     reason as above: as long as a KEYUP was ever successfully pushed (i.e. not lost to the
+//     pathological overflow fallback just described), it will eventually be replayed to ImGui;
+//   - tracks dropped/coalesced/stale-discarded counts for diagnostics (test-observable via the
+//     accessors below; overflow is also logged, rate-limited, by win32_input.cpp's push()).
 class InputMessageQueue {
 public:
+    // Fixed, bounded capacity. 256 is generous for one frame's worth of real input - even a flood of
+    // distinct (non-mouse-move) messages - while keeping worst-case memory to a small, fixed
+    // footprint (sizeof(QueuedInputMessage) * 256, a few KB) no matter how long draining stays
+    // stopped.
+    static constexpr std::size_t kCapacity = 256;
+
+    // An entry still queued this long after it was pushed is discarded (never replayed) on drain()
+    // - except WM_KEYUP/WM_SYSKEYUP, see the class comment above. 250ms is several frames even at a
+    // low/degraded frame rate: old enough that the input can no longer reflect the user's current
+    // intent, young enough that one slow frame does not lose real input.
+    static constexpr std::chrono::milliseconds kStaleAfter{250};
+
+    // Stamps `message` with steady_clock::now() (overwriting any timestamp the caller set) and
+    // enqueues it, applying coalescing/overflow-eviction as described above.
     void push(const QueuedInputMessage& message);
-    // Moves every currently-queued message out (the queue is empty after this call) and returns
-    // them in the order they were pushed (FIFO).
+    // Moves every currently-queued message out (the queue is empty after this call), discarding any
+    // entry stale per kStaleAfter (except KEYUP/SYSKEYUP - see above), and returns the rest in the
+    // order they were pushed (FIFO).
     std::vector<QueuedInputMessage> drain();
 
+    // Test-only: push()/drain() with an explicit timestamp/"now" instead of the real clock, so a
+    // test can deterministically exercise staleness without sleeping. Apply the exact same
+    // coalescing/eviction/staleness logic as push()/drain() - just with the clock reading supplied
+    // by the caller instead of steady_clock::now().
+    void push_for_test(const QueuedInputMessage& message, std::chrono::steady_clock::time_point timestamp);
+    std::vector<QueuedInputMessage> drain_for_test(std::chrono::steady_clock::time_point now);
+
+    // Diagnostics (Fix 1 requirement) - test/log-observable counts, each monotonically increasing
+    // for this queue's lifetime.
+    unsigned long long dropped_count() const;          // evicted for overflow (FIFO/pathological)
+    unsigned long long coalesced_count() const;         // WM_MOUSEMOVE merged into an existing entry
+    unsigned long long stale_discarded_count() const;   // discarded on drain() for being too old
+
+    // Test-only: current queue depth without draining it (same "_for_test" convention as
+    // dx12_renderer.hpp's reinit_count_for_test() etc.).
+    std::size_t size_for_test() const;
+
 private:
-    std::mutex mutex_;
+    static bool is_key_up_message(UINT msg) { return msg == WM_KEYUP || msg == WM_SYSKEYUP; }
+
+    void push_impl(const QueuedInputMessage& message, std::chrono::steady_clock::time_point now);
+    std::vector<QueuedInputMessage> drain_impl(std::chrono::steady_clock::time_point now);
+
+    mutable std::mutex mutex_;
     std::vector<QueuedInputMessage> messages_;
+    unsigned long long dropped_ = 0;
+    unsigned long long coalesced_ = 0;
+    unsigned long long stale_discarded_ = 0;
 };
 
 // Subclasses hwnd's WndProc (via SetWindowLongPtrW(GWLP_WNDPROC)), saving the original proc. The

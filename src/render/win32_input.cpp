@@ -157,17 +157,126 @@ bool install_win32_input(HWND hwnd, MenuToggle& toggle) {
 void remove_win32_input() { remove_win32_input_impl(); }
 
 void InputMessageQueue::push(const QueuedInputMessage& message) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    messages_.push_back(message);
+    push_impl(message, std::chrono::steady_clock::now());
+}
+
+void InputMessageQueue::push_for_test(const QueuedInputMessage& message,
+                                       std::chrono::steady_clock::time_point timestamp) {
+    push_impl(message, timestamp);
 }
 
 std::vector<QueuedInputMessage> InputMessageQueue::drain() {
-    std::vector<QueuedInputMessage> drained;
+    return drain_impl(std::chrono::steady_clock::now());
+}
+
+std::vector<QueuedInputMessage> InputMessageQueue::drain_for_test(std::chrono::steady_clock::time_point now) {
+    return drain_impl(now);
+}
+
+void InputMessageQueue::push_impl(const QueuedInputMessage& message, std::chrono::steady_clock::time_point now) {
+    QueuedInputMessage stamped = message;
+    stamped.timestamp = now;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    // Coalesce redundant WM_MOUSEMOVE: if the most recently queued entry is also a WM_MOUSEMOVE for
+    // the same window, overwrite it in place instead of appending - mouse-move spam alone must never
+    // be able to fill the queue.
+    if (stamped.msg == WM_MOUSEMOVE && !messages_.empty()) {
+        QueuedInputMessage& back = messages_.back();
+        if (back.msg == WM_MOUSEMOVE && back.hwnd == stamped.hwnd) {
+            back = stamped;
+            ++coalesced_;
+            return;
+        }
+    }
+
+    if (messages_.size() >= kCapacity) {
+        // Overflow: evict the OLDEST entry (FIFO) to make room. Never evict a WM_KEYUP/WM_SYSKEYUP
+        // while any other entry can be evicted instead - losing one of those would leave ImGui
+        // believing that key is still held down forever (no key-up ever arrives to release it),
+        // which is strictly worse than losing some other, soon-replaceable event.
+        auto victim = messages_.end();
+        for (auto it = messages_.begin(); it != messages_.end(); ++it) {
+            if (!is_key_up_message(it->msg)) {
+                victim = it;
+                break;
+            }
+        }
+        bool pathological = false;
+        if (victim == messages_.end()) {
+            // Every single queued entry is itself a KEYUP/SYSKEYUP - a genuine pathological case
+            // (cannot occur with real input: a key actually held down does not re-send KEYUP). There
+            // is no eviction left that avoids dropping a key-up; evict the oldest entry anyway -
+            // growing unbounded would be strictly worse. Documented and exercised by
+            // input_message_queue_pathological_all_keyup_overflow_still_bounds_the_queue.
+            victim = messages_.begin();
+            pathological = true;
+        }
+        messages_.erase(victim);
+        ++dropped_;
+        // Diagnostics: log on overflow, rate-limited so sustained overflow cannot flood trainer.log
+        // - the first occurrence, then only every 50th drop after that.
+        if (dropped_ == 1 || dropped_ % 50 == 0) {
+            kt::log::warn("win32_input: input queue overflow - dropped " + std::to_string(dropped_) +
+                           " message(s) so far" +
+                           (pathological ? " (including a KEYUP/SYSKEYUP - queue was saturated with "
+                                           "key-ups, a pathological condition)"
+                                         : ""));
+        }
+    }
+
+    messages_.push_back(stamped);
+}
+
+std::vector<QueuedInputMessage> InputMessageQueue::drain_impl(std::chrono::steady_clock::time_point now) {
+    std::vector<QueuedInputMessage> taken;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        drained.swap(messages_);
+        taken.swap(messages_);
     }
-    return drained;
+
+    // Discard (never replay) a long-stale backlog - except WM_KEYUP/WM_SYSKEYUP, which are always
+    // replayed regardless of age. Losing a stale mouse position/keydown is harmless (a fresh one
+    // follows soon); losing a key-up is not - it would leave ImGui believing that key is still held
+    // down, with no key-up ever arriving to release it.
+    std::vector<QueuedInputMessage> fresh;
+    fresh.reserve(taken.size());
+    unsigned long long discarded = 0;
+    for (const auto& m : taken) {
+        const bool is_release = is_key_up_message(m.msg);
+        if (!is_release && (now - m.timestamp) > kStaleAfter) {
+            ++discarded;
+            continue;
+        }
+        fresh.push_back(m);
+    }
+
+    if (discarded > 0) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stale_discarded_ += discarded;
+    }
+    return fresh;
+}
+
+unsigned long long InputMessageQueue::dropped_count() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return dropped_;
+}
+
+unsigned long long InputMessageQueue::coalesced_count() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return coalesced_;
+}
+
+unsigned long long InputMessageQueue::stale_discarded_count() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return stale_discarded_;
+}
+
+std::size_t InputMessageQueue::size_for_test() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return messages_.size();
 }
 
 void drain_input_queue_for_imgui() {
