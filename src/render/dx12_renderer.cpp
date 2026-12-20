@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <limits>
 
 #include <imgui.h>
 #include <imgui_impl_win32.h>
@@ -56,7 +57,16 @@ Dx12Renderer::~Dx12Renderer() {
             kt::log::warn("Dx12Renderer: timed out after 2s waiting for in-flight dx12_hook "
                            "trampoline calls to drain before teardown; proceeding anyway");
         }
-        release_gpu_resources();  // renderer's own fence wait, DX12-object teardown, ImGui_ImplDX12_Shutdown
+        {
+            // M-4 (independent review, minor - done anyway, cheap): release_gpu_resources() touches
+            // the same back_buffers_/command_allocators_/rtv_heap_ fields the three handler entry
+            // points guard with state_mutex_. wait_for_quiescence() above already bounds how long any
+            // in-flight trampoline call can still be touching them (2s timeout), so this lock cannot
+            // deadlock against a handler that is genuinely still running - it can only ever be
+            // acquired uncontended by this point, or briefly wait out that bounded window.
+            std::lock_guard<std::mutex> state_lock(state_mutex_);
+            release_gpu_resources();  // renderer's own fence wait, DX12-object teardown, ImGui_ImplDX12_Shutdown
+        }
         // Finding C1: the ImGui context and its Win32 backend outlive every reinit cycle - they are
         // only ever torn down here, once, as this renderer itself is being destroyed.
         shutdown_imgui_context_and_win32_backend();
@@ -65,9 +75,21 @@ Dx12Renderer::~Dx12Renderer() {
     if (s_active == this) s_active = nullptr;
 }
 
-RendererStatus Dx12Renderer::status() const { return status_; }
+RendererStatus Dx12Renderer::status() const {
+    // I-5 (independent review, Important): status_ is written under state_mutex_ by set_status()'s
+    // callers (handle_before_present/handle_present/handle_resize_buffers, and try_install() below);
+    // this getter is called from arbitrary other threads (e.g. trainer_entry.cpp, right after hooks
+    // are armed, from a thread different from whichever thread later calls handle_present()). Reading
+    // without the lock is a data race on a concurrently-written field. set_status() itself is never
+    // called from status()/unavailable_reason(), so taking the lock here cannot deadlock against it.
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return status_;
+}
 
-std::string Dx12Renderer::unavailable_reason() const { return unavailable_reason_; }
+std::string Dx12Renderer::unavailable_reason() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);  // I-5: see status()'s comment just above.
+    return unavailable_reason_;
+}
 
 void Dx12Renderer::set_status(RendererStatus status, std::string reason) {
     // Finding I3: log only on an actual status *transition*, never every frame/call - handle_present()
@@ -91,6 +113,15 @@ bool Dx12Renderer::try_install() {
     std::string why;
     if (!do_install(why)) {
         install_succeeded_ = false;
+        // I-5: take state_mutex_ around this call - on late injection (the normal startup case), the
+        // render thread's first Present can race a failing reinit's own set_status(Error, ...) call
+        // (inside handle_before_present(), already under state_mutex_) against this one. Locking
+        // HERE rather than inside set_status() itself is deliberate: set_status() is also called from
+        // the three handler entry points, which already hold state_mutex_ - locking inside it too
+        // would self-deadlock (std::mutex is non-recursive). try_install() is never called from
+        // inside those entry points (confirmed: it is only ever called once, from trainer_entry.cpp,
+        // before any Present/ResizeBuffers callback can occur), so this lock cannot nest with theirs.
+        std::lock_guard<std::mutex> lock(state_mutex_);
         set_status(RendererStatus::Error,
                    why.empty() ? "Dx12Renderer: install failed for an unspecified reason" : why);
         return false;
@@ -98,7 +129,10 @@ bool Dx12Renderer::try_install() {
     install_succeeded_ = true;
     // Honest status contract: installed is not the same as Active. Active is only reported once a
     // real, non-dummy Present has gone through handle_present().
-    set_status(RendererStatus::NotImplemented, "hook installed, waiting for the first real Present");
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);  // I-5: see the comment above.
+        set_status(RendererStatus::NotImplemented, "hook installed, waiting for the first real Present");
+    }
     return true;
 }
 
@@ -214,6 +248,13 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
     frame_submitted_this_call_ = false;
     if (!swap_chain) return;
 
+    if (swap_chain == current_swap_chain_) {
+        // I-4: the bound chain is the one presenting right now - proof of liveness, regardless of
+        // whether the draw below actually happens (a zero-size back buffer still means the bound
+        // chain itself is alive and calling Present).
+        calls_since_bound_chain_presented_ = 0;
+    }
+
     if (swap_chain != current_swap_chain_) {
         HWND hwnd = nullptr;
         ID3D12CommandQueue* queue = nullptr;
@@ -238,15 +279,34 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         // process (a second overlay, a different window, a D3D11 caller sharing the same hooked
         // vtable slots). A legitimate rebind while already bound is only the same-HWND device-lost-
         // recovery/recreation case - the pending entry's hwnd matches the hwnd we are currently
-        // bound to (bound_hwnd_). Anything else (no pending entry at all, or a pending entry for a
-        // genuinely different window) is ignored outright here: no teardown, no reinit attempt, no
-        // draw for it - current_swap_chain_/bound_hwnd_/status are left completely untouched.
+        // bound to (bound_hwnd_).
+        //
+        // I-4 (independent review, Important): that gate alone can permanently strand the renderer
+        // if the bound chain silently dies (window destroyed/recreated with no Present failure ever
+        // reported, or any other reason it simply stops presenting) - every later, genuinely
+        // legitimate chain would be ignored forever, status stuck "Active" with nothing actually
+        // drawn. Add a liveness escape: if the bound hwnd is no longer a valid window
+        // (is_window_alive() false - the fast path, e.g. the window was destroyed), OR the bound
+        // chain hasn't itself presented in kBoundChainLivenessTimeoutCalls calls (the slow,
+        // bounded-wait path), treat the renderer as effectively unbound for the purpose of this
+        // gate - but ONLY for a chain that actually has a pending entry (there is still nothing to
+        // rebind a never-seen, unrelated chain from, dead bound chain or not).
+        if (current_swap_chain_ != nullptr) {
+            const bool bound_chain_seems_dead = !is_window_alive(bound_hwnd_) ||
+                                                 calls_since_bound_chain_presented_ >= kBoundChainLivenessTimeoutCalls;
+            const bool legitimate_same_hwnd_rebind = has_pending && hwnd == bound_hwnd_;
+            const bool liveness_escape_rebind = bound_chain_seems_dead && has_pending;
+            if (!legitimate_same_hwnd_rebind && !liveness_escape_rebind) {
+                if (calls_since_bound_chain_presented_ < std::numeric_limits<int>::max()) {
+                    ++calls_since_bound_chain_presented_;
+                }
+                return;  // ignored outright - no teardown, no reinit attempt, no draw for it;
+                         // current_swap_chain_/bound_hwnd_/status are left completely untouched.
+            }
+        }
         // (While UNbound - current_swap_chain_ == nullptr, covering both "the very first real
         // Present we ever see" and "the game recreated its device after a loss" - any pending entry
-        // is a legitimate rebind target, same as before this fix; there is nothing to knock loose.)
-        if (current_swap_chain_ != nullptr && (!has_pending || hwnd != bound_hwnd_)) {
-            return;
-        }
+        // is a legitimate rebind target, same as before Fix 3/I-4; there is nothing to knock loose.)
 
         // C-1 (independent review, Critical): no pending entry survives for this pointer (Fix 4
         // erased it when it was first consumed), but this is the SAME pointer we were last
@@ -297,6 +357,7 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         // from, even once Fix 4 has erased the original pending_swap_chains_ entry below.
         bound_key_ = key;
         bound_entry_ = PendingSwapChain{hwnd, queue, swap_chain1};
+        calls_since_bound_chain_presented_ = 0;  // I-4: this chain is presenting right now
         ++reinit_count_;
         frame_count_ = 0;  // proof-of-life label is "frames presented since last (re)init"
 
@@ -675,6 +736,10 @@ void Dx12Renderer::release_gpu_resources() {
     rtv_descriptor_size_ = 0;
     frame_fence_values_.clear();
     gpu_initialized_ = false;
+}
+
+bool Dx12Renderer::is_window_alive(HWND hwnd) const {
+    return hwnd != nullptr && ::IsWindow(hwnd) != FALSE;
 }
 
 bool Dx12Renderer::get_back_buffer_size(IDXGISwapChain* swap_chain, UINT& width, UINT& height) const {

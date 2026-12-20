@@ -8,6 +8,7 @@
 #include "render/dx12_renderer.hpp"
 #include "test.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <thread>
 
@@ -93,6 +94,11 @@ public:
         reinit_why_ = std::move(why);
     }
 
+    // I-4 (independent review, Important): lets a test simulate the bound hwnd becoming an invalid
+    // window (e.g. the game recreated its window on a display-mode/monitor change) without a real
+    // ::IsWindow() call, which would always report a fake test HWND as invalid regardless of intent.
+    void set_bound_window_alive(bool alive) { window_alive_ = alive; }
+
 protected:
     bool do_install(std::string& why) override {
         why = install_why_;
@@ -153,6 +159,10 @@ protected:
         return true;
     }
 
+    // I-4: real implementation calls ::IsWindow(hwnd); fake stands in with a settable bool so a test
+    // can simulate the bound window dying without a real HWND.
+    bool is_window_alive(HWND) const override { return window_alive_; }
+
 private:
     bool install_ok_ = true;
     std::string install_why_;
@@ -172,6 +182,7 @@ private:
     std::string recreate_why_;
     bool reinit_ok_ = true;
     std::string reinit_why_;
+    bool window_alive_ = true;  // I-4: default alive, matching every pre-existing test's assumption.
 };
 
 }  // namespace
@@ -594,5 +605,118 @@ TEST(dx12_renderer_survives_concurrent_present_and_resize_buffers_without_corrup
     // order would violate it.
     CHECK_EQ(r.held_buffer_refs_for_test(), r.rtv_count_for_test());
     // The renderer must still be in a sane, recognized state - not stuck mid-teardown.
+    CHECK(r.status() == RendererStatus::Active || r.status() == RendererStatus::Error);
+}
+
+// ---- I-4 (independent review, Important): Fix 3's "ignore an unrelated swap chain while bound"
+// gate needs a liveness escape - otherwise a bound chain that silently dies (window
+// recreated/destroyed on a display-mode change, or just never presents again for any other reason)
+// permanently strands the renderer: every later, genuinely-legitimate chain (even for a different
+// window) is ignored forever, status stays "Active" with nothing actually drawn.
+
+TEST(dx12_renderer_allows_a_different_hwnd_swap_chain_to_take_over_after_the_bound_chain_goes_dead) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+
+    // The bound window is destroyed (e.g. the game recreated its window on a display-mode/monitor
+    // change) - no Present failure ever reported it, IsWindow() on the old hwnd now reports dead.
+    r.set_bound_window_alive(false);
+
+    const HWND other_hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0x7777));
+    r.simulate_create_swap_chain_for_hwnd(99, other_hwnd);
+    r.simulate_present(99, S_OK);  // the game's real, new chain for the new window
+
+    CHECK(r.current_swap_chain_for_test() == fake_swap_chain_base(99));  // took over, not ignored
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+TEST(dx12_renderer_allows_a_pending_chain_to_take_over_after_the_bound_chain_stops_presenting_for_a_while) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+
+    const HWND other_hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0x8888));
+    r.simulate_create_swap_chain_for_hwnd(99, other_hwnd);
+
+    // The bound chain (1) never presents again; chain 99 keeps trying every call. The old window is
+    // still technically "alive" (IsWindow() true) - only the bounded-wait timeout can apply here.
+    // Before the timeout elapses, 99 must still be ignored (same as plain Fix 3 behavior) - exactly
+    // kBoundChainLivenessTimeoutCalls calls are allowed to go by ignored first.
+    for (int i = 0; i < Dx12Renderer::kBoundChainLivenessTimeoutCalls; ++i) {
+        r.simulate_present(99, S_OK);
+    }
+    CHECK(r.current_swap_chain_for_test() == fake_swap_chain_base(1));  // still the old binding
+
+    r.simulate_present(99, S_OK);  // the call that crosses the timeout
+    CHECK(r.current_swap_chain_for_test() == fake_swap_chain_base(99));
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+TEST(dx12_renderer_resets_the_liveness_timeout_whenever_the_bound_chain_itself_presents) {
+    // A second, unrelated-but-coexisting overlay's own chain interleaving with ours must never trip
+    // the liveness timeout as long as OUR bound chain keeps presenting too - only a truly dead/
+    // replaced bound chain should ever trigger the escape.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+
+    const HWND other_hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0x9999));
+    r.simulate_create_swap_chain_for_hwnd(99, other_hwnd);
+
+    // Interleave far more than the timeout's worth of calls, but our own bound chain (1) keeps
+    // presenting every other call - the timeout must never fire.
+    for (int i = 0; i < Dx12Renderer::kBoundChainLivenessTimeoutCalls * 3; ++i) {
+        r.simulate_present(99, S_OK);
+        r.simulate_present(1, S_OK);
+    }
+    CHECK(r.current_swap_chain_for_test() == fake_swap_chain_base(1));  // never knocked loose
+    CHECK(r.status() == RendererStatus::Active);
+}
+
+// ---- I-5 (independent review, Important): status()/unavailable_reason() (public getters) and
+// try_install()'s own set_status() calls must also be covered by state_mutex_ - not just the three
+// handler entry points. On late injection (the normal startup case), the render thread's first
+// Present can race a failing reinit's set_status(Error, ...) against try_install()'s own
+// set_status() right after install() arms the hooks, both writing unavailable_reason_ (a
+// std::string) concurrently; separately, trainer_entry.cpp calls status() right after install from
+// a different thread than the one that will later call simulate_present()/handle_present(). This is
+// a stress test, not a proof (same honest caveat as the Fix 2 concurrency test above: a narrow data
+// race on adjacent string/enum writes is not reliably reproducible without a sanitizer, and no TSan
+// build configuration exists in this project) - it is included anyway as regression coverage and
+// documentation of the intended-safe usage pattern.
+TEST(dx12_renderer_survives_concurrent_status_reads_and_present_resize_without_crashing) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            (void)r.status();
+            (void)r.unavailable_reason();
+        }
+    });
+    for (int i = 0; i < 20000; ++i) {
+        r.simulate_present(1, (i % 97 == 0) ? E_FAIL : S_OK);
+        if (i % 500 == 0) {
+            r.simulate_resize_buffers(1, true, 2, 1920, 1080);
+        }
+    }
+    stop.store(true, std::memory_order_relaxed);
+    reader.join();
+    // No crash/hang is the primary assertion; the renderer must also still be in a sane, recognized
+    // state afterward.
     CHECK(r.status() == RendererStatus::Active || r.status() == RendererStatus::Error);
 }

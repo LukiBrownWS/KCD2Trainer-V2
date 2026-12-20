@@ -122,6 +122,19 @@ public:
     // hardcoding the number in two places.
     static constexpr std::size_t kMaxPendingSwapChains = 8;
 
+    // I-4 (independent review, Important): how many consecutive handle_before_present() calls can
+    // go by, while bound to a chain that itself never presents, before Fix 3's "ignore an unrelated
+    // swap chain while bound" gate gives up on that binding and allows a pending chain to take over
+    // even though current_swap_chain_ is technically still non-null. Reset to 0 every time the
+    // actually-bound chain presents (calls_since_bound_chain_presented_), so a second, merely
+    // coexisting overlay's own chain interleaving with ours can never trip this as long as our own
+    // chain keeps presenting too. 180 calls is ~3 seconds at a steady 60 Present/sec - long enough
+    // that no plausible interleaving with a coexisting overlay trips it, short enough that a
+    // genuinely dead/replaced window doesn't leave the trainer unresponsive for long. See the
+    // combined liveness check in handle_before_present() (is_window_alive() is the other, usually
+    // faster-firing half of the same escape).
+    static constexpr int kBoundChainLivenessTimeoutCalls = 180;
+
     // Test-only accessors for Fix 3/Fix 4 coverage - same reasoning as reinit_count_for_test() etc.
     // above: the bookkeeping itself (not any real D3D12/COM call) lives in production code shared
     // with FakeDx12Renderer's simulate_* helpers.
@@ -201,6 +214,15 @@ protected:
     // renderer's own command list, submitted to the captured queue. Only called when the back
     // buffer is known to be non-zero-sized and gpu resources are initialized.
     virtual void draw_frame(IDXGISwapChain* swap_chain);
+
+    // I-4 (independent review, Important): true iff `hwnd` is still a valid window. Real
+    // implementation calls ::IsWindow(hwnd) != FALSE; FakeDx12Renderer overrides with a settable
+    // bool, since a real ::IsWindow() call against a fake test HWND would always report false
+    // regardless of test intent. Part of handle_before_present()'s liveness escape: a bound chain
+    // whose window has been destroyed (e.g. a display-mode/monitor change recreating the window) no
+    // longer gets to permanently block a legitimate new chain just because current_swap_chain_ is
+    // technically still non-null.
+    virtual bool is_window_alive(HWND hwnd) const;
 
     // ---- the actual state machine; shared by production and FakeDx12Renderer's simulate_* ----
 
@@ -382,6 +404,12 @@ private:
     // (never dereferenced) - the same pattern current_swap_chain_ already uses.
     IDXGISwapChain* last_failed_swap_chain_ = nullptr;
     int calls_since_last_failed_reinit_ = 0;
+
+    // I-4: how many consecutive handle_before_present() calls have passed since the currently-bound
+    // chain (current_swap_chain_) itself last presented - reset to 0 every time
+    // swap_chain == current_swap_chain_, incremented every time a different, otherwise-ignored
+    // chain is seen while still bound. See kBoundChainLivenessTimeoutCalls above.
+    int calls_since_bound_chain_presented_ = 0;
 
     // ---- real GPU/ImGui state (never touched by FakeDx12Renderer's overrides) ----
     bool gpu_initialized_ = false;
