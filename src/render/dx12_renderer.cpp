@@ -979,10 +979,17 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
+    // Problem A cursor handling (real-game report): drive ImGuiIO::MouseDrawCursor from the same
+    // menu-open read used for draw_proof_of_life() below - a single read, so the cursor-visibility
+    // decision and the draw decision can never diverge within one frame. Never ShowCursor()/
+    // ClipCursor() here - see desired_mouse_draw_cursor()'s own doc comment in win32_input.hpp for
+    // why.
+    const bool menu_open = menu_toggle_.is_open();
+    ImGui::GetIO().MouseDrawCursor = kt::render::desired_mouse_draw_cursor(menu_open);
     // Drawn here, inside draw_frame() (i.e. inside handle_before_present()), not after the real
     // Present call: anything drawn after Present lands in the next back buffer and is overwritten
     // by the game's own next frame, so it would never be visible.
-    if (menu_toggle_.is_open()) {
+    if (menu_open) {
         kt::render::draw_proof_of_life(frame_count_, status_);
     }
     ImGui::Render();

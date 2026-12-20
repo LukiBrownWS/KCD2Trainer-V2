@@ -44,6 +44,18 @@ namespace kt::render {
 bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_capture_keyboard,
                      MenuToggle& toggle);
 
+// Problem A (real-game report, Stage 2A): decides ImGuiIO::MouseDrawCursor purely from menu-open
+// state - true (ImGui draws its own software mouse cursor) while the menu is open, false while
+// closed. Deliberately NOT ShowCursor()/ClipCursor(): ShowCursor() has a single global,
+// per-process nesting counter shared with the game itself, so an unbalanced call there can leave
+// the real OS cursor permanently hidden or visible - routing the decision through ImGui's own flag
+// instead means this renderer never touches the OS cursor's visibility state at all. Pure logic
+// over a bool, host-testable without a live ImGui context (same pattern as should_swallow() above).
+// Wired into production by Dx12Renderer::draw_frame() (dx12_renderer.cpp), in the same
+// Present-thread per-frame flow that already reads menu_toggle_.is_open() (for draw_proof_of_life())
+// and calls publish_want_capture_flags() right after ImGui::Render().
+bool desired_mouse_draw_cursor(bool menu_open);
+
 // I-3 (independent review, Important): true iff `msg` is one this vendored ImGui_ImplWin32's own
 // WndProcHandler actually processes (confirmed by reading third_party/imgui/backends/
 // imgui_impl_win32.cpp's own switch statement: mouse move/leave/button-down-incl-dblclk/button-up/

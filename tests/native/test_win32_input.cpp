@@ -43,6 +43,52 @@ TEST(keyboard_messages_respect_want_capture_keyboard_independently_of_mouse) {
     CHECK(!should_swallow(WM_KEYDOWN, 'A', /*want_mouse=*/true, /*want_kb=*/false, t));
 }
 
+// ---- Problem A (real-game report): mouse still controlled the game's camera with the menu open.
+// is_mouse_message() (this file's own anonymous-namespace classification, used by
+// is_queueable_message() to decide what to replay through ImGui) deliberately never covered
+// WM_INPUT - CryEngine-family games (KCD2's own engine family) commonly read mouse-look via raw
+// input (RegisterRawInputDevices + WM_INPUT + GetRawInputData), which never touches
+// WM_MOUSEMOVE/button messages at all. should_swallow() must gate WM_INPUT on want_capture_mouse
+// exactly like every other mouse message, even though WM_INPUT must never be queued for ImGui
+// replay (confirmed by reading third_party/imgui/backends/imgui_impl_win32.cpp's own
+// WndProcHandler switch - it has no WM_INPUT case at all, so queueing it would be pure waste,
+// exactly the pre-existing reasoning that already excludes it from is_queueable_message()).
+TEST(wm_input_is_swallowed_when_imgui_wants_the_mouse_and_menu_is_open) {
+    MenuToggle t;
+    t.on_key(VK_INSERT, true, false);  // menu open
+    CHECK(should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
+}
+
+TEST(wm_input_passes_through_when_the_menu_is_closed) {
+    MenuToggle t;  // starts closed
+    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/true, t));
+}
+
+TEST(wm_input_passes_through_when_imgui_does_not_want_the_mouse) {
+    MenuToggle t;
+    t.on_key(VK_INSERT, true, false);  // menu open
+    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/false, /*want_kb=*/true, t));
+}
+
+// is_queueable_message() must stay exactly as it was for WM_INPUT - replaying it through
+// ImGui_ImplWin32_WndProcHandler() would do nothing (confirmed above) and would only waste a queue
+// slot. This is the "do NOT add it to is_queueable_message()" half of the fix.
+TEST(wm_input_is_never_queued_for_imgui_replay) {
+    CHECK(!is_queueable_message(WM_INPUT));
+}
+
+// ---- Problem A cursor handling: ImGuiIO::MouseDrawCursor should follow menu-open state, not a
+// manual ShowCursor() call (which has a single global, per-process nesting counter shared with the
+// game - an unbalanced call there can leave the real OS cursor permanently hidden or visible).
+// desired_mouse_draw_cursor() is pure logic over a bool, host-testable without a live ImGui
+// context; see dx12_renderer.cpp's draw_frame() for where this is actually wired into the
+// Present-thread per-frame flow (alongside the existing menu_toggle_.is_open() read and
+// publish_want_capture_flags() call).
+TEST(desired_mouse_draw_cursor_follows_menu_open_state) {
+    CHECK(desired_mouse_draw_cursor(/*menu_open=*/true) == true);
+    CHECK(desired_mouse_draw_cursor(/*menu_open=*/false) == false);
+}
+
 // ---- Finding C2: InputMessageQueue - the window-thread-to-Present-thread message handoff. Pure
 // bookkeeping (push()/drain() never touch ImGui or any D3D12 state), so host-testable without a
 // real window - unlike install_win32_input/remove_win32_input themselves (real SetWindowLongPtrW

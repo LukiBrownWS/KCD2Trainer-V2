@@ -61,6 +61,20 @@ bool is_keyboard_message(UINT msg) {
     }
 }
 
+// Problem A (real-game report): should_swallow()'s own mouse-message classification - deliberately
+// separate from is_mouse_message() above. is_mouse_message() stays scoped to exactly what
+// is_queueable_message() needs (the legacy mouse messages ImGui's own vendored backend actually
+// processes - confirmed by reading third_party/imgui/backends/imgui_impl_win32.cpp's own
+// WndProcHandler switch statement, which has no WM_INPUT case at all, so queueing WM_INPUT for
+// replay would be pure waste). should_swallow()'s job is different: it decides whether a message
+// reaches the GAME at all while the menu has mouse capture, and CryEngine-family games (KCD2's own
+// engine family) commonly read mouse-look via raw input (RegisterRawInputDevices + WM_INPUT +
+// GetRawInputData) rather than legacy WM_MOUSEMOVE - never touching any message is_mouse_message()
+// covers. Before this fix, should_swallow() fell through to `return false` for WM_INPUT
+// unconditionally, so a WM_INPUT message was always forwarded to the game regardless of menu state
+// or want_capture_mouse - letting the mouse keep turning the camera the whole time.
+bool is_swallow_gated_mouse_message(UINT msg) { return is_mouse_message(msg) || msg == WM_INPUT; }
+
 }  // namespace
 
 // I-3 (independent review, Important): see win32_input.hpp's own doc comment. Not in the anonymous
@@ -158,7 +172,10 @@ void remove_win32_input_impl() {
 bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_capture_keyboard,
                      MenuToggle& toggle) {
     if (!toggle.is_open()) return false;  // menu closed: always click-through
-    if (is_mouse_message(msg)) return want_capture_mouse;
+    // Problem A: gated on is_swallow_gated_mouse_message() (is_mouse_message() plus WM_INPUT), not
+    // is_mouse_message() alone - see that function's own comment above for why WM_INPUT must be
+    // gated here but never queued for ImGui replay.
+    if (is_swallow_gated_mouse_message(msg)) return want_capture_mouse;
     if (is_keyboard_message(msg)) {
         if (wparam == static_cast<WPARAM>(kVkInsert) || wparam == static_cast<WPARAM>(kVkEscape)) {
             return false;  // INSERT/ESC are MenuToggle's own, never ImGui-want-capture-gated
@@ -167,6 +184,9 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
     }
     return false;
 }
+
+// Problem A cursor handling: see win32_input.hpp's own doc comment on this function.
+bool desired_mouse_draw_cursor(bool menu_open) { return menu_open; }
 
 bool install_win32_input(HWND hwnd, MenuToggle& toggle) {
     if (!hwnd) return false;
