@@ -200,17 +200,30 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
                      MenuToggle& toggle, bool wm_input_is_mouse_type) {
     if (!toggle.is_open()) return false;  // menu closed: always click-through
     if (msg == WM_INPUT) {
-        // Independent-review finding 1 (Problem A fix-round 2): WM_INPUT is not mouse-only - it
-        // also carries RIM_TYPEKEYBOARD/RIM_TYPEHID. Gating every WM_INPUT on mouse-capture state
-        // without checking this would swallow a keyboard key-up delivered via raw input while the
-        // cursor happened to be hovering an ImGui window, leaving that key logically stuck down in
-        // the game. wm_input_is_mouse_type is resolved by the caller (subclass_wndproc(), which
-        // alone has the real lParam/HRAWINPUT needed to call GetRawInputData(RID_HEADER) - see
-        // that call site) and is only ever true for RIM_TYPEMOUSE; non-mouse-type raw input is
-        // never swallowed here, so it can never be left logically stuck down in the game. Still
-        // hover-gated on want_capture_mouse here, same as legacy mouse messages below - see
-        // finding 3 (separate commit) for why that turned out to be insufficient on its own.
-        return wm_input_is_mouse_type && want_capture_mouse;
+        // Independent-review finding 3 (Problem A fix-round 2, design-level): WM_INPUT carries
+        // *relative* motion with no absolute screen position attached - want_capture_mouse is
+        // ImGui's own *hover* flag (true only while the OS cursor position happens to be over an
+        // ImGui window). A raw-input-driven mouselook game typically re-centers/clips the OS
+        // cursor every frame regardless of anything this renderer does, so ImGui's own idea of
+        // cursor position (still derived from legacy WM_MOUSEMOVE, which keeps being generated
+        // and processed normally) could get pinned somewhere that may never register as "over the
+        // menu" from ImGui's perspective - want_capture_mouse could simply never become true while
+        // the menu is open, letting raw camera-look deltas keep flowing through untouched even
+        // with finding 1's fix in place. So mouse-type WM_INPUT is swallowed whenever the menu is
+        // simply OPEN (already established above), full stop - deliberately NOT hover-gated. This
+        // is a real behavioral difference from the legacy WM_MOUSEMOVE/button/wheel messages below,
+        // which keep the existing hover-based want_capture_mouse gate: those carry absolute
+        // position, so "menu open but cursor off any widget -> still reaches the game" remains
+        // correct and valuable for them (e.g. clicking the game world while the menu floats over
+        // only part of the screen).
+        //
+        // Independent-review finding 1: WM_INPUT is not mouse-only - it also carries
+        // RIM_TYPEKEYBOARD/RIM_TYPEHID. wm_input_is_mouse_type is resolved by the caller
+        // (subclass_wndproc(), which alone has the real lParam/HRAWINPUT needed to call
+        // GetRawInputData(RID_HEADER) - see that call site) and is only ever true for
+        // RIM_TYPEMOUSE; non-mouse-type raw input (e.g. a keyboard key-up delivered via raw input)
+        // is never swallowed here, so it can never be left logically stuck down in the game.
+        return wm_input_is_mouse_type;
     }
     if (is_mouse_message(msg)) return want_capture_mouse;
     if (is_keyboard_message(msg)) {

@@ -53,28 +53,32 @@ TEST(keyboard_messages_respect_want_capture_keyboard_independently_of_mouse) {
 // no WM_INPUT case at all, so queueing it would be pure waste, exactly the pre-existing reasoning
 // that already excludes it from is_queueable_message()).
 //
-// Fix-round 2, finding 1 (independent review, Important): the first round of this fix gated every
-// WM_INPUT on want_capture_mouse, exactly like a legacy mouse message - but WM_INPUT is not
-// mouse-only, it also carries RIM_TYPEKEYBOARD/RIM_TYPEHID. Gating every WM_INPUT on mouse-capture
-// state would swallow a keyboard key-up delivered via raw input while the cursor happened to be
-// hovering an ImGui window, leaving that key logically stuck down in the game. should_swallow()
-// now takes an explicit wm_input_is_mouse_type parameter (resolved by the real caller from the
-// message's own RAWINPUTHEADER - see win32_input.cpp) instead of inferring it. Still hover-gated
-// on want_capture_mouse here, same as legacy mouse messages - see the separate finding-3 commit
-// for why that turns out to be insufficient on its own.
+// Fix-round 2 (independent review): the first round of this fix gated WM_INPUT on
+// want_capture_mouse, exactly like a legacy mouse message. Two Important findings corrected that:
+//
+// Finding 1: WM_INPUT is not mouse-only - it also carries RIM_TYPEKEYBOARD/RIM_TYPEHID. Gating
+// every WM_INPUT on mouse-capture state would swallow a keyboard key-up delivered via raw input
+// while the cursor happened to be hovering an ImGui window, leaving that key logically stuck down
+// in the game. should_swallow() now takes an explicit wm_input_is_mouse_type parameter (resolved
+// by the real caller from the message's own RAWINPUTHEADER - see win32_input.cpp) instead of
+// inferring it.
+//
+// Finding 3 (design-level): WM_INPUT carries *relative* motion with no absolute screen position -
+// want_capture_mouse is ImGui's own *hover* flag, which a raw-input-driven mouselook game's own
+// cursor re-centering/clipping could prevent from ever becoming true while the menu is open, so
+// gating on it would silently do nothing. Mouse-type WM_INPUT is therefore swallowed whenever the
+// menu is simply OPEN - not hover-gated - unlike legacy WM_MOUSEMOVE/button/wheel messages, which
+// keep the existing hover-based want_capture_mouse gate (tested above).
 
-TEST(wm_input_mouse_type_is_swallowed_when_imgui_wants_the_mouse_and_menu_is_open) {
+TEST(wm_input_mouse_type_is_swallowed_when_menu_is_open_regardless_of_want_capture_mouse) {
     MenuToggle t;
     t.on_key(VK_INSERT, true, false);  // menu open
+    // Finding 3: swallowed whether or not ImGui's own hover flag happens to be true - this is the
+    // whole point of not hover-gating raw mouse input.
     CHECK(should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/false, t,
                           /*wm_input_is_mouse_type=*/true));
-}
-
-TEST(wm_input_mouse_type_passes_through_when_imgui_does_not_want_the_mouse) {
-    MenuToggle t;
-    t.on_key(VK_INSERT, true, false);  // menu open
-    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/false, /*want_kb=*/true, t,
-                           /*wm_input_is_mouse_type=*/true));
+    CHECK(should_swallow(WM_INPUT, 0, /*want_mouse=*/false, /*want_kb=*/false, t,
+                          /*wm_input_is_mouse_type=*/true));
 }
 
 TEST(wm_input_mouse_type_passes_through_when_the_menu_is_closed) {

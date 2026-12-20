@@ -292,20 +292,52 @@ both to `nullptr` right after `ImGui::CreateContext()`.
 
 Record: Pass/Fail/Could not test, and if any such file is found, its exact name and path.
 
-## 12. Known limitation: raw input / DirectInput mouse-look (not fixed by this stage)
+## 12. Raw input (`WM_INPUT`) mouse-look: current state and remaining limitations
 
-This stage's input hook (`src/render/win32_input.cpp`) only ever sees standard Win32 window
-messages (`WM_MOUSEMOVE`, `WM_LBUTTONDOWN`, etc.) via the WndProc subclass. If Kingdom Come:
-Deliverance II reads mouse-look input through raw input (`WM_INPUT`) or DirectInput instead of
-(or in addition to) standard window messages, the camera may continue to turn even while the
-cursor is visually over an ImGui widget with the menu open, because this hook has no visibility
-into — and cannot swallow — that separate input path. This is a known, documented limitation of
-this stage's approach, not a bug to chase down: fixing it (if needed) would require a different
-input-interception mechanism than the WndProc subclass this stage implements.
+Real-game testing found the camera kept turning with the menu open regardless of menu/toggle
+state, even though the host-testable `should_swallow()`/`InputMessageQueue` unit tests all passed.
+Root cause: this stage's input hook (`src/render/win32_input.cpp`) only ever gated standard Win32
+window messages (`WM_MOUSEMOVE`, `WM_LBUTTONDOWN`, etc.) via the WndProc subclass; `WM_INPUT` was
+always forwarded to the game untouched. Kingdom Come: Deliverance II (CryEngine-family) commonly
+reads mouse-look via raw input, which never generates `WM_MOUSEMOVE` for that purpose at all.
 
-When running item 4/5 above, if camera look is observed to continue turning while the cursor is
-over an ImGui widget with the menu open, record this explicitly as "observed — consistent with
-the documented raw input/DirectInput limitation" rather than as an unexplained failure.
+This is now addressed for the WndProc-level case:
+
+- `WM_INPUT` carrying mouse-type data (`RAWINPUTHEADER::dwType == RIM_TYPEMOUSE`) is now swallowed
+  whenever the menu is simply **open** — deliberately not hover-gated the way legacy mouse
+  messages are, because raw input carries *relative* motion with no absolute screen position, and
+  a raw-input-driven mouselook game's own cursor re-centering/clipping could otherwise prevent
+  ImGui's hover flag from ever becoming true while the menu is open.
+- `WM_INPUT` carrying keyboard/HID-type data (`RIM_TYPEKEYBOARD`/`RIM_TYPEHID`) is correctly left
+  **untouched** — it is never swallowed, so a keyboard key-up delivered via raw input cannot be
+  lost even while the menu is open and the cursor happens to be hovering an ImGui window.
+- A swallowed mouse-type `WM_INPUT` still returns through `DefWindowProcW` (not a bare `0`), so the
+  system's own per-`WM_INPUT` internal cleanup (required by Microsoft's own documentation) still
+  runs every time, even while the menu stays open.
+
+**Limitations that remain genuinely unresolvable by this project's own WndProc-subclass design** —
+documented honestly rather than guessed at:
+
+- **Buffered raw input (`GetRawInputBuffer`)**: if the game reads raw input directly from the OS's
+  raw-input queue via `GetRawInputBuffer()` instead of per-message `WM_INPUT` + `GetRawInputData()`
+  in its own WndProc, this fix cannot see or intercept that traffic at all — it never reaches any
+  WndProc.
+- **DirectInput device polling**: if the game reads mouse-look via `IDirectInputDevice8::GetDeviceState()`
+  (or similar), that bypasses the Win32 window message queue entirely; no WndProc-level fix,
+  including this one, could ever intercept it.
+- **`RIDEV_NOLEGACY` registration**: if the game registers its raw-input devices with the
+  `RIDEV_NOLEGACY` flag, Windows stops generating legacy `WM_LBUTTONDOWN`/`WM_LBUTTONUP`/etc. for
+  that device entirely — which would break ImGui's own mouse clicks regardless of anything this
+  project does, independent of the mouse-look question.
+
+Only the user's next real-game test can tell whether any of this actually resolves the originally
+reported symptom (camera keeps turning with the menu open) — the fix here targets the most likely
+mechanism given KCD2's engine family, but is not proven against the real, closed-source game.
+
+When running item 4/5 above, if camera look is still observed to continue turning while the menu
+is open after this fix, record this explicitly as "observed — fix did not resolve it; possibly
+buffered raw input, DirectInput polling, or `RIDEV_NOLEGACY` per the limitations above" rather than
+as an unexplained failure.
 
 ## Summary table (fill in after running)
 
