@@ -9,6 +9,7 @@
 #include "test.hpp"
 
 #include <cstdint>
+#include <thread>
 
 using namespace kt;
 
@@ -497,4 +498,55 @@ TEST(dx12_renderer_caps_pending_swap_chains_under_a_flood_of_unconsumed_creation
         CHECK(r.pending_swap_chain_count_for_test() <= Dx12Renderer::kMaxPendingSwapChains);
     }
     CHECK_EQ(r.pending_swap_chain_count_for_test(), Dx12Renderer::kMaxPendingSwapChains);
+}
+
+// ---- Fix 2 (final whole-branch re-review): handle_before_present()/handle_present()/
+// handle_resize_buffers() read/write the same shared state (current_swap_chain_, held_buffer_refs_,
+// rtv_count_, bound_hwnd_, ...) and DXGI does not guarantee ResizeBuffers and Present run on the
+// same thread. Honest limitation (documented in the report, not just here): this is a stress test
+// run from two real std::thread's hammering the renderer's public callback-handling entry points
+// concurrently via FakeDx12Renderer's simulate_* helpers - it can catch a GROSS state corruption
+// (the held_buffer_refs_ == rtv_count_ invariant below, which every code path that touches either
+// field always writes together, going out of sync if interleaved writes from different calls land
+// between each other) often enough across many iterations/runs to be worth having, but it is NOT a
+// substitute for a real thread sanitizer or a real concurrent-DXGI-callback scenario: the absence of
+// a failure here does not prove the absence of a race, only that this particular stress run did not
+// expose one. No TSan build configuration exists in this project (checked scripts/test.sh/
+// CMakeLists.txt) - see the report's "known limitations" section.
+TEST(dx12_renderer_survives_concurrent_present_and_resize_buffers_without_corrupting_shared_state) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+
+    constexpr int kIterations = 50000;
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 2; ++t) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < kIterations; ++i) {
+                r.simulate_present(1, S_OK);
+            }
+        });
+    }
+    for (int t = 0; t < 2; ++t) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < kIterations; ++i) {
+                r.simulate_resize_buffers(1, /*before=*/true, 2, 1920, 1080);
+                r.simulate_resize_buffers(1, /*before=*/false, 2, 1920, 1080);
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+
+    // Every handle_before_present()/handle_resize_buffers() code path that touches either field
+    // always writes BOTH held_buffer_refs_ and rtv_count_ to the same value in the same call - if
+    // the state_mutex_ added by Fix 2 genuinely serializes these three entry points against each
+    // other, this invariant must still hold after unsynchronized concurrent hammering; an
+    // interleaved pair of partially-overlapping calls landing their writes to the two fields out of
+    // order would violate it.
+    CHECK_EQ(r.held_buffer_refs_for_test(), r.rtv_count_for_test());
+    // The renderer must still be in a sane, recognized state - not stuck mid-teardown.
+    CHECK(r.status() == RendererStatus::Active || r.status() == RendererStatus::Error);
 }

@@ -207,6 +207,10 @@ bool Dx12Renderer::is_bound_swap_chain(IDXGISwapChain* swap_chain) const {
 }
 
 void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
+    // Fix 2: serializes this entire body against handle_present()/handle_resize_buffers() - see
+    // state_mutex_'s own doc comment in dx12_renderer.hpp for why this is deadlock-free (no
+    // re-entrant path) and does not conflict with pending_swap_chains_mutex_'s lock ordering.
+    std::lock_guard<std::mutex> state_lock(state_mutex_);
     frame_submitted_this_call_ = false;
     if (!swap_chain) return;
 
@@ -302,6 +306,8 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
 }
 
 void Dx12Renderer::handle_present(IDXGISwapChain* swap_chain, HRESULT hr) {
+    // Fix 2: see handle_before_present()'s own comment above.
+    std::lock_guard<std::mutex> state_lock(state_mutex_);
     // Finding I4: a Present (successful or failed) reported for a swap chain this renderer is not
     // bound to (and never pending-bound to, if not yet bound at all) must not touch our own state -
     // e.g. a second overlay or a D3D11 caller sharing the same hooked vtable slots, or - before
@@ -327,6 +333,8 @@ void Dx12Renderer::handle_present(IDXGISwapChain* swap_chain, HRESULT hr) {
 }
 
 void Dx12Renderer::handle_resize_buffers(IDXGISwapChain* swap_chain, bool before) {
+    // Fix 2: see handle_before_present()'s own comment above.
+    std::lock_guard<std::mutex> state_lock(state_mutex_);
     if (!swap_chain) return;
     // Finding I4: same filtering as handle_present() above - a resize reported for a swap chain
     // this renderer is not bound (or pending-bound) to must not release/rebuild our own back-buffer

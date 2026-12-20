@@ -308,6 +308,31 @@ private:
 
     static Dx12Renderer* s_active;
 
+    // Fix 2 (final whole-branch re-review): DXGI does not guarantee ResizeBuffers and Present run on
+    // the same thread, and handle_before_present()/handle_present()/handle_resize_buffers() all
+    // read/write the same shared state below (current_swap_chain_, bound_hwnd_, held_buffer_refs_,
+    // rtv_count_, device_/queue_/back_buffers_/command_allocators_/frame_fence_values_ and friends,
+    // reinit/backoff bookkeeping, status_/unavailable_reason_) with no synchronization between them
+    // before this fix. One non-recursive mutex, held for each of those three entry points' entire
+    // body (never released partway through and reacquired), is sufficient and does not risk
+    // deadlock: traced every call those three methods make (release_gpu_resources/
+    // reinit_gpu_resources/draw_frame/get_back_buffer_size/get_swap_chain_buffer_desc/
+    // recreate_back_buffer_resources/wait_for_gpu_idle/wait_for_frame_fence/is_bound_swap_chain,
+    // down into the real D3D12/DXGI/ImGui calls each makes) and none of them calls back into
+    // handle_before_present()/handle_present()/handle_resize_buffers() - there is no re-entrant path
+    // through which a thread already holding state_mutex_ could try to acquire it again. The only
+    // calls inside these bodies that can block at all are the GPU fence waits
+    // (wait_for_gpu_idle()/wait_for_frame_fence(), reached from handle_resize_buffers(before=true)
+    // and draw_frame()) - each bounded by a 2000ms WaitForSingleObject timeout, never unbounded, so
+    // holding the lock across them serializes (rather than deadlocks) a resize and a Present that
+    // land concurrently: correct, since both would otherwise race on exactly the same back-buffer/
+    // fence state anyway. Lock ordering: these three entry points may additionally take the
+    // pre-existing, separate pending_swap_chains_mutex_ for a brief lookup/erase while already
+    // holding state_mutex_ (state_mutex_ -> pending_swap_chains_mutex_, never the reverse -
+    // handle_create_swap_chain(), the only other place pending_swap_chains_mutex_ is taken, never
+    // touches state_mutex_ at all), so no lock-order inversion is possible either.
+    mutable std::mutex state_mutex_;
+
     RendererStatus status_ = RendererStatus::NotImplemented;
     std::string unavailable_reason_ = "native D3D12 Present-hook renderer not yet installed";
     bool install_succeeded_ = false;
