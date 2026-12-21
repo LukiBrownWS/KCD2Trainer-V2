@@ -320,12 +320,18 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
         // the menu is open, letting raw camera-look deltas keep flowing through untouched even
         // with finding 1's fix in place. So mouse-type WM_INPUT is swallowed whenever the menu is
         // simply OPEN (is_raw_mouse_capture_active(), Task 2 - the explicit, named version of this
-        // same decision), full stop - deliberately NOT hover-gated. This is a real behavioral
-        // difference from the legacy WM_MOUSEMOVE/button/wheel messages below, which keep the
-        // existing hover-based want_capture_mouse gate (is_legacy_mouse_capture_active(), Task 2):
-        // those carry absolute position, so "menu open but cursor off any widget -> still reaches
-        // the game" remains correct and valuable for them (e.g. clicking the game world while the
-        // menu floats over only part of the screen).
+        // same decision), full stop - deliberately NOT hover-gated.
+        //
+        // Legacy-mouse-capture-fix round (real-game diagnostic evidence): the legacy
+        // WM_MOUSEMOVE/button/wheel messages below used to keep a separate, hover-based
+        // want_capture_mouse gate on the reasoning that they carry absolute position, so "menu open
+        // but cursor off any widget -> still reaches the game" stays valuable for them. Real-game
+        // trainer.log counters proved that gate never actually opened in practice (want_capture_mouse
+        // never became true in two real play sessions, 339/134 legacy messages received, 0
+        // swallowed, while the camera kept turning) - so is_legacy_mouse_capture_active() now matches
+        // this function's own menu-open-alone rule exactly; see that function's own doc comment in
+        // win32_input.hpp for the full evidence and the accepted trade-off (clicking through a
+        // partially-covering menu no longer works while the menu is open).
         //
         // Independent-review finding 1: WM_INPUT is not mouse-only - it also carries
         // RIM_TYPEKEYBOARD/RIM_TYPEHID. wm_input_is_mouse_type is resolved by the caller

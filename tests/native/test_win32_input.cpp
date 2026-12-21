@@ -124,8 +124,9 @@ TEST(keyboard_messages_respect_want_capture_keyboard_independently_of_mouse) {
 // want_capture_mouse is ImGui's own *hover* flag, which a raw-input-driven mouselook game's own
 // cursor re-centering/clipping could prevent from ever becoming true while the menu is open, so
 // gating on it would silently do nothing. Mouse-type WM_INPUT is therefore swallowed whenever the
-// menu is simply OPEN - not hover-gated - unlike legacy WM_MOUSEMOVE/button/wheel messages, which
-// keep the existing hover-based want_capture_mouse gate (tested above).
+// menu is simply OPEN - not hover-gated. Legacy WM_MOUSEMOVE/button/wheel messages used to keep a
+// separate hover-based want_capture_mouse gate, but the legacy-mouse-capture-fix round removed that
+// too (see is_legacy_mouse_capture_active()'s own doc comment below) - both are now menu-open-alone.
 
 TEST(wm_input_mouse_type_is_swallowed_when_menu_is_open_regardless_of_want_capture_mouse) {
     MenuToggle t;
@@ -599,7 +600,9 @@ TEST(is_queueable_message_rejects_messages_this_imgui_backend_does_not_process) 
 // decided purely inline inside should_swallow(). These two free functions make each concept
 // explicit, named and independently testable - is_raw_mouse_capture_active() matches finding 3's
 // existing design (raw-input capture gated on menu-open alone, not hover);
-// is_legacy_mouse_capture_active() matches the existing hover-based gate for legacy mouse messages.
+// is_legacy_mouse_capture_active() originally matched a separate hover-based gate for legacy mouse
+// messages, but the legacy-mouse-capture-fix round (real-game diagnostic evidence) changed it to the
+// same menu-open-alone rule as raw input - see that function's own doc comment in win32_input.hpp.
 
 TEST(is_raw_mouse_capture_active_follows_menu_open_state_alone) {
     CHECK(is_raw_mouse_capture_active(/*menu_open=*/true));

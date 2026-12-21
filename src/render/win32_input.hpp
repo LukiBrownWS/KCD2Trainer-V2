@@ -135,7 +135,14 @@ bool is_raw_mouse_capture_active(bool menu_open);
 // sessions, user-confirmed camera behavior): both sessions logged
 // "legacy mouse: 339 received, 0 swallowed" and "legacy mouse: 134 received, 0 swallowed"
 // respectively when the menu closed, while raw-input (WM_INPUT) mouse counters were 0 received in
-// both - so KCD2's camera reads mouse movement through legacy WM_MOUSEMOVE, not raw input - and the
+// both - so this hook saw legacy WM_MOUSEMOVE traffic and no WM_INPUT traffic at all. That is
+// consistent with KCD2's camera reading movement through legacy WM_MOUSEMOVE, but it does not prove
+// it: a zero WM_INPUT count is equally consistent with the game draining raw input itself via
+// GetRawInputBuffer (which the OS documents as removing WM_INPUT from the queue before any WndProc
+// ever sees it), with DirectInput polling, or with plain GetCursorPos/SetCursorPos-based cursor-delta
+// polling - none of which this diagnostic can tell apart from each other. Independent-review finding
+// (legacy-mouse-capture-fix round): this file's own prior wording overstated this as settled fact;
+// it is not - and the
 // user confirmed the camera kept turning the whole time the menu was open, returning to normal only
 // once the menu was closed. Every single one of those 339/134 legacy messages was let through,
 // because the previous version of this function (`menu_open && want_capture_mouse`) gated legacy
