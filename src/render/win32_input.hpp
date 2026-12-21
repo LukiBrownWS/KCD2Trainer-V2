@@ -179,6 +179,104 @@ bool is_legacy_mouse_capture_active(bool menu_open, bool want_capture_mouse);
 // host-testable without a real window - same pattern as is_mouse_type_raw_input_header() above.
 bool is_legacy_mouse_button_up(UINT msg);
 
+// ---- V1 focus-steal port (V1-audit task) -------------------------------------------------------
+//
+// V1 (KCD2Trainer-SP, a separate, reference-only project - see that repo's src/trainer/overlay/
+// overlay.cpp) stops the camera from turning while its own menu is open with a mechanism that has
+// nothing to do with which Win32 message carries mouse data. Its overlay thread loop
+// (thread_main(), lines ~255-265) does this on every menu open/close transition:
+//
+//     if (menu != menu_was) {
+//         set_pass_through(hwnd, !menu);          // V1-specific: its own click-through window style
+//         if (menu) {
+//             ClipCursor(nullptr);                  // release any cursor clip the game itself set
+//             SetForegroundWindow(hwnd);            // steal OS foreground/activation AWAY from the game
+//         } else {
+//             SetForegroundWindow(game);            // give foreground/activation back to the game
+//         }
+//         io.MouseDrawCursor = menu;
+//         menu_was = menu;
+//     }
+//
+// SetForegroundWindow() moves OS window *activation* to a different window. A window that is not
+// the foreground/active window does not receive normal mouse/keyboard input delivery from Windows -
+// regardless of whether the game reads it via WM_MOUSEMOVE, WM_INPUT, or DirectInput polling
+// (DirectInput's typical cooperative-level behavior, and most games' own input-pause-when-
+// unfocused logic, both stop reading camera input once the window loses foreground activation).
+// This is the actual root mechanism V1 relies on - every prior V2 fix round (message
+// classification, raw-input gating, legacy-mouse gating, all above) worked at the Win32-message
+// level on a window that never actually lost activation, which is why none of them stopped the
+// camera.
+//
+// V2 has no separate overlay window (V1's `hwnd` above) to activate instead of the game - ImGui
+// draws directly into the game's own backbuffer via the Present hook, on the game's own window.
+// The "focus-trap window" (win32_input.cpp's ensure_focus_trap_window()/g_focus_trap_hwnd) is a
+// small, dedicated, otherwise-inert helper window created purely to be V2's equivalent of V1's own
+// `hwnd` as a `SetForegroundWindow()` destination - it is never shown, never draws anything; ImGui
+// keeps rendering into the game's own backbuffer exactly as before this port. See that function's
+// own doc comment in win32_input.cpp for why it does not need to be visible to receive activation.
+//
+// V2-specific risk V1 never had: V1 never hooks the game's own swap chain, so stealing foreground
+// activation carries no DXGI risk for it. V2 does hook the game's swap chain - if KCD2 is running in
+// DXGI EXCLUSIVE fullscreen (not borderless/windowed), calling SetForegroundWindow() on a different
+// window can make DXGI force a fullscreen-exclusive mode change or lose the game's swap chain
+// altogether, a far worse regression than the camera-rotation bug this mechanism fixes. See
+// should_steal_foreground_on_open()/is_exclusive_fullscreen() below for the mitigation.
+
+// Pure decision, host-testable without a real window/renderer: should the open-menu transition
+// attempt to steal foreground activation at all? `fullscreen_exclusive` is the caller's best
+// knowledge of whether KCD2's swap chain is currently in DXGI exclusive fullscreen (see
+// Dx12Renderer::is_exclusive_fullscreen() in dx12_renderer.hpp/.cpp, wired in via the
+// IsExclusiveFullscreenFn callback below) - true means "do not call SetForegroundWindow(), it is
+// unsafe right now", mirroring the real DXGI risk described above. Trivial by design (`!fullscreen_
+// exclusive`) but kept as its own named function, not inlined into foreground_action_on_menu_
+// transition() below, so the actual safety decision is independently testable and self-documenting.
+bool should_steal_foreground_on_open(bool fullscreen_exclusive);
+
+// Raw function-pointer callback type (this codebase does not otherwise use <functional>/
+// std::function - see dx12_renderer.hpp's existing static-trampoline pattern for
+// on_create_swap_chain/on_before_present/etc., which this matches) that, when called, reports
+// whether KCD2's swap chain is currently in DXGI exclusive fullscreen. Supplied by install_win32_
+// input() below; nullptr (no renderer wired up - e.g. before the renderer attaches, or in a host
+// test) means "cannot determine" and is treated, by foreground_action_on_menu_transition() below,
+// as the MOST conservative case: assume fullscreen_exclusive == true, i.e. do NOT steal foreground
+// activation when the answer is unknown. This is a different, independently-justified conservative
+// default from Dx12Renderer::is_exclusive_fullscreen()'s own "no swap chain bound yet -> false,
+// safe to proceed" default (see that method's own doc comment in dx12_renderer.hpp) - that default
+// covers "no DXGI object exists yet to put at risk"; this one covers "no way to ask the question at
+// all", a strictly more uncertain situation that must fail toward caution, not toward action.
+using IsExclusiveFullscreenFn = bool (*)();
+
+// What subclass_wndproc() should do about OS foreground/window activation in reaction to one
+// message's menu open/close transition - the pure, host-testable half of the V1 port described in
+// this file's own header comment above. Mirrors the `was_open`/`is_open_now` pattern subclass_
+// wndproc() already uses for MouseCaptureDiagnostics (Task 3) - this is the SAME transition
+// detection, not a second, separate mechanism.
+enum class ForegroundStealAction {
+    kNone,                     // no open/close transition this call - do nothing
+    kSteal,                    // menu just opened, safe to steal - ClipCursor(nullptr) + SetForegroundWindow(trap)
+    kReturnToGame,              // menu just closed - SetForegroundWindow(game's own hwnd)
+    kSkipExclusiveFullscreen,   // menu just opened, but NOT safe to steal (exclusive fullscreen, or unknown) -
+                                 // log a warning and fall back to the pre-existing message-level swallowing only
+};
+
+// Decides the action above from the same was_open/is_open_now pair subclass_wndproc() already
+// computes around toggle.is_open() (before/after on_key() runs for this message), plus whichever
+// IsExclusiveFullscreenFn the currently-installed renderer wired in via install_win32_input().
+//
+// `is_exclusive_fullscreen` is called - at most once, and only ever once - exactly when a
+// close->open transition is detected (`!was_open && is_open_now`); it is never called on a
+// open->close transition (returning foreground to the game never depends on fullscreen state - V1
+// does this unconditionally too, see SetForegroundWindow(game) above) nor when there is no
+// transition at all (not every message need pay for a swap-chain-state query). This "consulted only
+// at the right moment" property, not just the right return value, is what the integration test for
+// this function actually proves (see test_win32_input.cpp) - the real SetForegroundWindow()/
+// ClipCursor() calls themselves stay in subclass_wndproc() (win32_input.cpp), which is not host-
+// testable for the same pre-existing reason install_win32_input() itself is not (see that
+// function's own doc comment below).
+ForegroundStealAction foreground_action_on_menu_transition(bool was_open, bool is_open_now,
+                                                             IsExclusiveFullscreenFn is_exclusive_fullscreen);
+
 // Task 3 (Stage 2A diagnostic/repair round): pure bookkeeping (no logging, no Win32 calls) that
 // counts what subclass_wndproc() observed during one "menu open" session, so a real-game test can
 // show concretely whether raw input / legacy mouse messages reached this hook at all while the
@@ -373,12 +471,22 @@ private:
 // module already owns (just refreshes the stored `toggle` reference); if a different hwnd is
 // currently subclassed, that one is cleanly removed first via remove_win32_input(). Returns false
 // (and logs) if the WndProc could not be subclassed.
-bool install_win32_input(HWND hwnd, MenuToggle& toggle);
+//
+// V1 focus-steal port: also creates (idempotently - a no-op if one already exists)
+// win32_input.cpp's own focus-trap window (ensure_focus_trap_window(), see that function's own doc
+// comment) and stores `is_exclusive_fullscreen` for subclass_wndproc()'s open-transition logic to
+// consult (see foreground_action_on_menu_transition() above). `is_exclusive_fullscreen` defaults to
+// nullptr - the production call site (dx12_renderer.cpp's ensure_imgui_context_and_win32_backend())
+// always passes a real callback; nullptr only ever occurs in a host test, or in principle before a
+// renderer instance exists to wire one in - see IsExclusiveFullscreenFn's own doc comment above for
+// why that is treated as the most conservative case, not simply ignored.
+bool install_win32_input(HWND hwnd, MenuToggle& toggle, IsExclusiveFullscreenFn is_exclusive_fullscreen = nullptr);
 
 // Restores the original WndProc - but only if the live WndProc is still this module's own subclass
 // proc; otherwise refuses and logs (same chain-safety contract as dx12_hook.cpp's remove()), rather
 // than blindly overwriting whatever another module installed on top. A safe no-op if nothing is
-// currently installed.
+// currently installed. V1 focus-steal port: also destroys the focus-trap window (if one exists) and
+// clears the stored IsExclusiveFullscreenFn.
 void remove_win32_input();
 
 // Present-thread-only: drains this module's InputMessageQueue and replays each message through

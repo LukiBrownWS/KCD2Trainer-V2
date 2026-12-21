@@ -699,6 +699,111 @@ TEST(mouse_capture_diagnostics_reset_zeroes_every_counter) {
 // text - this project's kt::log has no in-memory capture facility for tests, and write() is a
 // silent no-op when kt::log::open() was never called, which it never is in this test binary) ----
 
+// ---- V1 focus-steal port (V1-audit task): V1 (KCD2Trainer-SP, read-only reference project)
+// stops the camera from turning while its menu is open by calling SetForegroundWindow() to steal
+// OS window activation away from the game, not by classifying any particular Win32 message. See
+// win32_input.hpp's own header comment for the full citation (KCD2Trainer-SP/src/trainer/overlay/
+// overlay.cpp, thread_main(), lines ~255-265) and why every previous V2 fix round - all at the
+// Win32-message level, on a window that never actually lost OS activation - could not have worked.
+// The actual SetForegroundWindow()/ClipCursor() calls are not host-testable (same pre-existing
+// boundary as install_win32_input/remove_win32_input) - these tests cover the pure decision logic
+// only, exactly like should_swallow() above.
+
+TEST(should_steal_foreground_on_open_is_true_only_when_not_exclusive_fullscreen) {
+    CHECK(should_steal_foreground_on_open(/*fullscreen_exclusive=*/false));
+    CHECK(!should_steal_foreground_on_open(/*fullscreen_exclusive=*/true));
+}
+
+namespace {
+// Raw function-pointer fakes for IsExclusiveFullscreenFn - a function pointer cannot capture, so
+// these use file-scope state instead of a lambda capture. Each test resets the counter/result
+// explicitly before use.
+int g_fake_fullscreen_query_calls = 0;
+bool g_fake_fullscreen_query_result = false;
+
+bool fake_is_exclusive_fullscreen_not_exclusive() {
+    ++g_fake_fullscreen_query_calls;
+    return g_fake_fullscreen_query_result;
+}
+}  // namespace
+
+TEST(foreground_action_steals_on_open_transition_when_not_exclusive_fullscreen) {
+    g_fake_fullscreen_query_calls = 0;
+    g_fake_fullscreen_query_result = false;  // not exclusive fullscreen - safe to steal
+    CHECK(foreground_action_on_menu_transition(/*was_open=*/false, /*is_open_now=*/true,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kSteal);
+    CHECK_EQ(g_fake_fullscreen_query_calls, 1);  // consulted exactly once, for this one transition
+}
+
+TEST(foreground_action_skips_steal_on_open_transition_when_exclusive_fullscreen) {
+    g_fake_fullscreen_query_calls = 0;
+    g_fake_fullscreen_query_result = true;  // exclusive fullscreen - unsafe to call SetForegroundWindow
+    CHECK(foreground_action_on_menu_transition(/*was_open=*/false, /*is_open_now=*/true,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kSkipExclusiveFullscreen);
+    CHECK_EQ(g_fake_fullscreen_query_calls, 1);
+}
+
+TEST(foreground_action_returns_to_game_on_close_transition_without_consulting_fullscreen_state) {
+    g_fake_fullscreen_query_calls = 0;
+    g_fake_fullscreen_query_result = false;
+    CHECK(foreground_action_on_menu_transition(/*was_open=*/true, /*is_open_now=*/false,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kReturnToGame);
+    // V1 itself calls SetForegroundWindow(game) unconditionally on close, with no fullscreen check -
+    // this callback must never be consulted for the close transition.
+    CHECK_EQ(g_fake_fullscreen_query_calls, 0);
+}
+
+TEST(foreground_action_is_none_when_there_is_no_open_close_transition) {
+    g_fake_fullscreen_query_calls = 0;
+    CHECK(foreground_action_on_menu_transition(/*was_open=*/true, /*is_open_now=*/true,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kNone);
+    CHECK(foreground_action_on_menu_transition(/*was_open=*/false, /*is_open_now=*/false,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kNone);
+    CHECK_EQ(g_fake_fullscreen_query_calls, 0);  // never consulted when nothing changed
+}
+
+TEST(foreground_action_treats_a_missing_fullscreen_callback_as_the_conservative_unsafe_case) {
+    // nullptr (no renderer wired one up) must default to NOT stealing - see IsExclusiveFullscreenFn's
+    // own doc comment in win32_input.hpp for why this is the opposite default from Dx12Renderer::
+    // is_exclusive_fullscreen()'s own "nothing bound yet" case.
+    CHECK(foreground_action_on_menu_transition(/*was_open=*/false, /*is_open_now=*/true,
+                                                /*is_exclusive_fullscreen=*/nullptr) ==
+          ForegroundStealAction::kSkipExclusiveFullscreen);
+}
+
+// Integration-style test exercising foreground_action_on_menu_transition() with a REAL MenuToggle's
+// state transitions (same pattern as legacy_mouse_capture_follows_real_menu_toggle_open_then_close_
+// transitions above) - confirms the open/close transition logic consults the fullscreen-exclusive
+// decision at the right moments across a real open-then-close cycle, not just for hand-set bools.
+TEST(foreground_action_follows_real_menu_toggle_open_then_close_transitions) {
+    MenuToggle t;  // starts closed
+    g_fake_fullscreen_query_calls = 0;
+    g_fake_fullscreen_query_result = false;
+
+    bool was_open = t.is_open();
+    t.on_key(VK_INSERT, true, false);  // INSERT down: menu opens
+    bool is_open_now = t.is_open();
+    CHECK(!was_open && is_open_now);
+    CHECK(foreground_action_on_menu_transition(was_open, is_open_now,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kSteal);
+    CHECK_EQ(g_fake_fullscreen_query_calls, 1);
+
+    was_open = t.is_open();
+    t.on_key(VK_INSERT, true, false);  // INSERT down again: menu closes
+    is_open_now = t.is_open();
+    CHECK(was_open && !is_open_now);
+    CHECK(foreground_action_on_menu_transition(was_open, is_open_now,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kReturnToGame);
+    CHECK_EQ(g_fake_fullscreen_query_calls, 1);  // still 1 - the close transition never consults it
+}
+
 TEST(input_message_queue_rate_limits_overflow_log_events_by_elapsed_time_not_count) {
     InputMessageQueue q;
     const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF500));
