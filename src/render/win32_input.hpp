@@ -113,6 +113,26 @@ bool desired_mouse_draw_cursor(bool menu_open);
 // install_win32_input/remove_win32_input, see this file's own header comment.
 bool is_queueable_message(UINT msg);
 
+// Task 2 (Stage 2A diagnostic/repair round): an explicit, separate, independently-queryable concept
+// for "mouse capture is active right now", distinct from menu-open state and from each other.
+// Previously this was decided purely inline inside should_swallow(); pulling it out into named,
+// pure, host-testable functions makes the two capture mechanisms (raw-input vs. legacy) visibly
+// separate rather than two branches of the same inline condition. should_swallow()'s own
+// toggle.is_open() early-return for the fully-closed case stays as-is in should_swallow() itself -
+// these two functions model what happens once the caller already knows the menu is open.
+
+// True iff raw-input (WM_INPUT) mouse motion/buttons are being captured by the menu right now.
+// Matches finding 3's existing design decision: raw-input capture is gated on menu-open alone, not
+// on ImGui's own hover flag (want_capture_mouse) - see should_swallow()'s own WM_INPUT comment for
+// why hover-gating raw input cannot be relied on.
+bool is_raw_mouse_capture_active(bool menu_open);
+
+// True iff legacy (WM_MOUSEMOVE/button/wheel) mouse input is being captured by the menu right now.
+// Matches the existing hover-based gate for legacy mouse messages: the menu must be open AND
+// ImGui's own cursor-hover flag must be true (so clicking the game world through a menu that only
+// covers part of the screen still works).
+bool is_legacy_mouse_capture_active(bool menu_open, bool want_capture_mouse);
+
 // One raw Win32 message, captured on the window thread for later replay on the Present thread.
 //
 // Fix 1 (final whole-branch re-review): `timestamp` is stamped by InputMessageQueue::push() itself

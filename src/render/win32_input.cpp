@@ -117,6 +117,13 @@ bool raw_mouse_button_flags_have_button_up(USHORT button_flags) {
     return (button_flags & kAnyButtonUp) != 0;
 }
 
+// Task 2: see win32_input.hpp's own doc comment. Not in the anonymous namespace - declared in
+// win32_input.hpp so it is directly testable, same pattern as should_swallow().
+bool is_raw_mouse_capture_active(bool menu_open) { return menu_open; }
+bool is_legacy_mouse_capture_active(bool menu_open, bool want_capture_mouse) {
+    return menu_open && want_capture_mouse;
+}
+
 // I-3 (independent review, Important): see win32_input.hpp's own doc comment. Not in the anonymous
 // namespace - declared in win32_input.hpp so it is directly testable, same pattern as
 // should_swallow().
@@ -231,7 +238,8 @@ void remove_win32_input_impl() {
 
 bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_capture_keyboard,
                      MenuToggle& toggle, bool wm_input_is_mouse_type, bool wm_input_has_button_up) {
-    if (!toggle.is_open()) return false;  // menu closed: always click-through
+    const bool menu_open = toggle.is_open();
+    if (!menu_open) return false;  // menu closed: always click-through
     if (msg == WM_INPUT) {
         // Independent-review finding 3 (Problem A fix-round 2, design-level): WM_INPUT carries
         // *relative* motion with no absolute screen position attached - want_capture_mouse is
@@ -243,12 +251,13 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
         // menu" from ImGui's perspective - want_capture_mouse could simply never become true while
         // the menu is open, letting raw camera-look deltas keep flowing through untouched even
         // with finding 1's fix in place. So mouse-type WM_INPUT is swallowed whenever the menu is
-        // simply OPEN (already established above), full stop - deliberately NOT hover-gated. This
-        // is a real behavioral difference from the legacy WM_MOUSEMOVE/button/wheel messages below,
-        // which keep the existing hover-based want_capture_mouse gate: those carry absolute
-        // position, so "menu open but cursor off any widget -> still reaches the game" remains
-        // correct and valuable for them (e.g. clicking the game world while the menu floats over
-        // only part of the screen).
+        // simply OPEN (is_raw_mouse_capture_active(), Task 2 - the explicit, named version of this
+        // same decision), full stop - deliberately NOT hover-gated. This is a real behavioral
+        // difference from the legacy WM_MOUSEMOVE/button/wheel messages below, which keep the
+        // existing hover-based want_capture_mouse gate (is_legacy_mouse_capture_active(), Task 2):
+        // those carry absolute position, so "menu open but cursor off any widget -> still reaches
+        // the game" remains correct and valuable for them (e.g. clicking the game world while the
+        // menu floats over only part of the screen).
         //
         // Independent-review finding 1: WM_INPUT is not mouse-only - it also carries
         // RIM_TYPEKEYBOARD/RIM_TYPEHID. wm_input_is_mouse_type is resolved by the caller
@@ -267,9 +276,9 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
         // bundled in the same message passing through too is an accepted, minor trade-off, far
         // better than a permanently stuck button. This mirrors is_critical_message()'s existing
         // KEYUP/BUTTONUP protection in InputMessageQueue, applied here to the raw-input path.
-        return wm_input_is_mouse_type && !wm_input_has_button_up;
+        return is_raw_mouse_capture_active(menu_open) && wm_input_is_mouse_type && !wm_input_has_button_up;
     }
-    if (is_mouse_message(msg)) return want_capture_mouse;
+    if (is_mouse_message(msg)) return is_legacy_mouse_capture_active(menu_open, want_capture_mouse);
     if (is_keyboard_message(msg)) {
         if (wparam == static_cast<WPARAM>(kVkInsert) || wparam == static_cast<WPARAM>(kVkEscape)) {
             return false;  // INSERT/ESC are MenuToggle's own, never ImGui-want-capture-gated

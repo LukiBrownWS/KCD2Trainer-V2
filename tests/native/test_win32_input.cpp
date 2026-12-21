@@ -537,6 +537,25 @@ TEST(is_queueable_message_rejects_messages_this_imgui_backend_does_not_process) 
     CHECK(!is_queueable_message(WM_INPUT));
 }
 
+// ---- Task 2 (Stage 2A diagnostic/repair round): explicit, separate mouse-capture state. Before
+// this, whether raw-input mouse and legacy hover-based mouse input are each being captured was
+// decided purely inline inside should_swallow(). These two free functions make each concept
+// explicit, named and independently testable - is_raw_mouse_capture_active() matches finding 3's
+// existing design (raw-input capture gated on menu-open alone, not hover);
+// is_legacy_mouse_capture_active() matches the existing hover-based gate for legacy mouse messages.
+
+TEST(is_raw_mouse_capture_active_follows_menu_open_state_alone) {
+    CHECK(is_raw_mouse_capture_active(/*menu_open=*/true));
+    CHECK(!is_raw_mouse_capture_active(/*menu_open=*/false));
+}
+
+TEST(is_legacy_mouse_capture_active_requires_both_menu_open_and_want_capture_mouse) {
+    CHECK(is_legacy_mouse_capture_active(/*menu_open=*/true, /*want_capture_mouse=*/true));
+    CHECK(!is_legacy_mouse_capture_active(/*menu_open=*/true, /*want_capture_mouse=*/false));
+    CHECK(!is_legacy_mouse_capture_active(/*menu_open=*/false, /*want_capture_mouse=*/true));
+    CHECK(!is_legacy_mouse_capture_active(/*menu_open=*/false, /*want_capture_mouse=*/false));
+}
+
 // ---- I-3 (time-based log rate limit, verified via the exposed event counter rather than real log
 // text - this project's kt::log has no in-memory capture facility for tests, and write() is a
 // silent no-op when kt::log::open() was never called, which it never is in this test binary) ----
