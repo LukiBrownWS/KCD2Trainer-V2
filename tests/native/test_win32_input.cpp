@@ -804,6 +804,20 @@ TEST(foreground_action_follows_real_menu_toggle_open_then_close_transitions) {
     CHECK_EQ(g_fake_fullscreen_query_calls, 1);  // still 1 - the close transition never consults it
 }
 
+// ---- V1 focus-steal port, Important review finding (fix-loop round 1): WM_MOUSEACTIVATE. Mouse
+// messages go to whatever window is physically under the cursor regardless of which window
+// currently holds OS foreground - the focus-trap window is 0x0 and never shown, so every click on
+// the trainer's own menu still lands on the game's window, which receives WM_MOUSEACTIVATE first.
+// Its default handling (almost certainly MA_ACTIVATE) would hand foreground straight back to the
+// game on the very first click, silently defeating the whole port. subclass_wndproc() itself (the
+// real WM_MOUSEACTIVATE interception) is not host-testable (same pre-existing boundary as install_
+// win32_input) - this is the pure decision half.
+
+TEST(should_suppress_activation_on_click_is_true_only_while_the_menu_is_open) {
+    CHECK(should_suppress_activation_on_click(/*menu_open=*/true));
+    CHECK(!should_suppress_activation_on_click(/*menu_open=*/false));
+}
+
 TEST(input_message_queue_rate_limits_overflow_log_events_by_elapsed_time_not_count) {
     InputMessageQueue q;
     const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0xF500));

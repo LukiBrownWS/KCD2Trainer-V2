@@ -3,6 +3,8 @@
 #include "core/log.hpp"
 
 #include <atomic>
+#include <string>
+#include <thread>
 
 #include <imgui.h>
 #include <imgui_impl_win32.h>
@@ -107,87 +109,6 @@ bool wm_input_has_button_up(LPARAM lparam) {
     return raw_mouse_button_flags_have_button_up(raw.data.mouse.usButtonFlags);
 }
 
-// ---- V1 focus-steal port: the focus-trap window ------------------------------------------------
-//
-// See win32_input.hpp's own header comment for the full V1 citation and rationale. Short version:
-// V1 (KCD2Trainer-SP/src/trainer/overlay/overlay.cpp, thread_main(), lines ~255-265) stops the
-// camera from turning while its menu is open by calling SetForegroundWindow() on its OWN overlay
-// window when the menu opens, and SetForegroundWindow(game) when it closes - OS window activation,
-// not any specific input message, is what gates whether the game keeps receiving mouse/keyboard
-// input. V2 has no separate overlay window to use as that activation target (ImGui draws straight
-// into the game's own backbuffer, on the game's own HWND) - this window exists for exactly one
-// purpose: to be something other than the game's own window that SetForegroundWindow() can activate
-// while the trainer's menu is open.
-//
-// It is never shown (ShowWindow() is never called on it) and draws nothing - ImGui's own rendering
-// is completely unaffected by this window's existence; it is purely an OS-level activation target.
-// A window does not need to be visible to become the foreground/active window - WS_POPUP with no
-// WS_VISIBLE style is sufficient for SetForegroundWindow() to succeed against it (confirmed by
-// reading Microsoft's own SetForegroundWindow()/SetActiveWindow() documentation, which conditions
-// success on the calling thread's permission to set the foreground window - itself governed by the
-// usual foreground-lock rules, unaffected by this one - and not on target-window visibility). If a
-// real-game test ever shows otherwise, the minimal fix is to add SW_SHOWNOACTIVATE here (still with
-// zero size and no visible content) - deliberately not done preemptively, to keep this window as
-// inert as possible until there is real-game evidence it is needed.
-//
-// No WS_EX_TOPMOST and no transparency styling: this window is never meant to be seen, so none of
-// V1's own window styling (which exists for V1's visible, click-through overlay) applies here.
-HWND g_focus_trap_hwnd = nullptr;
-bool g_focus_trap_class_registered = false;
-const wchar_t kFocusTrapClassName[] = L"KCD2TrainerV2FocusTrap";
-
-// Trivial WndProc: this window never needs to process any message itself - it exists only to be a
-// SetForegroundWindow() destination, never to display or react to anything.
-LRESULT CALLBACK focus_trap_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-    return DefWindowProcW(hwnd, msg, wparam, lparam);
-}
-
-// Idempotent: a no-op (returns true) if the focus-trap window already exists - matches install_
-// win32_input()'s own idempotent-reinstall contract. Not host-testable (real RegisterClassExW/
-// CreateWindowExW calls) - same pre-existing boundary as install_win32_input/remove_win32_input
-// themselves (see this file's own header comment in win32_input.hpp).
-bool ensure_focus_trap_window() {
-    if (g_focus_trap_hwnd) return true;
-
-    if (!g_focus_trap_class_registered) {
-        WNDCLASSEXW wc{};
-        wc.cbSize = sizeof(wc);
-        wc.lpfnWndProc = &focus_trap_wndproc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = kFocusTrapClassName;
-        if (!RegisterClassExW(&wc)) {
-            kt::log::error("win32_input: RegisterClassExW failed for the focus-trap window - the "
-                           "V1 foreground-steal port will not be able to steal OS activation away "
-                           "from the game window; falling back to message-level swallowing only");
-            return false;
-        }
-        g_focus_trap_class_registered = true;
-    }
-
-    // WS_POPUP, 0x0 at (0,0), no parent/owner, never shown - see this section's own header comment
-    // above for why visibility is not required for this window to work as intended.
-    g_focus_trap_hwnd = CreateWindowExW(0, kFocusTrapClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr,
-                                         nullptr, GetModuleHandleW(nullptr), nullptr);
-    if (!g_focus_trap_hwnd) {
-        kt::log::error("win32_input: CreateWindowExW failed for the focus-trap window - the V1 "
-                       "foreground-steal port will not be able to steal OS activation away from the "
-                       "game window; falling back to message-level swallowing only");
-        return false;
-    }
-    return true;
-}
-
-// Counterpart to ensure_focus_trap_window() - destroys the window (if one exists) so repeated
-// install/remove cycles (e.g. a device-loss reinit onto a new hwnd) never leak it. Deliberately
-// does NOT unregister the window class: unregistering and re-registering the same class name on
-// every reinit cycle is unnecessary churn for a class that is otherwise cheap to keep registered
-// for the trainer DLL's entire lifetime in the game process.
-void destroy_focus_trap_window() {
-    if (!g_focus_trap_hwnd) return;
-    DestroyWindow(g_focus_trap_hwnd);
-    g_focus_trap_hwnd = nullptr;
-}
-
 }  // namespace
 
 // Independent-review finding 1 (Problem A fix-round 2): see win32_input.hpp's own doc comment. Not
@@ -230,6 +151,10 @@ ForegroundStealAction foreground_action_on_menu_transition(bool was_open, bool i
     }
     return ForegroundStealAction::kNone;
 }
+
+// V1 focus-steal port, Important review finding (fix-loop round 1): see this function's own doc
+// comment in win32_input.hpp.
+bool should_suppress_activation_on_click(bool menu_open) { return menu_open; }
 
 // See this function's own doc comment in win32_input.hpp: evidence-based removal of
 // want_capture_mouse from this decision (real-game trainer.log counters showed 339/134 legacy
@@ -294,17 +219,102 @@ MenuToggle* g_toggle = nullptr;
 // renderer wired one up - see IsExclusiveFullscreenFn's own doc comment in win32_input.hpp.
 IsExclusiveFullscreenFn g_is_exclusive_fullscreen = nullptr;
 
-LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+// ---- V1 focus-steal port: the focus-trap window and its dedicated worker thread ----------------
+//
+// See win32_input.hpp's own header comment for the full V1 citation and rationale. Short version:
+// V1 (KCD2Trainer-SP/src/trainer/overlay/overlay.cpp, thread_main(), lines ~255-265) stops the
+// camera from turning while its menu is open by calling SetForegroundWindow() on its OWN overlay
+// window when the menu opens, and SetForegroundWindow(game) when it closes - OS window activation,
+// not any specific input message, is what gates whether the game keeps receiving mouse/keyboard
+// input. V2 has no separate overlay window to use as that activation target (ImGui draws straight
+// into the game's own backbuffer, on the game's own HWND) - this window exists for exactly one
+// purpose: to be something other than the game's own window that SetForegroundWindow() can activate
+// while the trainer's menu is open.
+//
+// It is never shown (ShowWindow() is never called on it) and draws nothing - ImGui's own rendering
+// is completely unaffected by this window's existence; it is purely an OS-level activation target.
+// A window does not need to be visible to become the foreground/active window - WS_POPUP with no
+// WS_VISIBLE style is sufficient for SetForegroundWindow() to succeed against it (confirmed by
+// reading Microsoft's own SetForegroundWindow()/SetActiveWindow() documentation, which conditions
+// success on the calling thread's permission to set the foreground window - itself governed by the
+// usual foreground-lock rules, unaffected by this one - and not on target-window visibility). If a
+// real-game test ever shows otherwise, the minimal fix is to add SW_SHOWNOACTIVATE here (still with
+// zero size and no visible content) - deliberately not done preemptively, to keep this window as
+// inert as possible until there is real-game evidence it is needed.
+//
+// No WS_EX_TOPMOST and no transparency styling: this window is never meant to be seen, so none of
+// V1's own window styling (which exists for V1's visible, click-through overlay) applies here.
+//
+// Fix-loop round 1 (independent review, Critical): the window MUST have its own thread pumping a
+// real GetMessageW/DispatchMessageW loop. Once SetForegroundWindow() moves OS activation to this
+// window, Windows routes all subsequent keyboard input (including INSERT/ESC) to IT, not to the
+// game's window - subclass_wndproc() below simply stops being invoked for keyboard messages at
+// all. Before this fix this window had no thread of its own at all (it was created on whichever
+// thread called install_win32_input(), the Present thread, which never pumps messages), so every
+// keystroke after a successful steal silently vanished: nothing was ever reading this window's
+// message queue, and the menu could never be closed again except by clicking or Alt-Tabbing. V1
+// never hit this because the window it steals foreground onto (its own overlay hwnd) is the SAME
+// window its own dedicated thread (thread_main()) already pumps with PeekMessageW/DispatchMessageW
+// every iteration - V2's trap window had no equivalent loop until this fix.
+std::atomic<HWND> g_focus_trap_hwnd{nullptr};
+std::thread g_focus_trap_thread;
+std::atomic<bool> g_focus_trap_stop_requested{false};
+// Win32 thread id of the worker thread, published by focus_trap_thread_main() itself before it
+// does anything else - destroy_focus_trap_window() needs this to PostThreadMessageW(WM_QUIT) the
+// thread's own message loop. Not derived from std::thread::native_handle(): that handle's exact
+// type is a libstdc++/MinGW threading-model implementation detail (it is not guaranteed to be a
+// waitable Win32 HANDLE under every configuration), so this avoids depending on it.
+std::atomic<DWORD> g_focus_trap_thread_id{0};
+// Set by focus_trap_thread_main() as the very last thing it does, right before returning - lets
+// destroy_focus_trap_window() bound its own wait without assuming anything about native_handle().
+std::atomic<bool> g_focus_trap_thread_exited{false};
+// Signaled by the worker thread once CreateWindowExW() has returned (success OR failure) - lets
+// ensure_focus_trap_window() wait, bounded, until the window actually exists (or definitely
+// doesn't) before returning, so install_win32_input() never races the window's own creation. A
+// Win32 event rather than a condition_variable/mutex pair because the worker thread's own
+// subsequent GetMessageW loop must not block on anything this module owns.
+HANDLE g_focus_trap_ready_event = nullptr;
+// Only ever touched from the worker thread (first the one that created it, then a later one if
+// the window was destroyed and recreated) - safe without synchronization for that reason, same as
+// MouseCaptureDiagnostics' own single-thread assumption (win32_input.hpp).
+bool g_focus_trap_class_registered = false;
+const wchar_t kFocusTrapClassName[] = L"KCD2TrainerV2FocusTrap";
 
+LRESULT CALLBACK focus_trap_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 void remove_win32_input_impl();
 
-LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-    // Task 3: snapshot menu-open state before on_key() (below) can change it, so the open/close
-    // transition can be detected after this message has been fully processed.
+// Shared by subclass_wndproc() (game window) and focus_trap_wndproc() (focus-trap window) for the
+// part of handling a message that is identical regardless of which window currently has OS
+// foreground: run it through MenuToggle::on_key() (keyboard messages only) and queue it for the
+// Present thread to replay through ImGui (is_queueable_message()-gated, exactly as before this
+// refactor). Returns the was-open/is-open-now pair so each caller can decide what, if anything, to
+// do about a transition - that decision differs only in which hwnd is the "give it back to" target,
+// and is already centralized in foreground_action_on_menu_transition()/execute_foreground_action()
+// below, so it is not duplicated here either.
+//
+// Fix-loop round 1 (Critical fix): mutual-exclusion reasoning. Windows guarantees exactly one
+// foreground window process-wide at any instant, and only the foreground window's thread normally
+// receives real keyboard input through the system's input queue - so at most one of {subclass_
+// wndproc on the game window, focus_trap_wndproc on the focus-trap window} is ever actually invoked
+// by Windows with a real WM_KEYDOWN/UP/SYSKEYDOWN/UP at a given moment: whichever window currently
+// holds activation. This function is therefore safe to share between the two call sites without any
+// additional synchronization between them - it remains exactly as thread-safe as either call site
+// already was alone (each window's own message loop already serializes calls to its own WndProc on
+// its own thread; g_toggle/g_input_queue are the same module-level state either already touched
+// unsynchronized except via MenuToggle's/InputMessageQueue's own internal locking, both of which are
+// designed to tolerate being called from either producer thread, just never both at the literal
+// same instant - which, per the activation guarantee above, cannot happen here).
+struct MenuTransition {
+    bool was_open;
+    bool is_open_now;
+};
+
+MenuTransition process_message_and_detect_transition(HWND source_hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     const bool was_open = g_toggle && g_toggle->is_open();
 
     // Every WM_KEYDOWN/WM_KEYUP reaches MenuToggle's own on_key path first, before anything else -
-    // so INSERT/ESC are never affected by should_swallow()'s gating below. Bit 30 of lParam is the
+    // so INSERT/ESC are never affected by should_swallow()'s gating. Bit 30 of lParam is the
     // "previous key state" bit: 1 means this is an auto-repeat, which MenuToggle treats as a no-op.
     if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && g_toggle) {
         const bool down = (msg == WM_KEYDOWN);
@@ -313,11 +323,11 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
     }
 
     // Finding C2: never call ImGui_ImplWin32_WndProcHandler() (or any other ImGui function) from
-    // this thread - this is the game's own window thread, which for an engine that presents from a
-    // dedicated render thread (e.g. CryEngine/KCD2) is a different, unsynchronized thread from the
-    // one that calls ImGui::NewFrame()/Render(). Queue the raw message instead; the Present thread
-    // replays it through ImGui_ImplWin32_WndProcHandler() via drain_input_queue_for_imgui(),
-    // immediately before its own NewFrame() call.
+    // this thread - this is a window thread, which for an engine that presents from a dedicated
+    // render thread (e.g. CryEngine/KCD2) is a different, unsynchronized thread from the one that
+    // calls ImGui::NewFrame()/Render(). Queue the raw message instead; the Present thread replays it
+    // through ImGui_ImplWin32_WndProcHandler() via drain_input_queue_for_imgui(), immediately before
+    // its own NewFrame() call.
     //
     // I-3 (independent review, Important): only queue what is_queueable_message() says this ImGui
     // backend actually processes - a real window receives many more messages per frame
@@ -326,8 +336,268 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
     // queueing them anyway both wasted capacity and meant WM_MOUSEMOVE was rarely actually at the
     // back of the queue for Fix 1's coalescing to find.
     if (is_queueable_message(msg)) {
-        g_input_queue.push(QueuedInputMessage{hwnd, msg, wparam, lparam});
+        g_input_queue.push(QueuedInputMessage{source_hwnd, msg, wparam, lparam});
     }
+
+    const bool is_open_now = g_toggle && g_toggle->is_open();
+    return MenuTransition{was_open, is_open_now};
+}
+
+// Executes (for real) whatever foreground_action_on_menu_transition() decided - the actual
+// ClipCursor()/SetForegroundWindow() calls, shared by both subclass_wndproc() and
+// focus_trap_wndproc() so the two call sites never duplicate this logic. `return_to_hwnd` is only
+// consulted for kReturnToGame - the window to give activation back to (always the game's own hwnd,
+// regardless of which window's WndProc is executing this).
+//
+// Fix-loop round 1 (Minor finding - logging overclaimed success): captures SetForegroundWindow()'s
+// own BOOL return and compares GetForegroundWindow() against the intended target afterward, so the
+// resulting trainer.log line is evidence the steal/return actually landed, not an assumption that it
+// did just because the call was made.
+void execute_foreground_action(ForegroundStealAction action, HWND return_to_hwnd) {
+    switch (action) {
+        case ForegroundStealAction::kSteal: {
+            ClipCursor(nullptr);  // release any cursor clip the game itself set - matches V1 exactly
+            const HWND trap = g_focus_trap_hwnd.load(std::memory_order_acquire);
+            if (!trap) {
+                // ensure_focus_trap_window() already logged why it failed (install_win32_input()
+                // time) - this is not a second failure, just the consequence of it at the moment
+                // that matters. The pre-existing message-level swallowing is unaffected.
+                kt::log::warn("win32_input: menu opened but no focus-trap window exists - cannot "
+                               "steal foreground activation; falling back to message-level "
+                               "swallowing only");
+                break;
+            }
+            const BOOL ok = SetForegroundWindow(trap);
+            const HWND landed = GetForegroundWindow();
+            kt::log::info(std::string("win32_input: menu opened - attempted to steal foreground "
+                                       "activation from the game window (ClipCursor released); "
+                                       "SetForegroundWindow ") +
+                          (ok ? "reported success" : "reported FAILURE") + ", foreground is now " +
+                          (landed == trap ? "the focus-trap window as expected"
+                                           : "NOT the focus-trap window - the steal may not have "
+                                             "taken effect"));
+            break;
+        }
+        case ForegroundStealAction::kReturnToGame: {
+            const BOOL ok = SetForegroundWindow(return_to_hwnd);
+            const HWND landed = GetForegroundWindow();
+            kt::log::info(std::string("win32_input: menu closed - attempted to return foreground "
+                                       "activation to the game window; SetForegroundWindow ") +
+                          (ok ? "reported success" : "reported FAILURE") + ", foreground is now " +
+                          (landed == return_to_hwnd ? "the game window as expected"
+                                                      : "NOT the game window - the return may not "
+                                                        "have taken effect"));
+            break;
+        }
+        case ForegroundStealAction::kSkipExclusiveFullscreen:
+            // V2-specific risk V1 never had - see win32_input.hpp's own header comment and
+            // Dx12Renderer::is_exclusive_fullscreen()'s doc comment in dx12_renderer.hpp.
+            kt::log::warn("win32_input: menu opened while the game appears to be in exclusive "
+                           "fullscreen (or that could not be determined) - skipping the foreground "
+                           "steal to avoid forcing a DXGI fullscreen-exclusive mode change; falling "
+                           "back to message-level swallowing only");
+            break;
+        case ForegroundStealAction::kNone:
+            break;
+    }
+}
+
+// Trivial for everything except keyboard: this window's only job is to be a SetForegroundWindow()
+// destination and to keep pumping its own message loop (focus_trap_thread_main() below) so that
+// loop, not Windows' default handling, is what receives the keyboard input Windows routes here once
+// this window has activation.
+//
+// Fix-loop round 1 (Critical fix): WM_KEYDOWN/UP/SYSKEYDOWN/UP are routed through the exact same
+// process_message_and_detect_transition() helper subclass_wndproc() uses - this window only ever
+// has real OS foreground after a successful steal (see process_message_and_detect_transition()'s
+// own mutual-exclusion comment), so in the overwhelmingly normal case the only transition it will
+// ever observe is the CLOSE transition (INSERT/ESC pressed while the menu is open); the open branch
+// of foreground_action_on_menu_transition() is still consulted via the same shared decision
+// function for one source of truth, in the extremely unlikely event this window somehow already had
+// activation when the menu opened.
+LRESULT CALLBACK focus_trap_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    switch (msg) {
+        // WM_KEYDOWN/UP/SYSKEYDOWN/UP: the four message types the independent review's Critical
+        // finding named explicitly. WM_CHAR is additionally included here, beyond what the review
+        // literally listed: once this window holds keyboard focus, Windows routes WM_CHAR (not just
+        // WM_KEYDOWN/UP) here too, and dear imgui's Win32 backend needs WM_CHAR for actual text
+        // entry into its own input fields (WM_KEYDOWN alone only drives virtual-key-based
+        // navigation, not character input) - without this, the Critical fix below would have fixed
+        // INSERT/ESC while silently introducing a NEW regression (no typing into the trainer's own
+        // menu text fields while it is open). is_queueable_message() already covers WM_CHAR (it is
+        // one of the "keyboard messages" is_keyboard_message() lists), so process_message_and_
+        // detect_transition() queues it for ImGui replay correctly without any special-casing here;
+        // it is never WM_KEYDOWN/WM_KEYUP, so it can never itself trigger on_key()/a transition.
+        case WM_KEYDOWN:
+        case WM_KEYUP:
+        case WM_SYSKEYDOWN:
+        case WM_SYSKEYUP:
+        case WM_CHAR: {
+            const MenuTransition t = process_message_and_detect_transition(hwnd, msg, wparam, lparam);
+            execute_foreground_action(
+                foreground_action_on_menu_transition(t.was_open, t.is_open_now, g_is_exclusive_fullscreen),
+                g_hwnd);
+            return 0;  // this window owns all keyboard handling - nothing else to forward to
+        }
+        default:
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+}
+
+// Runs for the lifetime of the focus-trap window: creates it (CreateWindowExW must run on the
+// thread that will pump its message loop - the thread calling ensure_focus_trap_window() is the
+// Present thread, which never pumps messages, hence this dedicated thread), signals
+// g_focus_trap_ready_event once creation has been attempted (success or failure - the waiter
+// decides what to do with either), then pumps GetMessageW/TranslateMessage/DispatchMessageW until
+// told to stop (destroy_focus_trap_window() posts WM_QUIT to this thread), and finally destroys the
+// window itself, on this same thread (DestroyWindow() must be called from the thread that owns the
+// window - fix-loop round 1, Minor finding: this is also what fixes "destroyed from the wrong
+// thread", since before this fix remove_win32_input_impl() called DestroyWindow() directly from
+// whatever thread called it).
+void focus_trap_thread_main() {
+    g_focus_trap_thread_id.store(GetCurrentThreadId(), std::memory_order_release);
+
+    if (!g_focus_trap_class_registered) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = &focus_trap_wndproc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = kFocusTrapClassName;
+        if (RegisterClassExW(&wc)) {
+            g_focus_trap_class_registered = true;
+        } else {
+            kt::log::error("win32_input: RegisterClassExW failed for the focus-trap window - the "
+                           "V1 foreground-steal port will not be able to steal OS activation away "
+                           "from the game window; falling back to message-level swallowing only");
+            if (g_focus_trap_ready_event) SetEvent(g_focus_trap_ready_event);
+            g_focus_trap_thread_exited.store(true, std::memory_order_release);
+            return;
+        }
+    }
+
+    // WS_POPUP, 0x0 at (0,0), no parent/owner, never shown - see this section's own header comment
+    // above (near g_focus_trap_hwnd) for why visibility is not required for this window to work.
+    const HWND hwnd = CreateWindowExW(0, kFocusTrapClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr,
+                                       nullptr, GetModuleHandleW(nullptr), nullptr);
+    g_focus_trap_hwnd.store(hwnd, std::memory_order_release);
+    if (g_focus_trap_ready_event) SetEvent(g_focus_trap_ready_event);
+    if (!hwnd) {
+        kt::log::error("win32_input: CreateWindowExW failed for the focus-trap window - the V1 "
+                       "foreground-steal port will not be able to steal OS activation away from the "
+                       "game window; falling back to message-level swallowing only");
+        g_focus_trap_thread_exited.store(true, std::memory_order_release);
+        return;
+    }
+
+    MSG msg;
+    BOOL result;
+    while (!g_focus_trap_stop_requested.load(std::memory_order_acquire) &&
+           (result = GetMessageW(&msg, nullptr, 0, 0)) != 0) {
+        if (result == -1) break;  // GetMessageW error - stop rather than spin
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    const HWND to_destroy = g_focus_trap_hwnd.exchange(nullptr, std::memory_order_acq_rel);
+    if (to_destroy) DestroyWindow(to_destroy);
+    g_focus_trap_thread_exited.store(true, std::memory_order_release);
+}
+
+// Idempotent: a no-op (returns true) if the focus-trap window's worker thread is already running -
+// matches install_win32_input()'s own idempotent-reinstall contract. Not host-testable (real
+// thread/RegisterClassExW/CreateWindowExW calls) - same pre-existing boundary as install_win32_
+// input/remove_win32_input themselves (see this file's own header comment in win32_input.hpp).
+bool ensure_focus_trap_window() {
+    if (g_focus_trap_thread.joinable()) return g_focus_trap_hwnd.load(std::memory_order_acquire) != nullptr;
+
+    g_focus_trap_stop_requested.store(false, std::memory_order_release);
+    if (!g_focus_trap_ready_event) {
+        g_focus_trap_ready_event = CreateEventW(nullptr, /*manual_reset=*/TRUE, FALSE, nullptr);
+    } else {
+        ResetEvent(g_focus_trap_ready_event);
+    }
+
+    g_focus_trap_thread = std::thread(&focus_trap_thread_main);
+
+    // Bounded wait (same 2000ms convention as dx12_renderer.cpp's wait_for_gpu_idle()/wait_for_
+    // quiescence()) for the worker thread to have at least attempted creation before returning - so
+    // a caller never races ahead and tries to SetForegroundWindow() a window that does not exist
+    // yet (or never will).
+    if (g_focus_trap_ready_event) {
+        WaitForSingleObject(g_focus_trap_ready_event, 2000);
+    }
+    return g_focus_trap_hwnd.load(std::memory_order_acquire) != nullptr;
+}
+
+// Counterpart to ensure_focus_trap_window() - stops the worker thread (which destroys the window
+// itself, on its own thread - see focus_trap_thread_main()) so repeated install/remove cycles (e.g.
+// a device-loss reinit onto a new hwnd) never leak it.
+//
+// Fix-loop round 1 (Minor finding, bundled with the Critical fix): the wait is bounded (same
+// 2000ms convention as elsewhere in this codebase, e.g. dx12_renderer.cpp's wait_for_quiescence()),
+// never blocking shutdown forever if the worker thread is somehow stuck - if it does not exit in
+// time, this logs a warning and detaches it rather than hanging. Polls g_focus_trap_thread_exited
+// (set by focus_trap_thread_main() itself just before it returns) rather than waiting on
+// std::thread::native_handle(): that handle's exact type is a libstdc++/MinGW threading-model
+// implementation detail, not guaranteed to be a waitable Win32 HANDLE under every configuration, so
+// this does not depend on it.
+void destroy_focus_trap_window() {
+    if (!g_focus_trap_thread.joinable()) return;
+
+    g_focus_trap_stop_requested.store(true, std::memory_order_release);
+    const DWORD thread_id = g_focus_trap_thread_id.load(std::memory_order_acquire);
+    // PostThreadMessageW is safe here even though it targets a queue this module did not itself
+    // create: CreateWindowExW (already called by the time this can run - see ensure_focus_trap_
+    // window()'s own bounded wait on g_focus_trap_ready_event) implicitly creates the calling
+    // thread's message queue, so the queue this targets is guaranteed to already exist.
+    if (thread_id) PostThreadMessageW(thread_id, WM_QUIT, 0, 0);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+    while (!g_focus_trap_thread_exited.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    if (g_focus_trap_thread_exited.load(std::memory_order_acquire)) {
+        g_focus_trap_thread.join();
+    } else {
+        kt::log::warn("win32_input: focus-trap worker thread did not exit within 2s of being asked "
+                       "to stop - detaching it rather than blocking shutdown");
+        g_focus_trap_thread.detach();
+    }
+    g_focus_trap_thread_id.store(0, std::memory_order_release);
+    g_focus_trap_thread_exited.store(false, std::memory_order_release);
+}
+
+LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    // V1 focus-steal port, Important review finding (fix-loop round 1): mouse messages go to
+    // whatever window is physically under the cursor regardless of which window currently has OS
+    // foreground - the focus-trap window is 0x0 and never shown, so every click the user makes on
+    // the trainer's own ImGui menu (drawn into the game's own backbuffer) still lands on the GAME's
+    // window from the OS's point of view. Clicking an inactive top-level window sends it
+    // WM_MOUSEACTIVATE first; the game's own default handling of that message (almost certainly
+    // MA_ACTIVATE, since nothing in KCD2 knows about this trainer's own foreground-steal mechanism)
+    // would silently hand OS foreground activation straight back to the game on the very first
+    // click, defeating the whole mechanism above. Handled here, before should_swallow() (which has
+    // no concept for this message type) and before anything else below: while the menu is open,
+    // answer MA_NOACTIVATE directly without forwarding to the game's original WndProc - this still
+    // lets the click itself reach the window (so menu clicks keep working), it only suppresses the
+    // activation side effect. See should_suppress_activation_on_click()'s own doc comment in
+    // win32_input.hpp for the pure, host-tested half of this decision.
+    if (msg == WM_MOUSEACTIVATE) {
+        const bool menu_open = g_toggle && g_toggle->is_open();
+        if (should_suppress_activation_on_click(menu_open)) {
+            return MA_NOACTIVATE;
+        }
+        return CallWindowProcW(g_original_wndproc, hwnd, msg, wparam, lparam);
+    }
+
+    // Task 3: snapshot menu-open state before on_key() (below) can change it, so the open/close
+    // transition can be detected after this message has been fully processed. Fix-loop round 1:
+    // the on_key()-and-enqueue work itself is now shared with focus_trap_wndproc() via
+    // process_message_and_detect_transition() above, rather than duplicated inline here.
+    const MenuTransition transition = process_message_and_detect_transition(hwnd, msg, wparam, lparam);
+    const bool was_open = transition.was_open;
 
     LRESULT final_result = 0;
     bool swallowed = false;
@@ -378,49 +648,21 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
     // Task 3 / V1 focus-steal port: detect the menu open/close transition caused by this message
     // (on_key(), above, is the only thing that can change MenuToggle's state) and act on it after
     // full processing. Both the pre-existing diagnostics transition handling and the new foreground-
-    // steal logic below reuse this SAME was_open/is_open_now pair - not a second, separate
-    // transition-detection mechanism.
-    const bool is_open_now = g_toggle && g_toggle->is_open();
+    // steal logic below reuse this SAME was_open/is_open_now pair (now computed once, by process_
+    // message_and_detect_transition() above) - not a second, separate transition-detection
+    // mechanism.
+    const bool is_open_now = transition.is_open_now;
 
     // V1 focus-steal port: see win32_input.hpp's own header comment for the full V1 citation. This
     // is the actual mechanism port - ClipCursor(nullptr) + SetForegroundWindow() on open, mirroring
     // KCD2Trainer-SP/src/trainer/overlay/overlay.cpp's thread_main() exactly (modulo V1's own
     // set_pass_through(), which has no V2 equivalent - V2's click-through is this file's pre-
     // existing should_swallow() message-level gating, left completely unchanged, as defense in
-    // depth). foreground_action_on_menu_transition() is the pure, host-tested decision; only the
-    // actual Win32 calls below are not host-testable (same pre-existing boundary as install_win32_
-    // input() itself).
-    switch (foreground_action_on_menu_transition(was_open, is_open_now, g_is_exclusive_fullscreen)) {
-        case ForegroundStealAction::kSteal:
-            ClipCursor(nullptr);  // release any cursor clip the game itself set - matches V1 exactly
-            if (g_focus_trap_hwnd) {
-                SetForegroundWindow(g_focus_trap_hwnd);
-                kt::log::info("win32_input: menu opened - stole foreground activation from the game "
-                               "window (ClipCursor released)");
-            } else {
-                // ensure_focus_trap_window() already logged why it failed (install_win32_input()
-                // time) - this is not a second failure, just the consequence of it at the moment
-                // that matters. The pre-existing message-level swallowing below is unaffected.
-                kt::log::warn("win32_input: menu opened but no focus-trap window exists - cannot "
-                               "steal foreground activation; falling back to message-level "
-                               "swallowing only");
-            }
-            break;
-        case ForegroundStealAction::kReturnToGame:
-            SetForegroundWindow(hwnd);  // give it back to the game's own window explicitly, like V1
-            kt::log::info("win32_input: menu closed - returned foreground activation to the game window");
-            break;
-        case ForegroundStealAction::kSkipExclusiveFullscreen:
-            // V2-specific risk V1 never had - see win32_input.hpp's own header comment and
-            // Dx12Renderer::is_exclusive_fullscreen()'s doc comment in dx12_renderer.hpp.
-            kt::log::warn("win32_input: menu opened while the game appears to be in exclusive "
-                           "fullscreen (or that could not be determined) - skipping the foreground "
-                           "steal to avoid forcing a DXGI fullscreen-exclusive mode change; falling "
-                           "back to message-level swallowing only");
-            break;
-        case ForegroundStealAction::kNone:
-            break;
-    }
+    // depth). foreground_action_on_menu_transition() is the pure, host-tested decision; execute_
+    // foreground_action() (shared with focus_trap_wndproc(), above) makes the actual, not
+    // host-testable, Win32 calls (same pre-existing boundary as install_win32_input() itself).
+    execute_foreground_action(foreground_action_on_menu_transition(was_open, is_open_now, g_is_exclusive_fullscreen),
+                               hwnd);
 
     if (was_open && !is_open_now) {
         // Menu just closed: log one self-explanatory summary line, then reset for the next session.

@@ -222,6 +222,20 @@ bool is_legacy_mouse_button_up(UINT msg);
 // window can make DXGI force a fullscreen-exclusive mode change or lose the game's swap chain
 // altogether, a far worse regression than the camera-rotation bug this mechanism fixes. See
 // should_steal_foreground_on_open()/is_exclusive_fullscreen() below for the mitigation.
+//
+// Fix-loop round 1 (independent review): two Important/Critical gaps found in the first version of
+// this port, both fixed in win32_input.cpp:
+//   1. (Critical) The focus-trap window had no message loop of its own, so once it actually held OS
+//      foreground, every keystroke (including INSERT/ESC) silently vanished - nothing was reading
+//      its queue. It now runs on its own dedicated worker thread with a real GetMessageW loop (see
+//      win32_input.cpp's focus_trap_thread_main()), mirroring V1's own thread_main() structurally
+//      (not its ImGui-feeding specifics, which do not apply here - V2 still only ever touches ImGui
+//      from the Present thread, Finding C2, unchanged).
+//   2. (Important) Mouse messages go to whatever window is physically under the cursor regardless of
+//      which window has OS foreground - clicking the trainer's own menu (still drawn over the game's
+//      window) sends the GAME's window WM_MOUSEACTIVATE, whose default handling would hand
+//      foreground straight back to the game on the very first click. should_suppress_activation_on_
+//      click() below is the fix.
 
 // Pure decision, host-testable without a real window/renderer: should the open-menu transition
 // attempt to steal foreground activation at all? `fullscreen_exclusive` is the caller's best
@@ -240,11 +254,21 @@ bool should_steal_foreground_on_open(bool fullscreen_exclusive);
 // input() below; nullptr (no renderer wired up - e.g. before the renderer attaches, or in a host
 // test) means "cannot determine" and is treated, by foreground_action_on_menu_transition() below,
 // as the MOST conservative case: assume fullscreen_exclusive == true, i.e. do NOT steal foreground
-// activation when the answer is unknown. This is a different, independently-justified conservative
-// default from Dx12Renderer::is_exclusive_fullscreen()'s own "no swap chain bound yet -> false,
-// safe to proceed" default (see that method's own doc comment in dx12_renderer.hpp) - that default
-// covers "no DXGI object exists yet to put at risk"; this one covers "no way to ask the question at
-// all", a strictly more uncertain situation that must fail toward caution, not toward action.
+// activation when the answer is unknown.
+//
+// Fix-loop round 1 (independent review, Important): Dx12Renderer::is_exclusive_fullscreen() (the
+// real implementation behind this callback) used to default to `false` ("safe to proceed") in its
+// own "cannot determine" cases (no swap chain bound yet; the real GetFullscreenState() call
+// itself failing) - the opposite direction from this type's own nullptr-callback default. That was
+// wrong: the DXGI risk this whole mechanism guards against belongs to the GAME's real swap chain,
+// which exists (and can be in exclusive fullscreen) whether or not this renderer's own current_
+// swap_chain_ happens to be bound at this exact moment (e.g. mid-reinit, or right after a failed
+// Present - exactly the states that correlate with fullscreen-exclusive transitions/device loss in
+// the first place). Both of Dx12Renderer::is_exclusive_fullscreen()'s own "cannot determine" cases
+// now default to `true` as well (see that method's own doc comment in dx12_renderer.hpp) - so this
+// callback's "cannot determine" default and the real implementation's own "cannot determine"
+// defaults are now all the SAME direction (assume exclusive fullscreen, skip the steal), not two
+// independently-justified opposite defaults as an earlier version of this comment claimed.
 using IsExclusiveFullscreenFn = bool (*)();
 
 // What subclass_wndproc() should do about OS foreground/window activation in reaction to one
@@ -276,6 +300,22 @@ enum class ForegroundStealAction {
 // function's own doc comment below).
 ForegroundStealAction foreground_action_on_menu_transition(bool was_open, bool is_open_now,
                                                              IsExclusiveFullscreenFn is_exclusive_fullscreen);
+
+// V1 focus-steal port, Important review finding (fix-loop round 1): mouse messages are delivered to
+// whatever window is physically under the cursor, independent of which window currently holds OS
+// foreground activation. The focus-trap window is 0x0 and never shown, so every click on the
+// trainer's own ImGui menu (still drawn into the game's own backbuffer) lands, from the OS's point
+// of view, on the GAME's window - which receives WM_MOUSEACTIVATE first. That message's default
+// handling (almost certainly MA_ACTIVATE, since KCD2 has no notion of this trainer's own mechanism)
+// would hand OS foreground straight back to the game on the very first click, silently defeating
+// the whole port above. True iff a WM_MOUSEACTIVATE received by the game's window should be
+// answered with MA_NOACTIVATE directly (suppressing the activation, but still letting the click
+// itself reach the window - this is what lets menu clicks keep working) instead of being forwarded
+// to the game's own original WndProc. Pure logic over a bool, host-testable without a real window,
+// same pattern as should_swallow() above; subclass_wndproc() (win32_input.cpp) is where the real
+// WM_MOUSEACTIVATE message is intercepted and this decision is actually applied, before should_
+// swallow() (which has no concept for this message type) and before anything else.
+bool should_suppress_activation_on_click(bool menu_open);
 
 // Task 3 (Stage 2A diagnostic/repair round): pure bookkeeping (no logging, no Win32 calls) that
 // counts what subclass_wndproc() observed during one "menu open" session, so a real-game test can
