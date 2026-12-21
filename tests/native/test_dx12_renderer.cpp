@@ -163,6 +163,15 @@ protected:
     // can simulate the bound window dying without a real HWND.
     bool is_window_alive(HWND) const override { return window_alive_; }
 
+    // V1 focus-steal port: real implementation calls the real IDXGISwapChain::GetFullscreenState()
+    // against `swap_chain` - this file's fake "swap chains" are bare integers (reinterpret_cast,
+    // never dereferenced), so a real call would be undefined behavior. Fake stands in with a
+    // settable bool, same pattern as is_window_alive() just above.
+    bool query_exclusive_fullscreen_state(IDXGISwapChain*) const override { return fake_exclusive_fullscreen_; }
+
+public:
+    void set_exclusive_fullscreen_for_test(bool v) { fake_exclusive_fullscreen_ = v; }
+
 private:
     bool install_ok_ = true;
     std::string install_why_;
@@ -183,6 +192,8 @@ private:
     bool reinit_ok_ = true;
     std::string reinit_why_;
     bool window_alive_ = true;  // I-4: default alive, matching every pre-existing test's assumption.
+    // V1 focus-steal port: default false, matching DXGI's own non-fullscreen default state.
+    bool fake_exclusive_fullscreen_ = false;
 };
 
 }  // namespace
@@ -764,4 +775,52 @@ TEST(dx12_renderer_survives_concurrent_status_reads_and_present_resize_without_c
     // No crash/hang is the primary assertion; the renderer must also still be in a sane, recognized
     // state afterward.
     CHECK(r.status() == RendererStatus::Active || r.status() == RendererStatus::Error);
+}
+
+// ---- V1 focus-steal port (V1-audit task): is_exclusive_fullscreen() is the gate win32_input.cpp's
+// foreground_action_on_menu_transition() consults before ever calling SetForegroundWindow() on the
+// open-menu transition - see this method's own doc comment in dx12_renderer.hpp and win32_input.
+// hpp's header comment for the full rationale. query_exclusive_fullscreen_state() (the real
+// IDXGISwapChain::GetFullscreenState() call) is faked above since this file's swap-chain
+// "pointers" are bare integers, never real COM objects.
+
+TEST(dx12_renderer_is_exclusive_fullscreen_is_false_before_any_swap_chain_is_bound) {
+    FakeDx12Renderer r;
+    // Conservative-but-correct default for THIS method specifically: nothing bound yet means there
+    // is no DXGI object yet for a SetForegroundWindow() call to put at risk either.
+    CHECK(!r.is_exclusive_fullscreen());
+}
+
+TEST(dx12_renderer_is_exclusive_fullscreen_matches_the_bound_swap_chains_fake_state) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);  // binds current_swap_chain_ to swap chain 1
+
+    r.set_exclusive_fullscreen_for_test(false);
+    CHECK(!r.is_exclusive_fullscreen());
+
+    r.set_exclusive_fullscreen_for_test(true);
+    CHECK(r.is_exclusive_fullscreen());
+
+    r.set_exclusive_fullscreen_for_test(false);
+    CHECK(!r.is_exclusive_fullscreen());
+}
+
+TEST(dx12_renderer_is_exclusive_fullscreen_goes_back_to_false_after_device_loss_unbinds_it) {
+    // handle_present()'s device-removed branch clears current_swap_chain_ back to nullptr - once
+    // that happens, is_exclusive_fullscreen() must fall back to its own "nothing bound" default
+    // again, not keep reporting whatever the now-gone chain last reported.
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    r.set_exclusive_fullscreen_for_test(true);
+    CHECK(r.is_exclusive_fullscreen());
+
+    const HRESULT device_removed = static_cast<HRESULT>(0x887A0005);
+    r.simulate_present(1, device_removed);
+    CHECK(!r.is_exclusive_fullscreen());
 }

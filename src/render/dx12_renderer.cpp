@@ -657,7 +657,11 @@ bool Dx12Renderer::ensure_imgui_context_and_win32_backend(HWND hwnd, std::string
     // already installed for this same hwnd (install_win32_input()'s own contract). Not fatal if it
     // fails: the renderer still draws, just without INSERT/ESC toggle or click-through gating for
     // this window - logged, not treated as a reinit failure.
-    if (!kt::render::install_win32_input(hwnd, menu_toggle_)) {
+    // V1 focus-steal port: wires Dx12Renderer::is_exclusive_fullscreen() (via the trampoline, same
+    // pattern as the hook callbacks above) into win32_input.cpp's open-transition logic, so it never
+    // has to call SetForegroundWindow() while KCD2 is in DXGI exclusive fullscreen - see
+    // win32_input.hpp's own header comment and is_exclusive_fullscreen()'s doc comment above.
+    if (!kt::render::install_win32_input(hwnd, menu_toggle_, &Dx12Renderer::trampoline_is_exclusive_fullscreen)) {
         kt::log::warn("Dx12Renderer: failed to install the WndProc input subclass - INSERT/ESC menu "
                        "toggle and click-through gating will not function for this window");
     }
@@ -760,6 +764,27 @@ void Dx12Renderer::release_gpu_resources() {
 
 bool Dx12Renderer::is_window_alive(HWND hwnd) const {
     return hwnd != nullptr && ::IsWindow(hwnd) != FALSE;
+}
+
+// V1 focus-steal port: see this method's own doc comment in dx12_renderer.hpp.
+bool Dx12Renderer::is_exclusive_fullscreen() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);  // I-5 pattern: see status()'s own comment above.
+    if (!current_swap_chain_) return false;  // nothing bound - no DXGI object to put at risk either
+    return query_exclusive_fullscreen_state(current_swap_chain_);
+}
+
+bool Dx12Renderer::query_exclusive_fullscreen_state(IDXGISwapChain* swap_chain) const {
+    BOOL fullscreen = FALSE;
+    const HRESULT hr = swap_chain->GetFullscreenState(&fullscreen, nullptr);
+    if (FAILED(hr)) return false;  // couldn't determine - this seam's own conservative default
+    return fullscreen != FALSE;
+}
+
+bool Dx12Renderer::trampoline_is_exclusive_fullscreen() {
+    // V1 focus-steal port: see this function's own doc comment in dx12_renderer.hpp for why the
+    // "cannot determine" default here is `true` (assume unsafe), the opposite of is_exclusive_
+    // fullscreen() itself returning `false` for its own "nothing bound yet" case.
+    return !s_active || s_active->is_exclusive_fullscreen();
 }
 
 bool Dx12Renderer::get_back_buffer_size(IDXGISwapChain* swap_chain, UINT& width, UINT& height) const {

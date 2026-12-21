@@ -142,6 +142,21 @@ public:
     unsigned long long frame_count_for_test() const { return frame_count_; }
     IDXGISwapChain* current_swap_chain_for_test() const { return current_swap_chain_; }
 
+    // V1 focus-steal port (win32_input.cpp's foreground_action_on_menu_transition(), wired in via
+    // the IsExclusiveFullscreenFn callback install_win32_input() takes): true iff the swap chain
+    // this renderer is currently bound to (current_swap_chain_) is right now in DXGI EXCLUSIVE
+    // fullscreen (IDXGISwapChain::GetFullscreenState()'s own bFullscreen out-parameter, via the
+    // query_exclusive_fullscreen_state() seam below). False if no swap chain is bound yet
+    // (current_swap_chain_ == nullptr) - the conservative-but-correct default for THIS method: no
+    // bound chain means there is no DXGI object yet for a SetForegroundWindow() call to put at risk
+    // either, so "not exclusive fullscreen, safe to proceed" is simply true in that state, not a
+    // guess. (This is a different default from win32_input.hpp's IsExclusiveFullscreenFn - see that
+    // type's own doc comment for why a *missing callback* there must default the other way.) Reads
+    // current_swap_chain_ under state_mutex_, exactly like every other external accessor on this
+    // class (status()/unavailable_reason() above) - this is called from win32_input.cpp's window
+    // thread, a different thread from whichever one last wrote current_swap_chain_.
+    bool is_exclusive_fullscreen() const;
+
 protected:
     // ---- test seam: real D3D12/ImGui work, overridden by FakeDx12Renderer in tests ----
 
@@ -224,6 +239,17 @@ protected:
     // technically still non-null.
     virtual bool is_window_alive(HWND hwnd) const;
 
+    // V1 focus-steal port: the real-DXGI-call half of is_exclusive_fullscreen() above - calls the
+    // real IDXGISwapChain::GetFullscreenState(&fullscreen, nullptr) on `swap_chain` (never null -
+    // is_exclusive_fullscreen() already handled the "nothing bound" case before reaching this) and
+    // returns its bFullscreen result; false (conservatively treated the same as "not exclusive
+    // fullscreen" by this seam specifically) if the call itself fails. Separated out as its own
+    // protected virtual - same reasoning as get_swap_chain_buffer_desc()/is_window_alive() above -
+    // because tests/native/test_dx12_renderer.cpp's fake swap-chain "pointers" are bare integers
+    // (reinterpret_cast, never dereferenced), not real COM objects a real GetFullscreenState() call
+    // could be made against; FakeDx12Renderer overrides this with a settable bool instead.
+    virtual bool query_exclusive_fullscreen_state(IDXGISwapChain* swap_chain) const;
+
     // ---- the actual state machine; shared by production and FakeDx12Renderer's simulate_* ----
 
     // Real HookCallbacks::on_create_swap_chain target: records (hwnd, queue, swap_chain) for
@@ -266,6 +292,16 @@ private:
     static void trampoline_on_before_present(IDXGISwapChain* swap_chain);
     static void trampoline_on_present(IDXGISwapChain* swap_chain, HRESULT hr);
     static void trampoline_on_resize_buffers(IDXGISwapChain* swap_chain, bool before);
+
+    // V1 focus-steal port: the IsExclusiveFullscreenFn (win32_input.hpp) passed to install_win32_
+    // input() from ensure_imgui_context_and_win32_backend() below - same static-trampoline pattern
+    // as the four trampolines above (a raw function pointer cannot carry a `this`, so a static
+    // member forwards to s_active instead). Returns true (the conservative "cannot determine,
+    // assume unsafe" answer - see IsExclusiveFullscreenFn's own doc comment) if s_active is null,
+    // which should not normally happen while this callback is even reachable (it is only ever
+    // handed to win32_input.cpp from inside a method this same, already-s_active instance is
+    // running), but costs nothing to guard against.
+    static bool trampoline_is_exclusive_fullscreen();
 
     // ImGui_ImplDX12_InitInfo::SrvDescriptorAllocFn/FreeFn targets - this renderer's SRV heap holds
     // exactly one descriptor (the ImGui font atlas), so allocation is just "hand back the heap's
