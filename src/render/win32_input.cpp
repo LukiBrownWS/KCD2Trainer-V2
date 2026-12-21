@@ -125,8 +125,30 @@ bool raw_mouse_button_flags_have_button_up(USHORT button_flags) {
 // Task 2: see win32_input.hpp's own doc comment. Not in the anonymous namespace - declared in
 // win32_input.hpp so it is directly testable, same pattern as should_swallow().
 bool is_raw_mouse_capture_active(bool menu_open) { return menu_open; }
+
+// See this function's own doc comment in win32_input.hpp: evidence-based removal of
+// want_capture_mouse from this decision (real-game trainer.log counters showed 339/134 legacy
+// mouse messages received, 0 swallowed, while the camera kept turning with the menu open).
+// `want_capture_mouse` is kept as a parameter only for call-site/signature stability across this
+// module - should_swallow() still reads and passes it through unchanged - but it is deliberately
+// never read here any more.
 bool is_legacy_mouse_capture_active(bool menu_open, bool want_capture_mouse) {
-    return menu_open && want_capture_mouse;
+    (void)want_capture_mouse;
+    return menu_open;
+}
+
+// Task (legacy mouse capture fix, real-game diagnostic round): see this function's own doc comment
+// in win32_input.hpp. Not in the anonymous namespace - declared in win32_input.hpp so it is
+// directly testable, same pattern as is_mouse_type_raw_input_header().
+bool is_legacy_mouse_button_up(UINT msg) {
+    switch (msg) {
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONUP:
+            return true;
+        default:
+            return false;
+    }
 }
 
 // I-3 (independent review, Important): see win32_input.hpp's own doc comment. Not in the anonymous
@@ -324,7 +346,19 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
         // KEYUP/BUTTONUP protection in InputMessageQueue, applied here to the raw-input path.
         return is_raw_mouse_capture_active(menu_open) && wm_input_is_mouse_type && !wm_input_has_button_up;
     }
-    if (is_mouse_message(msg)) return is_legacy_mouse_capture_active(menu_open, want_capture_mouse);
+    if (is_mouse_message(msg)) {
+        // Stuck-button protection (mirrors the WM_INPUT button-up exception above, and required
+        // precisely because the fix below makes legacy mouse capture unconditional while the menu
+        // is open): never swallow a legacy button-release, regardless of menu-open state or
+        // want_capture_mouse - checked before is_legacy_mouse_capture_active() so it always takes
+        // priority over it. See is_legacy_mouse_button_up()'s own doc comment in win32_input.hpp.
+        if (is_legacy_mouse_button_up(msg)) return false;
+        // Real-game evidence (see is_legacy_mouse_capture_active()'s own doc comment in
+        // win32_input.hpp): want_capture_mouse never became true in two actual KCD2 play sessions
+        // even though the camera kept turning with the menu open, so legacy mouse capture is no
+        // longer hover-gated - it now matches raw-input capture above (menu-open state alone).
+        return is_legacy_mouse_capture_active(menu_open, want_capture_mouse);
+    }
     if (is_keyboard_message(msg)) {
         if (wparam == static_cast<WPARAM>(kVkInsert) || wparam == static_cast<WPARAM>(kVkEscape)) {
             return false;  // INSERT/ESC are MenuToggle's own, never ImGui-want-capture-gated

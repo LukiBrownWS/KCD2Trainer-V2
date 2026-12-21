@@ -18,22 +18,79 @@ TEST(insert_is_never_swallowed_by_want_capture_flags) {
     // documents that INSERT's own down-edge is processed regardless of either want-capture flag.
 }
 
-TEST(mouse_messages_pass_through_when_imgui_does_not_want_the_mouse) {
-    MenuToggle t;
-    t.on_key(VK_INSERT, true, false);  // menu open
-    CHECK(!should_swallow(WM_LBUTTONDOWN, 0, /*want_mouse=*/false, /*want_kb=*/true, t));
+// ---- Legacy mouse capture fix (real-game diagnostic round): two actual KCD2 play sessions each
+// logged a trainer.log line like "legacy mouse: 339 received, 0 swallowed" /
+// "legacy mouse: 134 received, 0 swallowed" when the menu closed, while the user confirmed the
+// camera kept turning with the menu open and only stopped once the menu was closed. The previous
+// version of is_legacy_mouse_capture_active() gated legacy mouse swallowing on want_capture_mouse
+// (ImGui's own hover flag), which apparently never becomes true during real gameplay - almost
+// certainly because the game clips/recenters the OS cursor every frame. The tests below (1) pin the
+// still-correct "menu closed -> never swallowed" behavior explicitly for WM_MOUSEMOVE, (2) replace
+// the old hover-gated assertions with the fixed, menu-open-alone behavior - the exact case that was
+// broken (339/134 received, 0 swallowed) - and (3) guard against a stuck mouse button now that
+// legacy capture is unconditional while the menu is open.
+
+TEST(legacy_mouse_move_passes_through_when_menu_is_closed_regardless_of_want_capture_mouse) {
+    MenuToggle t;  // starts closed
+    CHECK(!should_swallow(WM_MOUSEMOVE, 0, /*want_mouse=*/false, /*want_kb=*/false, t));
+    CHECK(!should_swallow(WM_MOUSEMOVE, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
+    CHECK(!should_swallow(WM_LBUTTONDOWN, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
 }
 
-TEST(mouse_messages_are_swallowed_when_imgui_wants_the_mouse_and_menu_is_open) {
+TEST(legacy_mouse_move_is_swallowed_when_menu_is_open_even_if_imgui_does_not_want_the_mouse) {
+    // This is the exact case the real-game diagnostics caught: want_capture_mouse never became
+    // true in real play even while the camera kept turning with the menu open, so legacy mouse
+    // capture must not depend on it.
     MenuToggle t;
-    t.on_key(VK_INSERT, true, false);
+    t.on_key(VK_INSERT, true, false);  // menu open
+    CHECK(should_swallow(WM_MOUSEMOVE, 0, /*want_mouse=*/false, /*want_kb=*/false, t));
+    CHECK(should_swallow(WM_LBUTTONDOWN, 0, /*want_mouse=*/false, /*want_kb=*/false, t));
+}
+
+TEST(legacy_mouse_move_is_still_swallowed_when_menu_is_open_and_imgui_does_want_the_mouse) {
+    MenuToggle t;
+    t.on_key(VK_INSERT, true, false);  // menu open
+    CHECK(should_swallow(WM_MOUSEMOVE, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
     CHECK(should_swallow(WM_LBUTTONDOWN, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
+}
+
+TEST(legacy_mouse_button_up_is_never_swallowed_while_menu_is_open_regardless_of_want_capture_mouse) {
+    // Stuck-button protection: legacy mouse capture is now unconditional while the menu is open, so
+    // a button-release must still always pass through - otherwise holding a button, opening the
+    // menu, and releasing it while the menu stays open would leave it logically stuck down forever.
+    MenuToggle t;
+    t.on_key(VK_INSERT, true, false);  // menu open
+    CHECK(!should_swallow(WM_LBUTTONUP, 0, /*want_mouse=*/false, /*want_kb=*/false, t));
+    CHECK(!should_swallow(WM_LBUTTONUP, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
+    CHECK(!should_swallow(WM_RBUTTONUP, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
+    CHECK(!should_swallow(WM_MBUTTONUP, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
 }
 
 TEST(nothing_is_swallowed_when_the_menu_is_closed_regardless_of_want_capture_flags) {
     MenuToggle t;  // starts closed
     CHECK(!should_swallow(WM_LBUTTONDOWN, 0, /*want_mouse=*/true, /*want_kb=*/true, t));
     CHECK(!should_swallow(WM_KEYDOWN, 'A', /*want_mouse=*/true, /*want_kb=*/true, t));
+}
+
+// Integration-style test exercising should_swallow() with a REAL MenuToggle's state transitions
+// (open via on_key(VK_INSERT), then close via on_key(VK_INSERT) again) rather than a hand-set bool -
+// confirms legacy mouse capture correctly tracks the toggle's actual open/close lifecycle, not just
+// a boolean should_swallow() happens to be handed in isolation.
+TEST(legacy_mouse_capture_follows_real_menu_toggle_open_then_close_transitions) {
+    MenuToggle t;  // starts closed
+    CHECK(!should_swallow(WM_MOUSEMOVE, 0, /*want_mouse=*/false, /*want_kb=*/false, t));
+
+    t.on_key(VK_INSERT, true, false);  // INSERT down: menu opens
+    CHECK(t.is_open());
+    CHECK(should_swallow(WM_MOUSEMOVE, 0, /*want_mouse=*/false, /*want_kb=*/false, t));
+    // Keyboard remains gated on want_capture_keyboard independently, unaffected by this fix.
+    CHECK(!should_swallow(WM_KEYDOWN, 'A', /*want_mouse=*/false, /*want_kb=*/false, t));
+    CHECK(should_swallow(WM_KEYDOWN, 'A', /*want_mouse=*/false, /*want_kb=*/true, t));
+
+    t.on_key(VK_INSERT, true, false);  // INSERT down again: menu closes
+    CHECK(!t.is_open());
+    CHECK(!should_swallow(WM_MOUSEMOVE, 0, /*want_mouse=*/false, /*want_kb=*/false, t));
+    CHECK(!should_swallow(WM_LBUTTONDOWN, 0, /*want_mouse=*/true, /*want_kb=*/false, t));
 }
 
 TEST(keyboard_messages_respect_want_capture_keyboard_independently_of_mouse) {
@@ -549,11 +606,34 @@ TEST(is_raw_mouse_capture_active_follows_menu_open_state_alone) {
     CHECK(!is_raw_mouse_capture_active(/*menu_open=*/false));
 }
 
-TEST(is_legacy_mouse_capture_active_requires_both_menu_open_and_want_capture_mouse) {
+// Legacy mouse capture fix (real-game diagnostic round): is_legacy_mouse_capture_active() now
+// follows menu-open state ALONE, matching is_raw_mouse_capture_active() above - want_capture_mouse
+// no longer affects the result either way (it is retained purely as a parameter for signature
+// stability). See this function's own doc comment in win32_input.hpp for the real-game evidence.
+TEST(is_legacy_mouse_capture_active_follows_menu_open_state_alone_want_capture_mouse_has_no_effect) {
     CHECK(is_legacy_mouse_capture_active(/*menu_open=*/true, /*want_capture_mouse=*/true));
-    CHECK(!is_legacy_mouse_capture_active(/*menu_open=*/true, /*want_capture_mouse=*/false));
+    CHECK(is_legacy_mouse_capture_active(/*menu_open=*/true, /*want_capture_mouse=*/false));
     CHECK(!is_legacy_mouse_capture_active(/*menu_open=*/false, /*want_capture_mouse=*/true));
     CHECK(!is_legacy_mouse_capture_active(/*menu_open=*/false, /*want_capture_mouse=*/false));
+}
+
+// is_legacy_mouse_button_up(): true for exactly the three legacy button-release messages
+// is_mouse_message() covers (WM_LBUTTONUP/WM_RBUTTONUP/WM_MBUTTONUP) - false for move, the
+// corresponding button-DOWN messages, and the wheel message. should_swallow() checks this before
+// is_legacy_mouse_capture_active() above, to guarantee a button-release is never swallowed
+// regardless of menu-open state (stuck-button protection).
+TEST(is_legacy_mouse_button_up_is_true_only_for_the_three_covered_button_up_messages) {
+    CHECK(is_legacy_mouse_button_up(WM_LBUTTONUP));
+    CHECK(is_legacy_mouse_button_up(WM_RBUTTONUP));
+    CHECK(is_legacy_mouse_button_up(WM_MBUTTONUP));
+}
+
+TEST(is_legacy_mouse_button_up_is_false_for_move_down_and_wheel_messages) {
+    CHECK(!is_legacy_mouse_button_up(WM_MOUSEMOVE));
+    CHECK(!is_legacy_mouse_button_up(WM_LBUTTONDOWN));
+    CHECK(!is_legacy_mouse_button_up(WM_RBUTTONDOWN));
+    CHECK(!is_legacy_mouse_button_up(WM_MBUTTONDOWN));
+    CHECK(!is_legacy_mouse_button_up(WM_MOUSEWHEEL));
 }
 
 // ---- Task 3 (Stage 2A diagnostic/repair round): MouseCaptureDiagnostics - pure bookkeeping (no

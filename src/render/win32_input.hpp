@@ -5,10 +5,12 @@
 // should_swallow() is pure logic, host-testable without a real window: INSERT/ESC are handled by
 // `toggle` unconditionally (MenuToggle.on_key, called by the subclass proc before should_swallow is
 // ever consulted) - they are never gated on want_capture_mouse/keyboard, which are ImGui's own
-// notion of whether ITS widgets want the input, not ours (correction point 5). Mouse messages are
-// gated on want_capture_mouse, keyboard/char messages on want_capture_keyboard - independently,
-// every message: the menu can be open while the cursor is off any ImGui widget, in which case mouse
-// input must still reach the game.
+// notion of whether ITS widgets want the input, not ours (correction point 5). Keyboard/char
+// messages are gated on want_capture_keyboard. Legacy mouse messages (WM_MOUSEMOVE/button/wheel) are
+// gated on menu-open state ALONE, not on want_capture_mouse - see is_legacy_mouse_capture_active()'s
+// own doc comment below for the real-game evidence that made this change (want_capture_mouse, an
+// ImGui hover flag, apparently never becomes true during actual gameplay) - except a button-release,
+// which is never swallowed regardless of menu state (is_legacy_mouse_button_up() below).
 //
 // Finding C2 (final whole-branch review): the subclass proc below runs on the game's *window*
 // thread, while ImGui::NewFrame()/ImGui::Render() run on the game's *Present* thread - two
@@ -128,10 +130,47 @@ bool is_queueable_message(UINT msg);
 bool is_raw_mouse_capture_active(bool menu_open);
 
 // True iff legacy (WM_MOUSEMOVE/button/wheel) mouse input is being captured by the menu right now.
-// Matches the existing hover-based gate for legacy mouse messages: the menu must be open AND
-// ImGui's own cursor-hover flag must be true (so clicking the game world through a menu that only
-// covers part of the screen still works).
+//
+// Legacy-mouse real-game diagnostic round (trainer.log mouse-capture counters, two actual KCD2 play
+// sessions, user-confirmed camera behavior): both sessions logged
+// "legacy mouse: 339 received, 0 swallowed" and "legacy mouse: 134 received, 0 swallowed"
+// respectively when the menu closed, while raw-input (WM_INPUT) mouse counters were 0 received in
+// both - so KCD2's camera reads mouse movement through legacy WM_MOUSEMOVE, not raw input - and the
+// user confirmed the camera kept turning the whole time the menu was open, returning to normal only
+// once the menu was closed. Every single one of those 339/134 legacy messages was let through,
+// because the previous version of this function (`menu_open && want_capture_mouse`) gated legacy
+// capture on ImGui's own hover flag (want_capture_mouse is true only while the OS cursor position
+// happens to be over an ImGui widget). That flag apparently never becomes true during real
+// gameplay - almost certainly because the game clips/recenters the OS cursor every frame regardless
+// of this trainer's own menu, pinning ImGui's notion of cursor position somewhere that never
+// registers as "over the menu".
+//
+// Fix: this function now matches is_raw_mouse_capture_active() above exactly, and for the same
+// reason should_swallow()'s own WM_INPUT comment in win32_input.cpp already gives (finding 3,
+// applied to raw input in the previous round): capture is decided purely from menu-open state.
+// `want_capture_mouse` is intentionally no longer consulted by this function's returned value - it
+// stays a parameter only for call-site/signature stability (should_swallow() still receives and
+// passes it through unchanged); the body now ignores it via an explicit `(void)` cast, documented at
+// the definition in win32_input.cpp. Accepted trade-off, same as the existing raw-input behavior:
+// clicking the game world through a menu that only covers part of the screen no longer works while
+// the menu is open (every legacy mouse message is swallowed unconditionally) - correctness (the
+// camera must stop turning) outweighs that convenience, and clicking through still works the instant
+// the menu closes.
 bool is_legacy_mouse_capture_active(bool menu_open, bool want_capture_mouse);
+
+// True iff `msg` is a legacy mouse BUTTON-RELEASE message - WM_LBUTTONUP/WM_RBUTTONUP/WM_MBUTTONUP
+// only (not WM_XBUTTONUP, which is_mouse_message() in win32_input.cpp does not cover either, and
+// this function does not expand that scope). should_swallow() checks this FIRST, before consulting
+// is_legacy_mouse_capture_active() above at all, and never swallows a button-up regardless of
+// menu-open state or want_capture_mouse: now that legacy mouse capture above is unconditional while
+// the menu is open, without this exception holding a mouse button, opening the menu, and releasing
+// it while the menu stays open would leave that button logically stuck down in the game forever
+// (KCD2 would never see the release) - the same severity class as
+// InputMessageQueue::is_critical_message()'s existing KEYUP/BUTTONUP protection, and the same
+// stuck-button failure mode already fixed for raw-input mouse capture in the previous round
+// (should_swallow()'s own wm_input_has_button_up parameter, above). Pure logic over a UINT,
+// host-testable without a real window - same pattern as is_mouse_type_raw_input_header() above.
+bool is_legacy_mouse_button_up(UINT msg);
 
 // Task 3 (Stage 2A diagnostic/repair round): pure bookkeeping (no logging, no Win32 calls) that
 // counts what subclass_wndproc() observed during one "menu open" session, so a real-game test can
