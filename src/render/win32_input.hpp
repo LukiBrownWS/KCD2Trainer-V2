@@ -133,6 +133,40 @@ bool is_raw_mouse_capture_active(bool menu_open);
 // covers part of the screen still works).
 bool is_legacy_mouse_capture_active(bool menu_open, bool want_capture_mouse);
 
+// Task 3 (Stage 2A diagnostic/repair round): pure bookkeeping (no logging, no Win32 calls) that
+// counts what subclass_wndproc() observed during one "menu open" session, so a real-game test can
+// show concretely whether raw input / legacy mouse messages reached this hook at all while the
+// camera kept turning - evidence for or against the hypothesis that KCD2 reads the camera through a
+// channel outside this hook's reach entirely (DirectInput polling, or buffered raw input via
+// GetRawInputBuffer, both of which bypass the Windows message queue and WM_INPUT/WM_MOUSEMOVE
+// dispatch altogether - see should_swallow()'s own WM_INPUT comment for the hover-vs-menu-open
+// design rationale this diagnostic exists to test). This does NOT fix or claim to fix the
+// camera-rotation bug; it only gives the next real-game trainer.log something concrete to read.
+//
+// Single-thread assumption, deliberately undocumented with a mutex: this is only ever touched from
+// the window thread (same thread subclass_wndproc() already runs on), never from the Present
+// thread - so, unlike InputMessageQueue above (which IS shared across those two threads), nothing
+// here needs synchronization.
+class MouseCaptureDiagnostics {
+public:
+    void record_raw_mouse(bool swallowed, bool button_up_passthrough);
+    void record_legacy_mouse(bool swallowed);
+    void reset();
+
+    unsigned long long raw_mouse_received() const;
+    unsigned long long raw_mouse_swallowed() const;
+    unsigned long long raw_mouse_button_up_passthrough() const;
+    unsigned long long legacy_mouse_received() const;
+    unsigned long long legacy_mouse_swallowed() const;
+
+private:
+    unsigned long long raw_mouse_received_ = 0;
+    unsigned long long raw_mouse_swallowed_ = 0;
+    unsigned long long raw_mouse_button_up_passthrough_ = 0;
+    unsigned long long legacy_mouse_received_ = 0;
+    unsigned long long legacy_mouse_swallowed_ = 0;
+};
+
 // One raw Win32 message, captured on the window thread for later replay on the Present thread.
 //
 // Fix 1 (final whole-branch re-review): `timestamp` is stamped by InputMessageQueue::push() itself

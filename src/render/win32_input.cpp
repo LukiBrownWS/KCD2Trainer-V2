@@ -34,6 +34,11 @@ std::atomic<bool> g_want_capture_keyboard{false};
 // single-installation assumption as g_hwnd/g_toggle below.
 InputMessageQueue g_input_queue;
 
+// Task 3: window-thread-only diagnostics (see win32_input.hpp's own doc comment on
+// MouseCaptureDiagnostics for the single-thread assumption) - module-level, same pattern as
+// g_input_queue above.
+MouseCaptureDiagnostics g_mouse_diagnostics;
+
 bool is_mouse_message(UINT msg) {
     switch (msg) {
         case WM_MOUSEMOVE:
@@ -163,6 +168,10 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
 void remove_win32_input_impl();
 
 LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    // Task 3: snapshot menu-open state before on_key() (below) can change it, so the open/close
+    // transition can be detected after this message has been fully processed.
+    const bool was_open = g_toggle && g_toggle->is_open();
+
     // Every WM_KEYDOWN/WM_KEYUP reaches MenuToggle's own on_key path first, before anything else -
     // so INSERT/ESC are never affected by should_swallow()'s gating below. Bit 30 of lParam is the
     // "previous key state" bit: 1 means this is an auto-repeat, which MenuToggle treats as a no-op.
@@ -189,6 +198,9 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         g_input_queue.push(QueuedInputMessage{hwnd, msg, wparam, lparam});
     }
 
+    LRESULT final_result = 0;
+    bool swallowed = false;
+
     if (g_toggle) {
         const bool want_mouse = g_want_capture_mouse.load(std::memory_order_acquire);
         const bool want_keyboard = g_want_capture_keyboard.load(std::memory_order_acquire);
@@ -200,8 +212,22 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         // Task 1: only probe button-up flags when we already know this WM_INPUT is mouse-type - no
         // need to read the raw payload at all for non-mouse-type or non-WM_INPUT messages.
         const bool wm_input_button_up = wm_input_is_mouse && wm_input_has_button_up(lparam);
-        if (should_swallow(msg, wparam, want_mouse, want_keyboard, *g_toggle, wm_input_is_mouse,
-                            wm_input_button_up)) {
+        swallowed = should_swallow(msg, wparam, want_mouse, want_keyboard, *g_toggle, wm_input_is_mouse,
+                                    wm_input_button_up);
+
+        // Task 3: record what this message was and what was decided, for the end-of-session
+        // trainer.log summary below. Mirrors should_swallow()'s own message classification exactly
+        // (raw mouse-type WM_INPUT vs. legacy mouse messages) so the counts reflect real decisions,
+        // not just messages seen. WM_INPUT's own numeric value never matches is_mouse_message()'s
+        // switch (WM_MOUSEMOVE and friends), so these two branches can never double-count the same
+        // message.
+        if (wm_input_is_mouse) {
+            g_mouse_diagnostics.record_raw_mouse(swallowed, wm_input_button_up);
+        } else if (is_mouse_message(msg)) {
+            g_mouse_diagnostics.record_legacy_mouse(swallowed);
+        }
+
+        if (swallowed) {
             // Independent-review finding 2 (Problem A fix-round 2): per Microsoft's own WM_INPUT
             // documentation, an application that receives WM_INPUT must call DefWindowProc so the
             // system can perform its own internal cleanup - this runs at mouse-polling rate
@@ -210,14 +236,34 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
             // system's own handler, not a forward to the game's saved original WndProc - the game
             // itself still never sees this message. Every other swallowed message type keeps
             // returning bare 0, as before; this is a WM_INPUT-specific exception.
-            if (msg == WM_INPUT) {
-                return DefWindowProcW(hwnd, msg, wparam, lparam);
-            }
-            return 0;  // swallowed - never forwarded to the original WndProc
+            final_result = (msg == WM_INPUT) ? DefWindowProcW(hwnd, msg, wparam, lparam) : 0;
         }
     }
 
-    return CallWindowProcW(g_original_wndproc, hwnd, msg, wparam, lparam);
+    if (!swallowed) {
+        final_result = CallWindowProcW(g_original_wndproc, hwnd, msg, wparam, lparam);
+    }
+
+    // Task 3: detect the menu open/close transition caused by this message (on_key(), above, is the
+    // only thing that can change MenuToggle's state) and act on it after full processing.
+    const bool is_open_now = g_toggle && g_toggle->is_open();
+    if (was_open && !is_open_now) {
+        // Menu just closed: log one self-explanatory summary line, then reset for the next session.
+        kt::log::info(
+            "win32_input: menu session ended - raw mouse: " +
+            std::to_string(g_mouse_diagnostics.raw_mouse_received()) + " received, " +
+            std::to_string(g_mouse_diagnostics.raw_mouse_swallowed()) + " swallowed, " +
+            std::to_string(g_mouse_diagnostics.raw_mouse_button_up_passthrough()) +
+            " button-up-passthrough; legacy mouse: " +
+            std::to_string(g_mouse_diagnostics.legacy_mouse_received()) + " received, " +
+            std::to_string(g_mouse_diagnostics.legacy_mouse_swallowed()) + " swallowed");
+        g_mouse_diagnostics.reset();
+    } else if (!was_open && is_open_now) {
+        // Menu just opened: start a clean count for this session (no log - nothing to report yet).
+        g_mouse_diagnostics.reset();
+    }
+
+    return final_result;
 }
 
 void remove_win32_input_impl() {
@@ -507,6 +553,33 @@ void drain_input_queue_for_imgui() {
         ImGui_ImplWin32_WndProcHandler(message.hwnd, message.msg, message.wparam, message.lparam);
     }
 }
+
+void MouseCaptureDiagnostics::record_raw_mouse(bool swallowed, bool button_up_passthrough) {
+    ++raw_mouse_received_;
+    if (swallowed) ++raw_mouse_swallowed_;
+    if (button_up_passthrough) ++raw_mouse_button_up_passthrough_;
+}
+
+void MouseCaptureDiagnostics::record_legacy_mouse(bool swallowed) {
+    ++legacy_mouse_received_;
+    if (swallowed) ++legacy_mouse_swallowed_;
+}
+
+void MouseCaptureDiagnostics::reset() {
+    raw_mouse_received_ = 0;
+    raw_mouse_swallowed_ = 0;
+    raw_mouse_button_up_passthrough_ = 0;
+    legacy_mouse_received_ = 0;
+    legacy_mouse_swallowed_ = 0;
+}
+
+unsigned long long MouseCaptureDiagnostics::raw_mouse_received() const { return raw_mouse_received_; }
+unsigned long long MouseCaptureDiagnostics::raw_mouse_swallowed() const { return raw_mouse_swallowed_; }
+unsigned long long MouseCaptureDiagnostics::raw_mouse_button_up_passthrough() const {
+    return raw_mouse_button_up_passthrough_;
+}
+unsigned long long MouseCaptureDiagnostics::legacy_mouse_received() const { return legacy_mouse_received_; }
+unsigned long long MouseCaptureDiagnostics::legacy_mouse_swallowed() const { return legacy_mouse_swallowed_; }
 
 void publish_want_capture_flags(bool want_capture_mouse, bool want_capture_keyboard) {
     g_want_capture_mouse.store(want_capture_mouse, std::memory_order_release);

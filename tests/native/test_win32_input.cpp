@@ -556,6 +556,62 @@ TEST(is_legacy_mouse_capture_active_requires_both_menu_open_and_want_capture_mou
     CHECK(!is_legacy_mouse_capture_active(/*menu_open=*/false, /*want_capture_mouse=*/false));
 }
 
+// ---- Task 3 (Stage 2A diagnostic/repair round): MouseCaptureDiagnostics - pure bookkeeping (no
+// logging, no Win32 calls) so a real-game test's trainer.log summary can show concretely whether
+// raw input / legacy mouse messages reached this hook at all while the camera kept turning -
+// evidence for or against the hypothesis that KCD2 reads the camera through a channel outside this
+// hook's reach entirely (DirectInput polling, or buffered raw input via GetRawInputBuffer).
+
+TEST(mouse_capture_diagnostics_starts_at_zero) {
+    MouseCaptureDiagnostics d;
+    CHECK_EQ(d.raw_mouse_received(), 0ull);
+    CHECK_EQ(d.raw_mouse_swallowed(), 0ull);
+    CHECK_EQ(d.raw_mouse_button_up_passthrough(), 0ull);
+    CHECK_EQ(d.legacy_mouse_received(), 0ull);
+    CHECK_EQ(d.legacy_mouse_swallowed(), 0ull);
+}
+
+TEST(mouse_capture_diagnostics_record_raw_mouse_counts_received_and_swallowed_independently) {
+    MouseCaptureDiagnostics d;
+    d.record_raw_mouse(/*swallowed=*/true, /*button_up_passthrough=*/false);
+    d.record_raw_mouse(/*swallowed=*/false, /*button_up_passthrough=*/false);
+    d.record_raw_mouse(/*swallowed=*/false, /*button_up_passthrough=*/true);
+    CHECK_EQ(d.raw_mouse_received(), 3ull);
+    CHECK_EQ(d.raw_mouse_swallowed(), 1ull);
+    CHECK_EQ(d.raw_mouse_button_up_passthrough(), 1ull);
+}
+
+TEST(mouse_capture_diagnostics_record_legacy_mouse_counts_received_and_swallowed_independently) {
+    MouseCaptureDiagnostics d;
+    d.record_legacy_mouse(/*swallowed=*/true);
+    d.record_legacy_mouse(/*swallowed=*/true);
+    d.record_legacy_mouse(/*swallowed=*/false);
+    CHECK_EQ(d.legacy_mouse_received(), 3ull);
+    CHECK_EQ(d.legacy_mouse_swallowed(), 2ull);
+}
+
+TEST(mouse_capture_diagnostics_raw_and_legacy_counters_are_independent_of_each_other) {
+    MouseCaptureDiagnostics d;
+    d.record_raw_mouse(/*swallowed=*/true, /*button_up_passthrough=*/false);
+    CHECK_EQ(d.legacy_mouse_received(), 0ull);
+    CHECK_EQ(d.legacy_mouse_swallowed(), 0ull);
+    d.record_legacy_mouse(/*swallowed=*/false);
+    CHECK_EQ(d.raw_mouse_received(), 1ull);
+    CHECK_EQ(d.raw_mouse_swallowed(), 1ull);
+}
+
+TEST(mouse_capture_diagnostics_reset_zeroes_every_counter) {
+    MouseCaptureDiagnostics d;
+    d.record_raw_mouse(/*swallowed=*/true, /*button_up_passthrough=*/true);
+    d.record_legacy_mouse(/*swallowed=*/true);
+    d.reset();
+    CHECK_EQ(d.raw_mouse_received(), 0ull);
+    CHECK_EQ(d.raw_mouse_swallowed(), 0ull);
+    CHECK_EQ(d.raw_mouse_button_up_passthrough(), 0ull);
+    CHECK_EQ(d.legacy_mouse_received(), 0ull);
+    CHECK_EQ(d.legacy_mouse_swallowed(), 0ull);
+}
+
 // ---- I-3 (time-based log rate limit, verified via the exposed event counter rather than real log
 // text - this project's kt::log has no in-memory capture facility for tests, and write() is a
 // silent no-op when kt::log::open() was never called, which it never is in this test binary) ----
