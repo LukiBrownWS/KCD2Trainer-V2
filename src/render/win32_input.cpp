@@ -81,12 +81,41 @@ bool wm_input_is_mouse_type(LPARAM lparam) {
     return is_mouse_type_raw_input_header(header.dwType);
 }
 
+// Task 1 (Stage 2A diagnostic/repair round): reads WM_INPUT's own full RAWINPUT payload (via the
+// real GetRawInputData(RID_INPUT)) to find out whether this mouse-type sample carries a
+// button-release transition. Only ever called by subclass_wndproc() after it already knows (via
+// wm_input_is_mouse_type() above) that this specific WM_INPUT is mouse-type - calling this for a
+// keyboard/HID WM_INPUT would read the wrong union member. RAWINPUT/RAWINPUTHEADER are small,
+// fixed-size structs for mouse and keyboard devices (only RAWHID needs a larger, dynamically-sized
+// buffer, which does not apply here since this is only ever called for mouse-type input), so the
+// standard stack-buffer pattern below is safe. Not host-testable here (needs a real
+// lParam/HRAWINPUT kernel object - same pre-existing boundary as wm_input_is_mouse_type() above) -
+// raw_mouse_button_flags_have_button_up() (win32_input.hpp) is the host-testable pure-logic half.
+bool wm_input_has_button_up(LPARAM lparam) {
+    RAWINPUT raw{};
+    UINT size = sizeof(raw);
+    const UINT result = GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, &raw, &size,
+                                         sizeof(RAWINPUTHEADER));
+    if (result == static_cast<UINT>(-1)) {
+        return false;  // couldn't read the payload - conservatively treat as not a button-up
+    }
+    return raw_mouse_button_flags_have_button_up(raw.data.mouse.usButtonFlags);
+}
+
 }  // namespace
 
 // Independent-review finding 1 (Problem A fix-round 2): see win32_input.hpp's own doc comment. Not
 // in the anonymous namespace - declared in win32_input.hpp so it is directly testable, same
 // pattern as should_swallow()/is_queueable_message().
 bool is_mouse_type_raw_input_header(DWORD dw_type) { return dw_type == RIM_TYPEMOUSE; }
+
+// Task 1: see win32_input.hpp's own doc comment. Not in the anonymous namespace - declared in
+// win32_input.hpp so it is directly testable, same pattern as is_mouse_type_raw_input_header().
+bool raw_mouse_button_flags_have_button_up(USHORT button_flags) {
+    constexpr USHORT kAnyButtonUp = RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_RIGHT_BUTTON_UP |
+                                     RI_MOUSE_MIDDLE_BUTTON_UP | RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_UP;
+    return (button_flags & kAnyButtonUp) != 0;
+}
 
 // I-3 (independent review, Important): see win32_input.hpp's own doc comment. Not in the anonymous
 // namespace - declared in win32_input.hpp so it is directly testable, same pattern as
@@ -161,7 +190,11 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         // needs - should_swallow() stays pure logic over the resolved bool.
         const bool wm_input_is_mouse =
             (msg == WM_INPUT) && wm_input_is_mouse_type(lparam);
-        if (should_swallow(msg, wparam, want_mouse, want_keyboard, *g_toggle, wm_input_is_mouse)) {
+        // Task 1: only probe button-up flags when we already know this WM_INPUT is mouse-type - no
+        // need to read the raw payload at all for non-mouse-type or non-WM_INPUT messages.
+        const bool wm_input_button_up = wm_input_is_mouse && wm_input_has_button_up(lparam);
+        if (should_swallow(msg, wparam, want_mouse, want_keyboard, *g_toggle, wm_input_is_mouse,
+                            wm_input_button_up)) {
             // Independent-review finding 2 (Problem A fix-round 2): per Microsoft's own WM_INPUT
             // documentation, an application that receives WM_INPUT must call DefWindowProc so the
             // system can perform its own internal cleanup - this runs at mouse-polling rate
@@ -197,7 +230,7 @@ void remove_win32_input_impl() {
 }  // namespace
 
 bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_capture_keyboard,
-                     MenuToggle& toggle, bool wm_input_is_mouse_type) {
+                     MenuToggle& toggle, bool wm_input_is_mouse_type, bool wm_input_has_button_up) {
     if (!toggle.is_open()) return false;  // menu closed: always click-through
     if (msg == WM_INPUT) {
         // Independent-review finding 3 (Problem A fix-round 2, design-level): WM_INPUT carries
@@ -223,7 +256,18 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
         // GetRawInputData(RID_HEADER) - see that call site) and is only ever true for
         // RIM_TYPEMOUSE; non-mouse-type raw input (e.g. a keyboard key-up delivered via raw input)
         // is never swallowed here, so it can never be left logically stuck down in the game.
-        return wm_input_is_mouse_type;
+        //
+        // Task 1 (stuck mouse button while menu open, raw input): the finding above swallows EVERY
+        // mouse-type WM_INPUT while the menu is open, with no exception - if KCD2 reads mouse
+        // buttons via raw input (not just motion), holding a button, opening the menu, and
+        // releasing it while the menu stays open would leave that button logically stuck down in
+        // the game until the next real press. wm_input_has_button_up (resolved by the caller via
+        // the real wm_input_has_button_up() wrapper, only when wm_input_is_mouse_type is already
+        // true) lets such a release through even while the menu is open - the small motion delta
+        // bundled in the same message passing through too is an accepted, minor trade-off, far
+        // better than a permanently stuck button. This mirrors is_critical_message()'s existing
+        // KEYUP/BUTTONUP protection in InputMessageQueue, applied here to the raw-input path.
+        return wm_input_is_mouse_type && !wm_input_has_button_up;
     }
     if (is_mouse_message(msg)) return want_capture_mouse;
     if (is_keyboard_message(msg)) {

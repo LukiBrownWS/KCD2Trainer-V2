@@ -98,6 +98,63 @@ TEST(wm_input_non_mouse_type_is_never_swallowed_even_when_menu_is_open) {
                            /*wm_input_is_mouse_type=*/false));
 }
 
+// ---- Task 1 (Stage 2A diagnostic/repair round): stuck mouse button via raw input while the menu
+// is open. should_swallow() swallows EVERY mouse-type WM_INPUT whenever the menu is open (finding
+// 3, tested above) with no exception at all. If KCD2 reads mouse buttons via raw input (not just
+// motion), holding a button, opening the menu, and releasing the button while the menu stays open
+// would leave that button logically stuck down in the game (RI_MOUSE_*_BUTTON_UP never reaches it)
+// until the next real press - a real stuck-input bug, same severity class as is_critical_message()'s
+// KEYUP protection in InputMessageQueue. The fix: when a mouse-type WM_INPUT carries a button-release
+// transition, let it through even while the menu is open (the bundled motion delta passing through
+// too is an accepted, minor trade-off - far better than a permanently stuck button).
+
+TEST(raw_mouse_button_flags_have_button_up_detects_each_up_flag_individually) {
+    CHECK(raw_mouse_button_flags_have_button_up(RI_MOUSE_LEFT_BUTTON_UP));
+    CHECK(raw_mouse_button_flags_have_button_up(RI_MOUSE_RIGHT_BUTTON_UP));
+    CHECK(raw_mouse_button_flags_have_button_up(RI_MOUSE_MIDDLE_BUTTON_UP));
+    CHECK(raw_mouse_button_flags_have_button_up(RI_MOUSE_BUTTON_4_UP));
+    CHECK(raw_mouse_button_flags_have_button_up(RI_MOUSE_BUTTON_5_UP));
+}
+
+TEST(raw_mouse_button_flags_have_button_up_is_false_for_zero) {
+    CHECK(!raw_mouse_button_flags_have_button_up(0));
+}
+
+TEST(raw_mouse_button_flags_have_button_up_is_false_for_down_flags_only) {
+    CHECK(!raw_mouse_button_flags_have_button_up(RI_MOUSE_LEFT_BUTTON_DOWN));
+    CHECK(!raw_mouse_button_flags_have_button_up(RI_MOUSE_RIGHT_BUTTON_DOWN));
+    CHECK(!raw_mouse_button_flags_have_button_up(RI_MOUSE_MIDDLE_BUTTON_DOWN));
+    CHECK(!raw_mouse_button_flags_have_button_up(RI_MOUSE_BUTTON_4_DOWN));
+    CHECK(!raw_mouse_button_flags_have_button_up(RI_MOUSE_BUTTON_5_DOWN));
+    CHECK(!raw_mouse_button_flags_have_button_up(
+        static_cast<USHORT>(RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN)));
+}
+
+TEST(raw_mouse_button_flags_have_button_up_is_true_when_mixed_with_a_down_flag_for_another_button) {
+    // One sample can carry a down transition on one button and an up transition on another at the
+    // same time - any up flag present must still be detected.
+    CHECK(raw_mouse_button_flags_have_button_up(
+        static_cast<USHORT>(RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_UP)));
+}
+
+TEST(should_swallow_lets_wm_input_button_up_through_even_when_menu_is_open) {
+    MenuToggle t;
+    t.on_key(VK_INSERT, true, false);  // menu open
+    CHECK(!should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/false, t,
+                           /*wm_input_is_mouse_type=*/true, /*wm_input_has_button_up=*/true));
+}
+
+TEST(should_swallow_still_swallows_wm_input_mouse_motion_without_button_up_when_menu_is_open) {
+    MenuToggle t;
+    t.on_key(VK_INSERT, true, false);  // menu open
+    // Existing behavior (finding 3) preserved - the new parameter defaults to false so this is
+    // unaffected unless a caller explicitly reports a button-up transition.
+    CHECK(should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/false, t,
+                          /*wm_input_is_mouse_type=*/true, /*wm_input_has_button_up=*/false));
+    CHECK(should_swallow(WM_INPUT, 0, /*want_mouse=*/true, /*want_kb=*/false, t,
+                          /*wm_input_is_mouse_type=*/true));  // default parameter, unchanged call sites
+}
+
 // is_mouse_type_raw_input_header(): the pure-logic half of resolving a WM_INPUT message's raw
 // device type - the real RAWINPUTHEADER extraction (win32_input.cpp's wm_input_is_mouse_type(),
 // which calls the real GetRawInputData()) needs a real lParam/HRAWINPUT and is not host-testable;

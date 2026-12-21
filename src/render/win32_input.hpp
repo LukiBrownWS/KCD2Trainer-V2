@@ -45,8 +45,32 @@ namespace kt::render {
 // existing non-WM_INPUT call site is unaffected and may omit it, hence the default) - see the
 // WM_INPUT branch's own comment in win32_input.cpp for why WM_INPUT needs a dedicated parameter
 // instead of being folded into is_mouse_message()'s want_capture_mouse gate.
+//
+// Task 1 (Stage 2A diagnostic/repair round, stuck mouse button while menu open, raw input):
+// `wm_input_has_button_up`, like `wm_input_is_mouse_type`, is only consulted when msg == WM_INPUT
+// and is ignored otherwise - every existing call site is unaffected and may omit it, hence the
+// default. When a mouse-type WM_INPUT message carries a button-release transition (resolved by the
+// caller via raw_mouse_button_flags_have_button_up()/the real wm_input_has_button_up() wrapper in
+// win32_input.cpp), should_swallow() lets it through even while the menu is open - otherwise
+// holding a mouse button, opening the menu, and releasing it while the menu stays open would leave
+// that button logically stuck down in the game forever (KCD2 never sees the release), exactly the
+// same severity class as InputMessageQueue::is_critical_message()'s existing KEYUP/BUTTONUP
+// protection. The small, bundled motion delta passing through in the same message is an accepted,
+// minor trade-off.
 bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_capture_keyboard,
-                     MenuToggle& toggle, bool wm_input_is_mouse_type = false);
+                     MenuToggle& toggle, bool wm_input_is_mouse_type = false,
+                     bool wm_input_has_button_up = false);
+
+// Task 1: pure bitmask logic over a RAWMOUSE::usButtonFlags value - true iff `button_flags` has any
+// of the five RI_MOUSE_*_BUTTON_UP bits set (left/right/middle/4/5). A single raw-mouse sample can
+// carry a down transition on one button and an up transition on another at the same time, so this
+// only ever asks "is ANY button-up bit present", never tries to attribute it to a specific button -
+// should_swallow() does not need to know which button, only that letting this message through
+// cannot leave anything stuck down. Pure logic over a USHORT, host-testable without a real raw-input
+// device or window - unlike the real extraction (win32_input.cpp's anonymous-namespace
+// wm_input_has_button_up(LPARAM), which calls the real GetRawInputData(RID_INPUT) against a real
+// lParam/HRAWINPUT), which is not (same pre-existing boundary as wm_input_is_mouse_type()).
+bool raw_mouse_button_flags_have_button_up(USHORT button_flags);
 
 // Independent-review finding 1 (Problem A fix-round 2): true iff `dw_type` (a RAWINPUTHEADER's own
 // dwType field) is RIM_TYPEMOUSE - the only raw-input device type should_swallow() means to treat
