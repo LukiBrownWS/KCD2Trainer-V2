@@ -784,11 +784,15 @@ TEST(dx12_renderer_survives_concurrent_status_reads_and_present_resize_without_c
 // IDXGISwapChain::GetFullscreenState() call) is faked above since this file's swap-chain
 // "pointers" are bare integers, never real COM objects.
 
-TEST(dx12_renderer_is_exclusive_fullscreen_is_false_before_any_swap_chain_is_bound) {
+TEST(dx12_renderer_is_exclusive_fullscreen_is_true_before_any_swap_chain_is_bound_conservative_default) {
+    // Fix-loop round 1 (independent review, Important): flipped from an earlier version that
+    // returned false here ("nothing bound, nothing at risk") - wrong, because the DXGI risk this
+    // guards against belongs to the GAME's real swap chain, which can be in exclusive fullscreen
+    // whether or not THIS renderer's own current_swap_chain_ happens to be bound right now (e.g.
+    // mid-reinit or right after a failed Present). "Cannot determine" must default to assuming the
+    // unsafe case, so the foreground steal is skipped rather than risked.
     FakeDx12Renderer r;
-    // Conservative-but-correct default for THIS method specifically: nothing bound yet means there
-    // is no DXGI object yet for a SetForegroundWindow() call to put at risk either.
-    CHECK(!r.is_exclusive_fullscreen());
+    CHECK(r.is_exclusive_fullscreen());
 }
 
 TEST(dx12_renderer_is_exclusive_fullscreen_matches_the_bound_swap_chains_fake_state) {
@@ -808,19 +812,20 @@ TEST(dx12_renderer_is_exclusive_fullscreen_matches_the_bound_swap_chains_fake_st
     CHECK(!r.is_exclusive_fullscreen());
 }
 
-TEST(dx12_renderer_is_exclusive_fullscreen_goes_back_to_false_after_device_loss_unbinds_it) {
+TEST(dx12_renderer_is_exclusive_fullscreen_goes_back_to_the_conservative_true_default_after_device_loss_unbinds_it) {
     // handle_present()'s device-removed branch clears current_swap_chain_ back to nullptr - once
     // that happens, is_exclusive_fullscreen() must fall back to its own "nothing bound" default
-    // again, not keep reporting whatever the now-gone chain last reported.
+    // again (now `true`, fix-loop round 1 - see the test above), not keep reporting whatever the
+    // now-gone chain last reported (false, in this test's setup).
     FakeDx12Renderer r;
     r.set_install_result(true, "");
     r.try_install();
     r.simulate_create_swap_chain(1);
     r.simulate_present(1, S_OK);
-    r.set_exclusive_fullscreen_for_test(true);
-    CHECK(r.is_exclusive_fullscreen());
+    r.set_exclusive_fullscreen_for_test(false);
+    CHECK(!r.is_exclusive_fullscreen());
 
     const HRESULT device_removed = static_cast<HRESULT>(0x887A0005);
     r.simulate_present(1, device_removed);
-    CHECK(!r.is_exclusive_fullscreen());
+    CHECK(r.is_exclusive_fullscreen());
 }

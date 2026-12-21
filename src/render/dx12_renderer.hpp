@@ -146,12 +146,18 @@ public:
     // the IsExclusiveFullscreenFn callback install_win32_input() takes): true iff the swap chain
     // this renderer is currently bound to (current_swap_chain_) is right now in DXGI EXCLUSIVE
     // fullscreen (IDXGISwapChain::GetFullscreenState()'s own bFullscreen out-parameter, via the
-    // query_exclusive_fullscreen_state() seam below). False if no swap chain is bound yet
-    // (current_swap_chain_ == nullptr) - the conservative-but-correct default for THIS method: no
-    // bound chain means there is no DXGI object yet for a SetForegroundWindow() call to put at risk
-    // either, so "not exclusive fullscreen, safe to proceed" is simply true in that state, not a
-    // guess. (This is a different default from win32_input.hpp's IsExclusiveFullscreenFn - see that
-    // type's own doc comment for why a *missing callback* there must default the other way.) Reads
+    // query_exclusive_fullscreen_state() seam below).
+    //
+    // Fix-loop round 1 (independent review, Important): TRUE if no swap chain is bound yet
+    // (current_swap_chain_ == nullptr) - the conservative, "cannot determine" answer, same
+    // direction as win32_input.hpp's IsExclusiveFullscreenFn's own nullptr-callback default (see
+    // that type's own doc comment). An earlier version of this method returned `false` here
+    // ("nothing bound, nothing at risk") - that was wrong: the DXGI risk this guards against
+    // belongs to the GAME's real swap chain, which exists (and can be in exclusive fullscreen)
+    // whether or not THIS renderer's own current_swap_chain_ happens to be bound at this exact
+    // moment - e.g. mid-reinit after a failed ImGui_ImplDX12_Init(), or right after a failed
+    // Present(), both real production states that correlate with fullscreen-exclusive transitions/
+    // device loss in the first place, not states where it is safe to assume "no risk". Reads
     // current_swap_chain_ under state_mutex_, exactly like every other external accessor on this
     // class (status()/unavailable_reason() above) - this is called from win32_input.cpp's window
     // thread, a different thread from whichever one last wrote current_swap_chain_.
@@ -242,12 +248,20 @@ protected:
     // V1 focus-steal port: the real-DXGI-call half of is_exclusive_fullscreen() above - calls the
     // real IDXGISwapChain::GetFullscreenState(&fullscreen, nullptr) on `swap_chain` (never null -
     // is_exclusive_fullscreen() already handled the "nothing bound" case before reaching this) and
-    // returns its bFullscreen result; false (conservatively treated the same as "not exclusive
-    // fullscreen" by this seam specifically) if the call itself fails. Separated out as its own
-    // protected virtual - same reasoning as get_swap_chain_buffer_desc()/is_window_alive() above -
-    // because tests/native/test_dx12_renderer.cpp's fake swap-chain "pointers" are bare integers
-    // (reinterpret_cast, never dereferenced), not real COM objects a real GetFullscreenState() call
-    // could be made against; FakeDx12Renderer overrides this with a settable bool instead.
+    // returns its bFullscreen result.
+    //
+    // Fix-loop round 1 (independent review, Important): TRUE (not false) if the real
+    // GetFullscreenState() call itself fails - same "cannot determine -> assume exclusive
+    // fullscreen -> skip the foreground steal" direction as is_exclusive_fullscreen()'s own
+    // "nothing bound yet" default above; an earlier version of this method defaulted to false
+    // ("not exclusive fullscreen") on failure, which this round's review found to be the wrong
+    // direction for the same reason given on is_exclusive_fullscreen() above. Separated out as its
+    // own protected virtual - same reasoning as get_swap_chain_buffer_desc()/is_window_alive()
+    // above - because tests/native/test_dx12_renderer.cpp's fake swap-chain "pointers" are bare
+    // integers (reinterpret_cast, never dereferenced), not real COM objects a real
+    // GetFullscreenState() call could be made against; FakeDx12Renderer overrides this with a
+    // settable bool instead (so this specific failure-path default is not exercised by any test -
+    // same pre-existing boundary as the rest of this class's real-DXGI-call seams).
     virtual bool query_exclusive_fullscreen_state(IDXGISwapChain* swap_chain) const;
 
     // ---- the actual state machine; shared by production and FakeDx12Renderer's simulate_* ----

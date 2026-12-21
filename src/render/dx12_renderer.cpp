@@ -766,24 +766,30 @@ bool Dx12Renderer::is_window_alive(HWND hwnd) const {
     return hwnd != nullptr && ::IsWindow(hwnd) != FALSE;
 }
 
-// V1 focus-steal port: see this method's own doc comment in dx12_renderer.hpp.
+// V1 focus-steal port: see this method's own doc comment in dx12_renderer.hpp. Fix-loop round 1:
+// "nothing bound yet" now defaults to true (cannot determine -> assume exclusive fullscreen -> skip
+// the foreground steal), not false - see the doc comment for why the risk exists regardless of
+// whether THIS renderer happens to have a chain bound right now.
 bool Dx12Renderer::is_exclusive_fullscreen() const {
     std::lock_guard<std::mutex> lock(state_mutex_);  // I-5 pattern: see status()'s own comment above.
-    if (!current_swap_chain_) return false;  // nothing bound - no DXGI object to put at risk either
+    if (!current_swap_chain_) return true;
     return query_exclusive_fullscreen_state(current_swap_chain_);
 }
 
+// Fix-loop round 1: GetFullscreenState() failing now defaults to true (cannot determine -> assume
+// exclusive fullscreen), not false - see this method's own doc comment in dx12_renderer.hpp.
 bool Dx12Renderer::query_exclusive_fullscreen_state(IDXGISwapChain* swap_chain) const {
     BOOL fullscreen = FALSE;
     const HRESULT hr = swap_chain->GetFullscreenState(&fullscreen, nullptr);
-    if (FAILED(hr)) return false;  // couldn't determine - this seam's own conservative default
+    if (FAILED(hr)) return true;
     return fullscreen != FALSE;
 }
 
 bool Dx12Renderer::trampoline_is_exclusive_fullscreen() {
-    // V1 focus-steal port: see this function's own doc comment in dx12_renderer.hpp for why the
-    // "cannot determine" default here is `true` (assume unsafe), the opposite of is_exclusive_
-    // fullscreen() itself returning `false` for its own "nothing bound yet" case.
+    // V1 focus-steal port: `true` ("cannot determine -> assume exclusive fullscreen -> skip the
+    // steal") if s_active is null - this is now the SAME conservative direction is_exclusive_
+    // fullscreen() itself uses for its own "nothing bound yet" case (fix-loop round 1 flipped that
+    // to match - see this function's own doc comment in dx12_renderer.hpp), not the opposite of it.
     return !s_active || s_active->is_exclusive_fullscreen();
 }
 
