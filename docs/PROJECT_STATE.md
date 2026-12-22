@@ -261,19 +261,49 @@ zweryfikowanej infrastruktury i wartości dla użytkownika:**
    blokada do zbadania (nigdy do obejścia/ominięcia guardu — zakaz wprost w CLAUDE.md), nie coś do
    cichego założenia, że "pewnie zadziała tak samo jak SP".
 
-## Infrastruktura testowa (stan na 2026-12-22, po Stage 2B/pierwszej funkcji)
+## Stage 2B MP (KCD:MP) — status: ZAIMPLEMENTOWANE, przetestowane lokalnie, NIE potwierdzone w prawdziwym kliencie KCD:MP (2026-12-22)
 
-188 testów natywnych (`tests/native/`, `kt_v2_native_tests.exe`) — 162 ze stanu Stage 2A + 26
-nowych ze Stage 2B (22 z pierwszej implementacji + 4 dodane po niezależnej recenzji: 2 testy
-współbieżności `wait_for_quiescence`, 1 test NaN/Infinity, 1 test `set_player_state_source`).
-`check_distribution.sh` zawsze musi przejść. Czysty build kontrolera (`rm -rf build`) jest
-standardem przed każdym commitem — nie ufać liczbie testów podanej przez kogoś innego bez
-własnego przebiegu.
+**Diagnoza A (GameEngine w MP):** przyczyna ustalona na dowodach. To czas inicjalizacji: silnik
+jest gotowy około 25 s po wstrzyknięciu, a limit wynosił około 1 s. Adres gEnv był poprawny
+(= `WHGame.dll+0x49D6F00`, ten sam, który zalogował klient KCD:MP). Szczegóły:
+`KNOWN_ISSUES.md`, „Diagnoza: GameEngine attach w MP”. Poprawka: ograniczone ponawianie 180×1 s
+z logowaniem tylko przy zmianie i z opisem, który członek gEnv nie jest gotowy.
 
-## Hashe SHA256 aktualnego builda (2026-12-22, czysty build kontrolera po Stage 2B + poprawkach
-z niezależnej recenzji — 188/188 testów, `check_distribution: OK`)
+**Diagnoza B (most Lua w MP):** w teście z 2026-12-22 most nie został wywołany ani razu (silnik
+się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie używa go wcale
+(`DECISIONS.md` D7).
 
-```
-KCD2Trainer-V2.exe: d59bee27d9fe15925b90ef2d8f8db8c22d0536b86f842a3224b9dcc763b8e7cd
-KCD2Trainer-V2.dll: 5ba40ee1f100dde7deff4ff3b58e2d24dc3938d38bd3962d1199bae9d6605dc8
-```
+**Co działa (testy jednostkowe, integracyjne na mockach, lokalny prawdziwy `KcdMp.Server 0.52.0`):**
+- Wykrycie sesji MP (`KcdMp_client.dll` lub `-KcdMp_connect`). W MP nie ma hooka ticka ani Lua
+  klienta.
+- `mp.session_info` (Tested): status serwera z udokumentowanego `http_status`. Klucze potwierdzone
+  na prawdziwej odpowiedzi serwera.
+- `mp.own_character_info` (Tested): zdrowie i stamina z companiona serwerowego
+  `kcdmp-companion/kt_vitals`, wiązanego kodem `/kt_link`. Potwierdzone na żywym serwerze: 403,
+  404, 429, odporność na zerwane połączenia, hot reload oraz pełny przebieg e2e z pollerem trenera
+  (`not_linked`). **Odpowiedź 200 z wartościami prawdziwego gracza NIE jest potwierdzona**, bo
+  serwer 0.52 nie przyjmuje klienta 0.53.
+- Panel „KCD2Trainer-V2 - Multiplayer (KCD:MP)” zastępuje w MP panel SP. Każdy brak danych pokazuje
+  `Unavailable` z dokładnym powodem, bez liczb.
+- `RealGameVerified` = 0. Procedura testu: `docs/MANUAL_SMOKE_TEST_STAGE2B_MP.md`.
+
+**Niezależna recenzja (zlecona przez kontrolera):** 0 Critical, 5 Important, 11 Minor.
+- Naprawione: I1, I3, I4, I5 (mutex i uczciwe komentarze; reszta utajona, opisana) oraz M1–M3
+  i M6–M11.
+- Odrzucone z uzasadnieniem z SDK: I2.
+- Zaparkowane: M4, M5.
+- Wynik zawężonej ponownej recenzji: patrz `WORKLOG.md`.
+
+## Infrastruktura testowa (stan na 2026-12-22, po Stage 2B MP)
+
+- 251 testów natywnych i 36 sprawdzeń Lua (`tests/lua/test_kt_vitals.lua`, wymaga Lua 5.4;
+  `test.sh` kończy się FAIL bez interpretera).
+- Testy na żywym serwerze są opcjonalne: `KT_LIVE_KCDMP_STATUS=host:port`,
+  `KT_LIVE_KTVITALS_PORT=port`.
+- `check_distribution.sh` musi zawsze przejść. `winhttp.dll` i `bcrypt.dll` to systemowe DLL-e
+  Windows.
+
+## Hashe SHA256 aktualnego builda
+
+Patrz `WORKLOG.md`, wpis „2026-12-22 — Stage 2B MP”. Hashe wpisuje się po finalnym czystym buildzie.
+

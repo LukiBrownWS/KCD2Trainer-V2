@@ -15,10 +15,11 @@ TEST(adding_a_duplicate_id_is_rejected) {
     CHECK_EQ(reg.all().size(), std::size_t(1));
 }
 
-TEST(only_the_stage_2b_slice_is_tested_and_nothing_is_real_game_verified_yet) {
+TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) {
     FeatureRegistry reg = build_default_registry();
     CHECK_EQ(reg.count(FeatureStatus::Implemented), std::size_t(0));
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(1));  // player.state_panel only
+    // player.state_panel (SP) + mp.session_info + mp.own_character_info (Stage 2B MP)
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(3));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
@@ -37,4 +38,20 @@ TEST(player_esp_is_listed_as_unavailable_with_the_policy_reason) {
     CHECK(f != nullptr);
     CHECK(f->status == FeatureStatus::Unavailable);
     CHECK(!f->reason.empty());
+}
+
+TEST(stage_2b_mp_slices_are_tested_multiplayer_entries_naming_their_sources) {
+    FeatureRegistry reg = build_default_registry();
+    const FeatureDescriptor* session = reg.find("mp.session_info");
+    CHECK(session != nullptr);
+    CHECK(session->status == FeatureStatus::Tested);
+    CHECK(session->profile == Profile::Multiplayer);
+    CHECK(session->reason.find("http_status") != std::string::npos);
+    const FeatureDescriptor* own = reg.find("mp.own_character_info");
+    CHECK(own != nullptr);
+    CHECK(own->status == FeatureStatus::Tested);
+    CHECK(own->profile == Profile::Multiplayer);
+    CHECK(own->reason.find("kt_vitals") != std::string::npos);
+    // still nothing else in the MP group moved
+    CHECK(reg.find("mp.own_inventory_browser")->status == FeatureStatus::NotImplemented);
 }

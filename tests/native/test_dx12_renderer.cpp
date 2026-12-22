@@ -873,3 +873,13 @@ TEST(dx12_renderer_is_exclusive_fullscreen_goes_back_to_the_conservative_true_de
     r.simulate_present(1, device_removed);
     CHECK(r.is_exclusive_fullscreen());
 }
+
+TEST(dx12_renderer_set_multiplayer_source_stores_what_it_is_given) {
+    Dx12Renderer r;
+    CHECK(r.multiplayer_source_for_test() == nullptr);
+    MultiplayerDataSource source;
+    r.set_multiplayer_source(&source);
+    CHECK(r.multiplayer_source_for_test() == &source);
+    r.set_multiplayer_source(nullptr);
+    CHECK(r.multiplayer_source_for_test() == nullptr);
+}

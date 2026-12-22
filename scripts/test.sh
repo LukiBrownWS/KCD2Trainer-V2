@@ -19,6 +19,17 @@ cmake -S . -B build -G Ninja
 ninja -C build -j1
 ./build/kt_v2_native_tests.exe
 
+# Stage 2B MP: the kt_vitals server companion's pure-Lua tests (mocked KCD:MP API). Needs a Lua 5.4
+# interpreter: `lua` on PATH or KT_LUA=<path>. Missing interpreter = a loud FAIL, not a silent skip.
+LUA_BIN="${KT_LUA:-$(command -v lua || true)}"
+if [ -z "$LUA_BIN" ] && [ -x "/c/Users/$(whoami)/AppData/Local/Programs/Lua/bin/lua" ]; then
+  LUA_BIN="/c/Users/$(whoami)/AppData/Local/Programs/Lua/bin/lua"
+fi
+if [ -z "$LUA_BIN" ]; then
+  echo "FAIL: no Lua interpreter for tests/lua (set KT_LUA)"; exit 1
+fi
+"$LUA_BIN" tests/lua/test_kt_vitals.lua
+
 ./scripts/check_distribution.sh
 
 echo "ALL TEST SUITES PASSED"

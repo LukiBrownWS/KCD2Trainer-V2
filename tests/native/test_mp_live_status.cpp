@@ -1,0 +1,55 @@
+// Opt-in live check against a REAL KcdMp.Server's documented http_status endpoint. Skipped unless
+// KT_LIVE_KCDMP_STATUS=host:port is set (e.g. a private local server started for this purpose).
+#ifdef _WIN32
+#include <cstdlib>
+#include <cstdio>
+
+#include "data/mp_session.hpp"
+#include "data/mp_status.hpp"
+#include "net/winhttp_client.hpp"
+#include "test.hpp"
+
+TEST(live_kcdmp_status_endpoint_parses_when_requested) {
+    const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
+    if (!target || !*target) return;
+    std::wstring cmd = L"x.exe -KcdMp_connect ";
+    for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
+    const auto ep = kt::parse_kcdmp_connect(cmd);
+    CHECK(ep.has_value());
+    if (!ep) return;
+    kt::net::WinHttpClient client;
+    const auto resp = client.get(ep->host, ep->port, "/", {}, 3000);
+    CHECK(resp.transport_ok);
+    const auto s = kt::parse_server_status(resp.status, resp.body);
+    CHECK(s.ok);
+    CHECK(!s.name.empty());
+    CHECK(s.max_players > 0);
+    std::printf("  live: name=%s level=%s gamemode=%s version=%s players=%d/%d\n", s.name.c_str(), s.level.c_str(),
+                s.gamemode.c_str(), s.version.c_str(), s.players, s.max_players);
+}
+#endif
+
+#ifdef _WIN32
+#include "data/mp_poller.hpp"
+
+// Opt-in end-to-end: the real MultiplayerPoller + WinHttpClient against a real KcdMp.Server running
+// the kt_vitals companion. KT_LIVE_KCDMP_STATUS=host:port and KT_LIVE_KTVITALS_PORT=<port>.
+// With no player linked, the companion must refuse with not_linked and the poller must say so.
+TEST(live_poller_end_to_end_when_requested) {
+    const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
+    const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
+    if (!target || !*target || !vport || !*vport) return;
+    std::wstring cmd = L"x.exe -KcdMp_connect ";
+    for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
+    kt::net::WinHttpClient http;
+    kt::MpConfig config = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    kt::MultiplayerPoller poller(http, kt::classify_session(false, cmd), config, "01Z0ZABJPX");
+    poller.tick(0.0);
+    const auto s = poller.snapshot();
+    CHECK(s.session_state == kt::ProbeState::Ok);
+    CHECK(s.vitals_state == kt::ProbeState::Failed);
+    CHECK(s.vitals.outcome == kt::VitalsOutcome::NotLinked);
+    CHECK(s.vitals_reason.find("not linked yet") != std::string::npos);
+    std::printf("  live e2e: session=%s vitals_reason=%s\n", s.server.gamemode.c_str(), s.vitals_reason.c_str());
+}
+#endif

@@ -1,5 +1,7 @@
 #include "engine/genv.hpp"
 
+#include <cstdio>
+
 #include <map>
 
 #include "engine/kcd2_layout.hpp"
@@ -48,6 +50,23 @@ bool validate_genv(std::uintptr_t genv, const EngineVtables& vtables, const Memo
     const std::uintptr_t console = memory.read_ptr(genv + layout::kGenvConsole);
     return scripts && console && memory.object_vtable(scripts) == vtables.script_system &&
            memory.object_vtable(console) == vtables.console;
+}
+
+std::string describe_genv_members(std::uintptr_t genv, const EngineVtables& vtables, const MemoryReader& memory) {
+    auto one = [&](std::size_t offset, std::uintptr_t expected_vtable) -> const char* {
+        const std::uintptr_t obj = memory.read_ptr(genv + offset);
+        if (!obj) return "not set yet";
+        return memory.object_vtable(obj) == expected_vtable ? "ok" : "vtable mismatch";
+    };
+    char head[96];
+    std::string out;
+    std::snprintf(head, sizeof(head), "script system (gEnv+0x%zx): ", static_cast<std::size_t>(layout::kGenvScriptSystem));
+    out += head;
+    out += one(layout::kGenvScriptSystem, vtables.script_system);
+    std::snprintf(head, sizeof(head), "; console (gEnv+0x%zx): ", static_cast<std::size_t>(layout::kGenvConsole));
+    out += head;
+    out += one(layout::kGenvConsole, vtables.console);
+    return out;
 }
 
 std::uintptr_t scan_genv_structural(const ImageView& image, const EngineVtables& vtables, const MemoryReader& memory) {

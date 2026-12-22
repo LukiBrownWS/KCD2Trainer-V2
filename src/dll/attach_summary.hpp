@@ -12,6 +12,10 @@ namespace kt {
 
 struct AttachSummary {
     bool engine_found = false;
+    // Stage 2B MP: what kind of session this is (kt::to_string(GameMode)) and, when non-empty, what
+    // role the engine attach plays in it (in multiplayer it is a read-only diagnostic).
+    std::string game_mode = "single-player";
+    std::string engine_note;
     std::size_t feature_count = 0;
     std::size_t implemented_count = 0;
     std::size_t tested_count = 0;

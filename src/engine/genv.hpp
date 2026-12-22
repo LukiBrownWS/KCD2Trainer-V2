@@ -30,6 +30,8 @@ GenvVote vote_genv(const ImageView& image);
 // gEnv is right when its script system and console members point at objects carrying the
 // RTTI-resolved vtables. Both members are null early in the boot; callers retry.
 bool validate_genv(std::uintptr_t genv, const EngineVtables& vtables, const MemoryReader& memory);
+// Why validate_genv() said no, member by member: "ok", "not set yet" (null) or "vtable mismatch".
+std::string describe_genv_members(std::uintptr_t genv, const EngineVtables& vtables, const MemoryReader& memory);
 
 // Fallback when the signatures moved: scans writable sections for a structure that validates.
 std::uintptr_t scan_genv_structural(const ImageView& image, const EngineVtables& vtables, const MemoryReader& memory);

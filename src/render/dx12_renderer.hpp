@@ -176,6 +176,11 @@ public:
     // this at least lets a test confirm the setter stores what it was given.
     const IDataSource* player_state_source_for_test() const;
 
+    // Stage 2B MP: when set (only in a KCD:MP session), draw_frame() shows the Multiplayer panel
+    // instead of the single-player Player State panel - SP values are never presented as MP ones.
+    void set_multiplayer_source(const MultiplayerDataSource* source);
+    const MultiplayerDataSource* multiplayer_source_for_test() const;
+
 protected:
     // ---- test seam: real D3D12/ImGui work, overridden by FakeDx12Renderer in tests ----
 
@@ -423,6 +428,7 @@ private:
     // consistent with this class's existing rule that nothing reads/writes this block without
     // the lock, rather than a special case for a field that happens to be effectively immutable.
     const IDataSource* player_state_source_ = nullptr;
+    const MultiplayerDataSource* multiplayer_source_ = nullptr;  // Stage 2B MP, same guard
 
     RendererStatus status_ = RendererStatus::NotImplemented;
     std::string unavailable_reason_ = "native D3D12 Present-hook renderer not yet installed";

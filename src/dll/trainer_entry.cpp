@@ -1,12 +1,19 @@
 #include "dll/trainer_entry.hpp"
 
+#include <atomic>
 #include <chrono>
+#include <mutex>
 #include <optional>
 #include <string>
 
 #include "core/log.hpp"
 #include "core/paths.hpp"
 #include "data/data_source.hpp"
+#include "data/link_code.hpp"
+#include "data/mp_poller.hpp"
+#include "data/mp_session.hpp"
+#include "engine/attach_retry.hpp"
+#include "net/winhttp_client.hpp"
 #include "dll/attach_summary.hpp"
 #include "engine/game_engine.hpp"
 #include "engine/player_state_poll.hpp"
@@ -27,7 +34,18 @@ HANDLE g_mutex = nullptr;
 GameEngine g_engine;
 PlayerStatePoller g_player_state_poller(g_engine, /*poll_interval_seconds=*/0.5);
 SinglePlayerDataSource g_sp_source(&g_player_state_poller);
-MultiplayerDataSource g_mp_source;
+// Stage 2B MP: built in InitializeTrainer() only when the session is a KCD:MP one (heap, never
+// deleted - same lifetime reasoning as g_renderer below: a worker thread may still be inside an
+// in-flight HTTP call when an explicit unload gives up waiting for it).
+net::WinHttpClient* g_http = nullptr;
+MultiplayerPoller* g_mp_poller = nullptr;
+MultiplayerDataSource* g_mp_source = nullptr;
+std::atomic<bool> g_stop{false};
+// Serialises the init thread's tick-hook install against UnloadTrainerHooksOnly(): unload sets
+// g_stop under this lock, install checks g_stop under it, so a hook can never be installed after
+// unload has already removed hooks (review I5 TOCTOU).
+std::mutex g_hook_install_mutex;
+HANDLE g_mp_worker_done = nullptr;  // signalled when the MP worker's own code has finished
 // A raw, heap-allocated pointer that is never deleted. Destroying it would run ~Dx12Renderer()'s GPU
 // and ImGui teardown, which deadlocks under the loader lock during an explicit FreeLibrary (Task 9).
 // On explicit unload, UnloadTrainerHooksOnly() removes the hooks and deliberately leaks this object.
@@ -44,6 +62,70 @@ void on_main_tick() {
     using namespace std::chrono;
     const double now_seconds = duration<double>(steady_clock::now().time_since_epoch()).count();
     g_player_state_poller.poll_if_due(now_seconds);
+}
+
+// The multiplayer worker: the only place HTTP happens. Never the game's main thread, never an
+// ImGui callback. Stops when g_stop is set (UnloadTrainerHooksOnly()). Known limit (latent: nothing
+// in this project calls FreeLibrary on this DLL; process exit skips unload entirely): an explicit
+// unload waits only a bounded time for this thread, and an in-flight WinHTTP call can outlast it
+// (timeouts are per phase) - see docs/KNOWN_ISSUES.md.
+DWORD WINAPI mp_worker(LPVOID) {
+    using namespace std::chrono;
+    while (!g_stop.load()) {
+        const double now_seconds = duration<double>(steady_clock::now().time_since_epoch()).count();
+        g_mp_poller->tick(now_seconds);
+        Sleep(100);
+    }
+    // Signalled as the last thing this DLL's code does on this thread: waiting on this event
+    // instead of the thread handle avoids waiting on thread exit (which needs the loader lock an
+    // explicit FreeLibrary already holds).
+    SetEvent(g_mp_worker_done);
+    return 0;
+}
+
+MpConfig load_mp_config() {
+    const std::wstring path = paths::app_dir() + L"\\mp.ini";
+    std::string text;
+    if (!paths::read_file(path, text)) {
+        paths::write_file_atomic(path, default_mp_ini_text());  // a commented template; configures nothing
+        log::info("mp: no mp.ini yet - wrote a commented template (no companion configured)");
+        return MpConfig{};
+    }
+    return parse_mp_config(text);
+}
+
+// Stage 2B MP: detection + (in KCD:MP) the server-side data layer. Returns the session it found.
+SessionInfo start_session_layer() {
+    const SessionInfo session = detect_session();
+    // Privacy: the server address and the player's KCD:MP name are never logged - only whether
+    // they were found.
+    log::info(std::string("session: ") + to_string(session.mode) + " (KcdMp_client.dll loaded: " +
+              (session.kcdmp_module_loaded ? "yes" : "no") + ", -KcdMp_connect address: " +
+              (session.endpoint ? "present" : "absent") + ")");
+    if (session.mode != GameMode::Multiplayer) return session;
+
+    const MpConfig config = load_mp_config();
+    log::info(std::string("mp: companion_port ") +
+              (config.companion_port ? std::to_string(config.companion_port) : std::string("not set")) +
+              "; the client's script system is NOT used in KCD:MP sessions (its Lua guard limits every "
+              "client script and the server owns health/stamina)");
+    std::string code = random_link_code();
+    if (code.empty()) log::warn("mp: BCryptGenRandom failed - no link code, the companion cannot be linked");
+    g_http = new net::WinHttpClient();
+    g_mp_poller = new MultiplayerPoller(*g_http, session, config, code, [](const std::string& line) { log::info(line); });
+    g_mp_source = new MultiplayerDataSource(g_mp_poller);
+    g_mp_worker_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE worker = g_mp_worker_done ? CreateThread(nullptr, 0, mp_worker, nullptr, 0, nullptr) : nullptr;
+    if (worker) {
+        CloseHandle(worker);
+        log::info("mp: worker started (server status every 10 s, companion every 1 s)");
+    } else {
+        log::error("mp: worker not started (" + std::to_string(GetLastError()) +
+                   ") - the Multiplayer panel stays pending");
+        if (g_mp_worker_done) CloseHandle(g_mp_worker_done);
+        g_mp_worker_done = nullptr;  // nothing to wait for at unload
+    }
+    return session;
 }
 
 }  // namespace
@@ -97,57 +179,83 @@ void InitializeTrainer(HMODULE module) {
         kt::render::start_liveness_diagnostic(std::chrono::seconds(10));
     }
 
-    // Stage 2B: find WHGame.dll/gEnv/the engine vtables, then patch CharacterManager::Update's
-    // vtable slot so on_main_tick() runs on the game's real main thread. Bounded retry (same
-    // justification as try_install()'s loop above): WHGame.dll's own static data may not be fully
-    // initialized in the first instant after injection. If this never succeeds within the process's
-    // lifetime, player.state_panel honestly stays Unavailable - there is no later retry (see
-    // docs/KNOWN_ISSUES.md); this is a deliberate scope limit for this first vertical slice, not a
-    // silent failure: every step below is logged.
+    // Stage 2B MP: decide the session kind first and wire the renderer right away, so the panel
+    // shows honest live statuses while the (possibly long) engine attach below is still retrying.
+    const SessionInfo session = start_session_layer();
+    const bool multiplayer = session.mode == GameMode::Multiplayer;
+    if (g_renderer) {
+        if (multiplayer && g_mp_source) g_renderer->set_multiplayer_source(g_mp_source);
+        else g_renderer->set_player_state_source(&g_sp_source);
+    }
+
+    // Stage 2B: find WHGame.dll/gEnv/the engine vtables. Root cause of the 2026-12-22 MP failure
+    // (docs/KNOWN_ISSUES.md): gEnv's script-system/console members are only populated ~25 s after
+    // injection under KCD:MP (~11 s in single player), while the old budget was 5 x 200 ms. Now a
+    // bounded 1 s retry for up to kAttachAttempts seconds on this init thread, logging only when
+    // the reason changes. In multiplayer the attach is a read-only diagnostic only: no tick hook,
+    // no client Lua (see start_session_layer()).
     bool engine_attached = false;
     bool tick_hook_installed = false;
     {
-        constexpr int kAttachAttempts = 5;
-        constexpr DWORD kAttachRetryDelayMs = 200;
-        std::string why;
-        for (int attempt = 1; attempt <= kAttachAttempts; ++attempt) {
-            if (g_engine.attach(why)) {
-                engine_attached = true;
-                log::info("GameEngine: attach() succeeded on attempt " + std::to_string(attempt));
-                break;
-            }
-            if (attempt < kAttachAttempts) Sleep(kAttachRetryDelayMs);
-        }
-        if (!engine_attached) {
-            log::warn("GameEngine: attach() failed after " + std::to_string(kAttachAttempts) + " attempts - " + why +
-                       " (player.state_panel will report Unavailable for this session)");
+        constexpr int kAttachAttempts = 180;
+        constexpr DWORD kAttachRetryDelayMs = 1000;
+        const RetryResult r = run_bounded_retry(
+            kAttachAttempts, [](std::string& why) { return g_engine.attach(why); },
+            [] { Sleep(kAttachRetryDelayMs); }, [] { return g_stop.load(); },
+            [](int attempt, const std::string& why) {
+                log::info("GameEngine: attach attempt " + std::to_string(attempt) + " not ready - " + why +
+                          " (retrying every 1 s, up to " + std::to_string(kAttachAttempts) + " s)");
+            });
+        if (r.succeeded) {
+            engine_attached = true;
+            log::info("GameEngine: attach() succeeded on attempt " + std::to_string(r.attempts) + " (~" +
+                      std::to_string(r.attempts - 1) + " s after the first try)");
         } else {
-            set_main_tick_callback(&on_main_tick);
-            std::string hook_why;
-            if (main_tick_hook_install(g_engine.image(), g_engine.vtables().character_manager,
-                                        g_engine.character_manager_update(), hook_why)) {
-                tick_hook_installed = true;
-                log::info("tick_hook: CharacterManager::Update hooked - player-state polling active");
+            log::warn("GameEngine: attach() gave up after " + std::to_string(r.attempts) + " attempts" +
+                      (r.stopped ? " (unload requested)" : "") + " - " + r.last_why +
+                      (multiplayer ? "" : " (player.state_panel will report Unavailable for this session)"));
+        }
+        if (engine_attached && multiplayer) {
+            log::info("GameEngine: multiplayer session - attach kept as a read-only diagnostic; the "
+                      "CharacterManager::Update tick hook and client-side Lua polling are not installed");
+        } else if (engine_attached) {
+            // Review I4: the session was classified at injection; KcdMp_client.dll might have
+            // loaded since. Re-check right before installing anything that leads to client Lua -
+            // in a KCD:MP session the client's script system is never used (DECISIONS.md D7).
+            const SessionInfo now_session = detect_session();
+            std::lock_guard<std::mutex> lock(g_hook_install_mutex);
+            if (g_stop.load()) {
+                log::info("tick_hook: not installed - unload already requested");
+            } else if (now_session.mode == GameMode::Multiplayer) {
+                log::warn("tick_hook: not installed - the session now looks like KCD:MP (KcdMp_client.dll "
+                          "loaded after injection); client-side Lua stays off");
             } else {
-                log::warn("tick_hook: main_tick_hook_install() failed - " + hook_why +
-                           " (player.state_panel will report Unavailable for this session)");
+                set_main_tick_callback(&on_main_tick);
+                std::string hook_why;
+                if (main_tick_hook_install(g_engine.image(), g_engine.vtables().character_manager,
+                                            g_engine.character_manager_update(), hook_why)) {
+                    tick_hook_installed = true;
+                    log::info("tick_hook: CharacterManager::Update hooked - player-state polling active");
+                } else {
+                    log::warn("tick_hook: main_tick_hook_install() failed - " + hook_why +
+                               " (player.state_panel will report Unavailable for this session)");
+                }
             }
         }
     }
-    // Stage 2B: wire the renderer to the SP data source regardless of whether the engine attached -
-    // get_player_state() reports its own honest Unavailable reason either way (see
-    // SinglePlayerDataSource::get_player_state() and PlayerStatePoller's "not polled yet" default).
-    if (g_renderer) g_renderer->set_player_state_source(&g_sp_source);
 
     AttachSummary summary;
-    summary.engine_found = engine_attached && tick_hook_installed;
+    summary.game_mode = to_string(session.mode);
+    summary.engine_found = multiplayer ? engine_attached : (engine_attached && tick_hook_installed);
+    if (multiplayer) summary.engine_note = "diagnostic only in multiplayer: no tick hook, no client Lua";
     summary.feature_count = g_registry.all().size();
     summary.implemented_count = g_registry.count(FeatureStatus::Implemented);
     summary.tested_count = g_registry.count(FeatureStatus::Tested);
     summary.real_game_verified_count = g_registry.count(FeatureStatus::RealGameVerified);
     summary.unavailable_count = g_registry.count(FeatureStatus::Unavailable);
     summary.not_implemented_count = g_registry.count(FeatureStatus::NotImplemented);
-    summary.data_source_status = g_sp_source.status();  // SP and MP stubs agree: both NotImplemented
+    summary.data_source_status =
+        multiplayer && g_mp_source ? g_mp_source->status() : g_sp_source.status();
     summary.renderer_status = g_renderer->status();
 
     log::info(build_attach_summary(summary));
@@ -161,6 +269,12 @@ void UnloadTrainerHooksOnly() {
     // done: it deadlocks when run under the loader lock during FreeLibrary (Task 9, two failed
     // attempts). So g_renderer is never reset or deleted here and its GPU/ImGui state is leaked for
     // the remaining life of the process. No code in this project calls FreeLibrary on this DLL today.
+    {
+        // ends the engine-attach retry and the MP worker; under the lock so the init thread can
+        // no longer install the tick hook after this point (review I5)
+        std::lock_guard<std::mutex> lock(g_hook_install_mutex);
+        g_stop.store(true);
+    }
     if (g_renderer) g_renderer->shutdown_hooks_only();
     // Stage 2B: same safety-critical reasoning as the renderer's hooks just above - the game keeps
     // running after this unload, so a still-patched CharacterManager::Update slot would jump into
@@ -176,6 +290,13 @@ void UnloadTrainerHooksOnly() {
                    "before hook removal; proceeding anyway");
     }
     main_tick_hook_remove();
+    // Stage 2B MP: bounded wait for the worker to leave this DLL's code. NOT a guarantee: WinHTTP
+    // timeouts are per phase, so an in-flight call can outlast 5 s, and the init thread (attach
+    // retry) is not joined either. Latent only - nothing calls FreeLibrary on this DLL today and
+    // process exit skips this function (docs/KNOWN_ISSUES.md).
+    if (g_mp_worker_done && WaitForSingleObject(g_mp_worker_done, 5000) != WAIT_OBJECT_0) {
+        log::warn("mp: worker did not stop within 5 s; proceeding with the unload anyway");
+    }
     log::info("KCD2Trainer-V2 detaching: hooks removed; GPU/ImGui state intentionally not released");
     log::close();
     if (g_mutex) {

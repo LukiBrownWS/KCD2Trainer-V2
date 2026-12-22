@@ -78,3 +78,14 @@ TEST(attach_summary_notes_the_renderer_line_is_an_attach_time_snapshot) {
     const std::string text = build_attach_summary(s);
     CHECK(contains(text, "snapshot"));
 }
+
+TEST(attach_summary_reports_game_mode_and_engine_role) {
+    AttachSummary s;
+    s.game_mode = "multiplayer (KCD:MP)";
+    s.engine_note = "diagnostic only in multiplayer: no tick hook, no client Lua";
+    const std::string text = build_attach_summary(s);
+    CHECK(contains(text, "game mode: multiplayer (KCD:MP)"));
+    CHECK(contains(text, "diagnostic only in multiplayer"));
+    AttachSummary sp;
+    CHECK(contains(build_attach_summary(sp), "game mode: single-player"));
+}

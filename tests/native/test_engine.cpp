@@ -150,3 +150,21 @@ TEST(follow_jumps_through_thunk) {
     img.put32(thunk + 1, target - (thunk + 5));
     CHECK_EQ(follow_jumps(img.view(), SyntheticImage::kBase + thunk), SyntheticImage::kBase + target);
 }
+
+// Stage 2B MP diagnosis: when the vote finds gEnv but validation fails, say WHICH member is not
+// ready yet instead of a generic "not found" (the MP test 2026-12-22 could not tell them apart).
+TEST(genv_member_description_names_each_member_state) {
+    Engine e;
+    const std::uintptr_t g = SyntheticImage::kBase + e.genv_rva;
+    CHECK_EQ(describe_genv_members(g, e.vt, e.memory),
+             std::string("script system (gEnv+0x28): ok; console (gEnv+0xa8): ok"));
+    e.memory.put64(Engine::kHeap, e.vt.console);
+    CHECK_EQ(describe_genv_members(g, e.vt, e.memory),
+             std::string("script system (gEnv+0x28): vtable mismatch; console (gEnv+0xa8): ok"));
+    Engine empty;
+    empty.img.put64(empty.genv_rva + layout::kGenvScriptSystem, 0);
+    empty.img.put64(empty.genv_rva + layout::kGenvConsole, 0);
+    empty.memory.regions[SyntheticImage::kBase] = empty.img.bytes;
+    CHECK_EQ(describe_genv_members(SyntheticImage::kBase + empty.genv_rva, empty.vt, empty.memory),
+             std::string("script system (gEnv+0x28): not set yet; console (gEnv+0xa8): not set yet"));
+}

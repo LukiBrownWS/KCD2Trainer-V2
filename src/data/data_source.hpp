@@ -7,6 +7,7 @@
 
 #include "engine/player_state.hpp"
 #include "engine/player_state_poll.hpp"
+#include "data/mp_poller.hpp"
 
 namespace kt {
 
@@ -56,15 +57,33 @@ private:
     const PlayerStatePoller* poller_;
 };
 
-// Stage 1 stub: honestly NotImplemented. A real implementation talks to KCD:MP's documented,
-// server-authoritative gamemode API rather than any client-side script-guard bypass.
+// Stage 2B MP (2026-12-22): wraps a MultiplayerPoller. Like SinglePlayerDataSource, the backend as
+// a whole stays NotImplemented (inventory, world, ... are not built); the narrow capabilities
+// below are real. Sources are documented and server-authoritative only: KCD:MP's http_status and
+// the server operator's kt_vitals companion - never the client's script system or game memory
+// (KCD:MP's Lua guard limits every client script; the server owns health and stamina).
 class MultiplayerDataSource final : public IDataSource {
 public:
+    explicit MultiplayerDataSource(const MultiplayerPoller* poller = nullptr) : poller_(poller) {}
+
     DataSourceStatus status() const override { return DataSourceStatus::NotImplemented; }
     std::string unavailable_reason() const override {
-        return "native multiplayer data source not yet implemented (planned for Stage 4/6, via "
-               "KCD:MP's documented server-authoritative gamemode API)";
+        return "native multiplayer data source not yet implemented beyond the session status and the "
+               "kt_vitals companion's own health/stamina (Stage 2B MP)";
     }
+    // The player's own server-authoritative health/stamina, or the honest reason it is unavailable.
+    PlayerState get_player_state() const override {
+        if (!poller_) return PlayerState{false, 0.0, 0.0, "multiplayer polling not wired up"};
+        const MultiplayerState s = poller_->snapshot();
+        if (s.vitals_state != ProbeState::Ok) return PlayerState{false, 0.0, 0.0, s.vitals_reason};
+        return PlayerState{true, s.vitals.health, s.vitals.stamina, ""};
+    }
+    MultiplayerState get_multiplayer_state() const {
+        return poller_ ? poller_->snapshot() : MultiplayerState{};
+    }
+
+private:
+    const MultiplayerPoller* poller_;
 };
 
 }  // namespace kt

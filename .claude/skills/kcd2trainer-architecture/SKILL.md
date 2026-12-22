@@ -36,7 +36,8 @@ src/features/         Feature Registry (registry.cpp) - lista funkcji widocznych
                       zaimplementowanych. Stan po pierwszej funkcji Stage 2B (2026-12-22): 106
                       pozycji, 1 `Tested` (`player.state_panel`) - patrz PROJECT_STATE.md.
 
-src/data/             Warstwa danych SP/MP (data_source.hpp). `IDataSource::get_player_state()`
+src/data/             Warstwa danych SP/MP (data_source.hpp; MP: mp_session/mp_status/mp_poller/
+                      link_code - patrz sekcja "Multiplayer" niżej). `IDataSource::get_player_state()`
                       (od Stage 2B) jest NIEZALEŻNA od `status()`/`unavailable_reason()` -
                       SinglePlayerDataSource może honestly zwracać prawdziwy stan gracza przez
                       get_player_state() nawet gdy status() nadal mówi NotImplemented (bo reszta
@@ -156,6 +157,31 @@ player_state_poll.*    Wzorzec throttlowanego pollera: IScriptChannel& + throttl
    `GameEngine`/`PlayerStatePoller`/pamięci gry wewnątrz niej. Wartość pobiera `Dx12Renderer::
    draw_frame()` PRZED wywołaniem funkcji rysującej, pod już istniejącym `state_mutex_`.
 5. Nowa pozycja w Feature Registry (nigdy nie omijaj rejestru jako punktu wejścia UI).
+
+## Multiplayer (KCD:MP) — osobna warstwa danych (Stage 2B MP, 2026-12-22, DECISIONS.md D7)
+
+- **Wykrycie trybu:** `src/data/mp_session.*`. `detect_session()` uznaje sesję za MP, gdy w
+  procesie jest `KcdMp_client.dll` albo w linii poleceń jest `-KcdMp_connect host:port`.
+  `trainer_entry.cpp` wywołuje to przed attach silnika.
+- **W MP:** brak hooka ticka, brak `exec_lua`/`kt_out` (mostu Lua klienta). Attach silnika jest
+  tylko diagnostyką. Nie dodawaj w MP niczego, co woła Lua klienta albo czyta pamięć gry, żeby
+  obejść guard KCD:MP. To zakaz, nie luka do wypełnienia.
+- **Przepływ danych:**
+  1. `mp_worker` (własny `CreateThread`, pętla co 100 ms) wywołuje `MultiplayerPoller::tick()`.
+  2. Poller przez `net::IHttpClient` (`WinHttpClient`) odpytuje KCD:MP `http_status` na
+     `http://host:port/` i companion `kt_vitals` na `GET /kt/v1/vitals` z nagłówkiem `X-KT-Link`.
+  3. Wynik trafia do snapshotu pod mutexem, który czyta `MultiplayerDataSource`.
+  4. `Dx12Renderer::draw_frame()` bierze kopię i rysuje `build_mp_panel()`
+     (`render/mp_panel_model.*`, czysty i testowalny).
+- **Nowe źródło MP:** dodaj kanał w `MultiplayerPoller`. Najpierw udokumentowane API serwera
+  i companion, który instaluje operator; nigdy obejście po stronie klienta. Każdy stan inny niż
+  Ok musi nieść dokładny powód (bez starych liczb). Logi bez adresu serwera i nicku.
+- **Testy:** fałszywy `IHttpClient` (`tests/native/test_mp_poller.cpp`), realny WinHTTP na
+  loopbacku (`test_winhttp_client.cpp`) i opcjonalne testy na żywym serwerze
+  (`KT_LIVE_KCDMP_STATUS=host:port`, `KT_LIVE_KTVITALS_PORT=port`). Companion ma testy w czystym
+  Lua: `tests/lua/test_kt_vitals.lua`.
+- **Lokalny serwer testowy:** kopia `KcdMp.Server` z backupu w scratchpadzie z `[master] url = ""`
+  (prywatny, nigdzie nie ogłaszany), nigdy oryginał. Serwer 0.52 nie przyjmie klienta 0.53.
 
 ## Zasady przepływu danych między modułami
 

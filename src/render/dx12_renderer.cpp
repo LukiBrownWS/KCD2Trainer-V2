@@ -1,6 +1,7 @@
 #include "render/dx12_renderer.hpp"
 
 #include "render/dx12_hook.hpp"
+#include "render/mp_panel.hpp"
 #include "render/player_state_panel.hpp"
 #include "render/proof_of_life.hpp"
 #include "render/win32_input.hpp"
@@ -797,6 +798,16 @@ const IDataSource* Dx12Renderer::player_state_source_for_test() const {
     return player_state_source_;
 }
 
+void Dx12Renderer::set_multiplayer_source(const MultiplayerDataSource* source) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    multiplayer_source_ = source;
+}
+
+const MultiplayerDataSource* Dx12Renderer::multiplayer_source_for_test() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return multiplayer_source_;
+}
+
 // Fix-loop round 1: GetFullscreenState() failing now defaults to true (cannot determine -> assume
 // exclusive fullscreen), not false - see this method's own doc comment in dx12_renderer.hpp.
 bool Dx12Renderer::query_exclusive_fullscreen_state(IDXGISwapChain* swap_chain) const {
@@ -1047,10 +1058,16 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
         // handle_before_present() above), so player_state_source_ is read directly, without
         // re-locking (this mutex is non-recursive). The panel itself never touches the data
         // source or the game - it only draws the PlayerState value fetched right here.
-        const PlayerState player_state = player_state_source_
-                                              ? player_state_source_->get_player_state()
-                                              : PlayerState{false, 0.0, 0.0, "player-state source not wired up"};
-        kt::render::draw_player_state_panel(player_state);
+        // Stage 2B MP: in a KCD:MP session the Multiplayer panel replaces the SP panel - the MP
+        // snapshot is a copy taken under the poller's own mutex; nothing here does I/O.
+        if (multiplayer_source_) {
+            kt::render::draw_multiplayer_panel(multiplayer_source_->get_multiplayer_state());
+        } else {
+            const PlayerState player_state =
+                player_state_source_ ? player_state_source_->get_player_state()
+                                     : PlayerState{false, 0.0, 0.0, "player-state source not wired up"};
+            kt::render::draw_player_state_panel(player_state);
+        }
     }
     ImGui::Render();
     // Finding C2: publish this frame's want-capture flags for the window thread's should_swallow()

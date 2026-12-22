@@ -1,0 +1,109 @@
+#include "net/winhttp_client.hpp"
+
+#include <windows.h>
+#include <winhttp.h>
+
+namespace kt::net {
+namespace {
+
+std::wstring widen(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<std::size_t>(n > 0 ? n : 0), L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+std::string win_error(const char* what) {
+    return std::string(what) + " failed (" + std::to_string(GetLastError()) + ")";
+}
+
+struct Handle {
+    HINTERNET h = nullptr;
+    ~Handle() {
+        if (h) WinHttpCloseHandle(h);
+    }
+};
+
+}  // namespace
+
+WinHttpClient::WinHttpClient() {
+    session_ = WinHttpOpen(L"KCD2Trainer-V2", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME,
+                           WINHTTP_NO_PROXY_BYPASS, 0);
+}
+
+WinHttpClient::~WinHttpClient() {
+    if (session_) WinHttpCloseHandle(static_cast<HINTERNET>(session_));
+}
+
+HttpResponse WinHttpClient::get(const std::string& host, std::uint16_t port, const std::string& path,
+                                const std::vector<HttpHeader>& headers, int timeout_ms) {
+    HttpResponse r;
+    if (!session_) {
+        r.error = "WinHttpOpen failed";
+        return r;
+    }
+    WinHttpSetTimeouts(static_cast<HINTERNET>(session_), timeout_ms, timeout_ms, timeout_ms, timeout_ms);
+    Handle connect{WinHttpConnect(static_cast<HINTERNET>(session_), widen(host).c_str(), port, 0)};
+    if (!connect.h) {
+        r.error = win_error("WinHttpConnect");
+        return r;
+    }
+    Handle request{WinHttpOpenRequest(connect.h, L"GET", widen(path).c_str(), nullptr, WINHTTP_NO_REFERER,
+                                      WINHTTP_DEFAULT_ACCEPT_TYPES, 0)};
+    if (!request.h) {
+        r.error = win_error("WinHttpOpenRequest");
+        return r;
+    }
+    WinHttpSetTimeouts(request.h, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
+    // Never follow redirects: a hostile status endpoint must not be able to point this GET (and
+    // the vitals request's X-KT-Link header) at another host. A 3xx is reported as-is.
+    DWORD disable = WINHTTP_DISABLE_REDIRECTS;
+    if (!WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable))) {
+        r.error = win_error("WinHttpSetOption(DISABLE_REDIRECTS)");  // fail closed
+        return r;
+    }
+    std::wstring head;
+    for (const auto& h : headers) head += widen(h.name) + L": " + widen(h.value) + L"\r\n";
+    if (!WinHttpSendRequest(request.h, head.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : head.c_str(),
+                            head.empty() ? 0 : static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+        r.error = win_error("WinHttpSendRequest");
+        return r;
+    }
+    if (!WinHttpReceiveResponse(request.h, nullptr)) {
+        r.error = win_error("WinHttpReceiveResponse");
+        return r;
+    }
+    DWORD status = 0, size = sizeof(status);
+    if (!WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX)) {
+        r.error = win_error("WinHttpQueryHeaders");
+        return r;
+    }
+    std::string body;
+    for (;;) {
+        DWORD available = 0;
+        if (!WinHttpQueryDataAvailable(request.h, &available)) {
+            r.error = win_error("WinHttpQueryDataAvailable");
+            return r;
+        }
+        if (available == 0) break;
+        if (body.size() + available > kMaxHttpBodyBytes) {
+            r.error = "response body too large (limit " + std::to_string(kMaxHttpBodyBytes) + " bytes)";
+            return r;
+        }
+        std::string chunk(available, '\0');
+        DWORD read = 0;
+        if (!WinHttpReadData(request.h, chunk.data(), available, &read)) {
+            r.error = win_error("WinHttpReadData");
+            return r;
+        }
+        body.append(chunk.data(), read);
+    }
+    r.transport_ok = true;
+    r.status = static_cast<int>(status);
+    r.body = std::move(body);
+    return r;
+}
+
+}  // namespace kt::net

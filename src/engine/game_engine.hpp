@@ -50,6 +50,8 @@ private:
     std::uintptr_t cm_update_ = 0;
     std::uintptr_t out_cvar_ = 0;
     bool channel_dead_ = false;  // the CVar exists but is not the class the slots were written for
+    void log_on_change(std::string& last, const std::string& line);
+    std::string last_vtables_log_, last_vote_log_;  // attach() detail lines, logged on change only
     std::string channel_note_;  // last reason logged, so a per-frame retry does not repeat it
 };
 

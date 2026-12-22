@@ -206,14 +206,11 @@ tego audytu — każde poniżej wymaga realnego testu w grze, zanim cokolwiek si
 ## Stage 2B — ograniczenia świadomie przyjęte w pierwszym wycinku (Player State Panel, 2026-12-22)
 
 - **Brak fallbacku `WindowMessage` dla hooka głównego wątku.** `tick_hook.*` portuje z V1-owego
-  `hook.cpp` wyłącznie tryb vtable-slot. V1 ma dodatkowo słabszy fallback (subclassing okna gry +
-  własny zarejestrowany komunikat, pompowany okresowo) na wypadek, gdyby patch vtable się nie udał
-  — V2 go nie ma. Skutek: jeśli `GameEngine::attach()` lub `main_tick_hook_install()` zawiedzie
-  (po 5 próbach co 200ms przy starcie, patrz `trainer_entry.cpp`), `player.state_panel` zostaje
-  `Unavailable` **do końca życia procesu** — nie ma żadnego późniejszego ponawiania. Świadomy
-  kompromis zakresu (YAGNI na tym etapie), nie przeoczenie — jeśli w praktyce `WHGame.dll` bywa
-  niegotowy dłużej niż ~1s od wstrzyknięcia, trzeba będzie albo wydłużyć pulę prób, albo jednak
-  sportować fallback.
+  `hook.cpp` wyłącznie tryb vtable-slot; V1 ma dodatkowo słabszy fallback (subclassing okna gry).
+  V2 go nie ma. **Zaktualizowane 2026-12-22 (Stage 2B MP):** pula prób attach była błędem.
+  5×200 ms nie mogło wystarczyć, co pokazuje sekcja „Diagnoza: GameEngine attach w MP” niżej.
+  Teraz jest 180×1 s z logowaniem tylko przy zmianie powodu. Fallback okna nadal nie jest
+  sportowany, bo nie ma dowodu, że jest potrzebny.
 - **`main_tick_hook_install()` czyta `*slot` bezpośrednio, z pominięciem `MemoryReader`.**
   Niezależna recenzja (2026-12-22) to zauważyła jako odstępstwo od reguły projektu ("każdy odczyt
   pamięci silnika idzie przez `MemoryReader`", `memory.hpp`) — ale potwierdziła, że to wierny port
@@ -224,3 +221,72 @@ tego audytu — każde poniżej wymaga realnego testu w grze, zanim cokolwiek si
 - **`soul:GetState` (ścieżka odczytu zdrowia/staminy) to niepotwierdzone zewnętrznie API.** Patrz
   `docs/DECISIONS.md` D6 i `docs/PROJECT_STATE.md` sekcja "Stage 2B" — pełne uzasadnienie i plan
   obronny (nigdy nie pokazuj zgadniętej liczby).
+
+## Diagnoza: GameEngine attach w MP (2026-12-22) — PRZYCZYNA USTALONA, POPRAWKA ZAIMPLEMENTOWANA, NIE potwierdzona w grze
+
+**Objaw (test użytkownika w kliencie KCD:MP 0.53.0, KCD2 1.5.6 Game Pass):**
+- głosowanie gEnv dawało ten sam adres w 5/5 próbach z `votes=3 resolved=3`;
+- `GameEngine: attach() failed after 5 attempts - gEnv not found or not initialised yet`;
+- hook ticka nie powstał, a panel SP pokazywał `not polled yet`.
+
+**Dowody (dwa niezależne logi tej samej sesji, dopasowane po odstępach, bo zegar `client.log`
+jest przesunięty):**
+- Adres z głosowania minus baza WHGame.dll z `client.log` daje dokładnie `WHGame.dll+0x49D6F00`.
+  To **ten sam** gEnv, który zalogował sam klient KCD:MP, więc offsety i sygnatury są poprawne.
+- `validate_genv` wymaga, by `gEnv+0x28` i `gEnv+0xA8` wskazywały obiekty z vtable `CScriptSystem`
+  i `CXConsole`. Nasze próby trwały od +1,4 s do +4,8 s po wstrzyknięciu. KCD:MP zalogował
+  `gEnv+0x028 -> CScriptSystem, gEnv+0x0a8 -> CXConsole` i `engine environment resolved: lua
+  ready, console ready` dopiero około **+25 s** po wstrzyknięciu (i około 20 s po naszej ostatniej
+  próbie). W SP log V1 pokazywał gotowość około 9–11 s po wstrzyknięciu.
+- KCD:MP **nie** podmienia vtable `CScriptSystem`, `CXConsole` ani `CharacterManager` (lista
+  „shadowed vtables” w `client.log` obejmuje tylko C_GameStartup, CSystem, CEntitySystem,
+  CCryAction i CTimer). Walidacja przejdzie więc, gdy silnik będzie gotowy.
+
+**Przyczyna:** wyłącznie czasowa. Okno prób (około 1 s) było kilkadziesiąt razy krótsze niż czas
+do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły offset.
+
+**Poprawka:**
+- `run_bounded_retry` w pętli 180 × 1 s, z logowaniem tylko przy zmianie i flagą stop przy unload;
+- `describe_genv_members` mówi, który członek gEnv nie jest jeszcze gotowy;
+- szczegółowe linie `attach()` są logowane tylko przy zmianie.
+
+**Niepotwierdzone:** wynik w grze, czyli linia `attach() succeeded on attempt N`. Procedura:
+`docs/MANUAL_SMOKE_TEST_STAGE2B_MP.md`.
+
+## Stage 2B MP — ograniczenia świadomie przyjęte (2026-12-22)
+
+- **Most Lua klienta w MP nie jest używany i nie był testowany w tej sesji.** W teście
+  użytkownika z 2026-12-22 bridge **nigdy nie został wywołany**, bo GameEngine nie zainicjalizował
+  się wcześniej. Brak odmów `kt_out` w `client.log` tej sesji niczego więc nie dowodzi. Jedyny
+  dowód odmowy pochodzi z sesji V1 z 2026-12-18 (39× `System.SetCVar('kt_out')`). Zgodnie z D7
+  nie próbujemy go w MP i nie diagnozujemy guardu pod kątem ominięcia.
+- **Zdrowie i stamina w MP wymagają companiona `kt_vitals` po stronie serwera.** Bez niego panel
+  jest uczciwie `Unavailable`. Klient nie ma udokumentowanej drogi do tych danych.
+- **Odpowiedź 200 companiona z wartościami prawdziwego gracza jest niezweryfikowana.** Lokalny
+  serwer 0.52 nie przyjmuje klienta 0.53. Zweryfikowano 403, 404, 429 i pełną ścieżkę `not_linked`
+  na prawdziwym procesie serwera.
+- **Kształt `playerList` przy graczach online nie jest znany.** Przy 0 graczach serwer zwraca `[]`.
+  Parser akceptuje stringi i obiekty z `name`. Inny kształt daje „cannot tell”, nie zgadujemy.
+- **`companion_port` trzeba wpisać ręcznie w `mp.ini`.** Nie ma udokumentowanego sposobu, żeby
+  serwer ogłosił port companiona klientowi natywnemu.
+- **Kod linku jest widoczny w `trainer.log`** (lokalny plik, w linii `not linked yet: type
+  /kt_link ...`). Daje dostęp tylko do odczytu własnych dwóch wartości przez jedną sesję.
+- **Explicit unload (FreeLibrary) nie jest w pełni bezpieczny dla nowych wątków.** Problem jest
+  utajony: w projekcie nic nie woła `FreeLibrary`, a zakończenie procesu pomija unload.
+  - Worker MP jest czekany najwyżej 5 s. Timeouty WinHTTP są liczone per faza, więc trwające
+    wywołanie może trwać dłużej.
+  - Wątek init (attach do 180 s) nie jest dołączany (join).
+  - Instalacja hooka ticka po unload jest wykluczona mutexem `g_hook_install_mutex` (recenzja I5).
+  - Gdyby kiedyś dodano unload, oba wątki muszą trzymać własną referencję modułu
+    (`FreeLibraryAndExitThread`).
+- **Zaparkowane z recenzji (Minor):**
+  - companion czyta nagłówek bajt po bajcie (`ReadByte`, do 2048 wywołań interop na klienta);
+  - limit zapytań jest per adres IP, więc gracze za jednym NAT dzielą 4 zapytania na sekundę.
+    Obejście: `rate_per_second` w `KtVitalsInit`.
+- **`/kt_link` to celowo NIE komenda `secret`.** Recenzja I2 to sugerowała. Odrzucone:
+  dokumentacja SDK mówi o handlerze komendy `secret`, że „must not log or store it”, a companion
+  musi przechować kod.
+- **Ponowne wykrycie trybu działa tylko do momentu instalacji hooka ticka (recenzja I4).** Jeśli
+  `KcdMp_client.dll` załaduje się dopiero PO instalacji hooka w sesji uznanej za SP, nie zostanie
+  wykryty. W obserwowanych sesjach KCD:MP ładuje się przed naszym DLL (`client.log`: „hook watch:
+  + KCD2Trainer-V2.dll”). Okresowego sprawdzania nie dodano, bo brak dowodu potrzeby.

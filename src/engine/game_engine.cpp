@@ -35,6 +35,12 @@ const char* leak_copy(const char* s) {
 
 }  // namespace
 
+void GameEngine::log_on_change(std::string& last, const std::string& line) {
+    if (line == last) return;
+    last = line;
+    log::info(line);
+}
+
 bool GameEngine::attach(std::string& why) {
     HMODULE mod = GetModuleHandleW(layout::kGameModule);
     if (!mod) { why = "WHGame.dll not loaded"; return false; }
@@ -48,23 +54,33 @@ bool GameEngine::attach(std::string& why) {
     if (!view) { why = "WHGame.dll headers not readable"; return false; }
     image_ = *view;
     vtables_ = find_engine_vtables(image_);
-    log::info("GameEngine: vtables script=" + hex(vtables_.script_system) + " console=" + hex(vtables_.console) +
-              " charmgr=" + hex(vtables_.character_manager));
+    // Stage 2B MP: attach() is now retried every second for up to minutes (gEnv's members are
+    // populated ~25 s after injection under KCD:MP), so these detail lines are logged only when
+    // their content changes, not on every attempt.
+    log_on_change(last_vtables_log_, "GameEngine: vtables script=" + hex(vtables_.script_system) +
+                                         " console=" + hex(vtables_.console) +
+                                         " charmgr=" + hex(vtables_.character_manager));
     if (!vtables_.script_system || !vtables_.console) {
         why = "engine classes not found (unsupported game build)";
         return false;
     }
 
     GenvVote vote = vote_genv(image_);
-    log::info("GameEngine: gEnv vote address=" + hex(vote.address) + " votes=" + std::to_string(vote.votes) +
-              " resolved=" + std::to_string(vote.resolved));
+    log_on_change(last_vote_log_, "GameEngine: gEnv vote address=" + hex(vote.address) +
+                                      " votes=" + std::to_string(vote.votes) +
+                                      " resolved=" + std::to_string(vote.resolved));
     std::uintptr_t g = 0;
     if (vote.address && validate_genv(vote.address, vtables_, memory_)) g = vote.address;
     if (!g) {
         g = scan_genv_structural(image_, vtables_, memory_);
         if (g) log::info("GameEngine: gEnv from structural scan: " + hex(g));
     }
-    if (!g) { why = "gEnv not found or not initialised yet"; return false; }
+    if (!g) {
+        why = vote.address ? "gEnv found by vote but not initialised yet - " +
+                                 describe_genv_members(vote.address, vtables_, memory_)
+                           : "gEnv not found or not initialised yet";
+        return false;
+    }
     genv_ = g;
     cm_update_ = find_character_manager_update(image_);
     log::info("GameEngine: gEnv=" + hex(genv_) + " CharacterManager::Update AOB=" + hex(cm_update_));

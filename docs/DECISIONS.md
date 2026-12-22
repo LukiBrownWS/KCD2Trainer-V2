@@ -63,3 +63,48 @@ Present, nie na wątek główny gry, gdzie jedynie V1 (i teraz V2) uznaje taki d
 Niezależna recenzja (2026-12-22) znalazła i spowodowała naprawę brakującego mechanizmu
 `begin_shutdown()`/`wait_for_quiescence()` w `tick_hook.cpp` (ten sam wzorzec, który `dx12_hook.cpp`
 już miał dla identycznego zagrożenia) — patrz `WORKLOG.md` po pełny opis rundy recenzji.
+
+## D7 — Multiplayer (KCD:MP) jako osobna warstwa danych po stronie serwera, nie most Lua klienta (Stage 2B MP, 2026-12-22)
+
+**Decyzja:**
+- W sesji KCD:MP trener **nie używa** mostka Lua klienta z D6 (`ExecuteBuffer` + `kt_out`) ani hooka
+  `CharacterManager::Update`.
+- Dane MP pochodzą wyłącznie z dwóch źródeł autoryzowanych po stronie serwera:
+  1. **`mp.session_info`**: udokumentowany endpoint KCD:MP `http_status`. W `server.toml`
+     `[server] http_status`, domyślnie `true`; serwer „answers http://<host>:<port>/ with the
+     server's status as JSON”, TCP na tym samym porcie co gra, a 503 oznacza „nikt nie może teraz
+     dołączyć”. Nazwy kluczy wzięto z prawdziwej odpowiedzi lokalnego `KcdMp.Server 0.52.0`, nie
+     zgadywano ich.
+  2. **`mp.own_character_info`**: companion `kcdmp-companion/kt_vitals`, który instaluje operator
+     serwera. Wywołuje udokumentowane `GetPlayerHealth` i `GetPlayerStamina` (oraz max)
+     **wyłącznie dla pid-u gracza**, który sam wpisał `/kt_link <kod>` w czacie. Kod generuje
+     trener.
+- Wykrycie trybu MP: `KcdMp_client.dll` w procesie (nazwa z `client.log` KCD:MP) albo argument
+  `-KcdMp_connect host:port` w linii poleceń gry. To **zastępuje** wcześniejszą (V1) decyzję
+  pamięci „bez sprawdzania trybu SP/MP”. Użytkownik w zadaniu Stage 2B MP wprost wymaga
+  oddzielnego `MultiplayerDataSource` i nie pozwala pokazywać danych SP jako MP.
+
+**Dlaczego nie most Lua klienta w MP:**
+- Dokumentacja KCD:MP: skrypty klienta przychodzą tylko z serwera i działają w piaskownicy („no
+  files, no other programs, no browser, no console, no saves”).
+- Lua guard klienta ogranicza natywny kod, pliki, konsolę i linki dla każdego skryptu.
+- W sesjach V1 z 2026-12-18 guard 39 razy odrzucił `System.SetCVar('kt_out', ...)`.
+- Zdrowie i stamina są autorytatywne po stronie serwera, więc `soul:GetState` klienta nie byłby
+  wiarygodnym źródłem nawet bez guardu.
+- Natywny odczyt wyników Lua lub pamięci w celu ominięcia guardu jest wprost zakazany (CLAUDE.md
+  i decyzja użytkownika „no bypass”).
+
+**Dlaczego companion przez HTTP, a nie zdarzenia klient-serwer (`SendServerEvent`/`OnClientEvent`):**
+- Zdarzenia klienta wymagają skryptu klienta, który przychodzi tylko od serwera i żyje
+  w piaskownicy klienta.
+- Trener (natywny DLL) nie ma udokumentowanego dostępu do tego kanału, a sięganie do niego od
+  strony natywnej oznaczałoby obchodzenie guardu.
+- Tryb Lua serwera jest „trusted”: dokumentacja potwierdza luanet i bibliotekę .NET. Lokalny test
+  potwierdził, że `TcpListener` przez luanet działa i odpowiada z `SetTimer` bez blokowania.
+
+**Konsekwencje:**
+- Bez companiona panel pokazuje tylko status sesji, a „Your character” jest `Unavailable` z
+  dokładnym powodem.
+- Admin nie jest wymagany: `/kt_link` to zwykła komenda.
+- Nie jest to komenda `secret`, bo dokumentacja zabrania handlerowi `secret` przechowywać argument.
+- Attach silnika w MP to tylko odczytowa diagnostyka (potwierdza diagnozę czasu startu).

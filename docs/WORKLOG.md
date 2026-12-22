@@ -319,3 +319,60 @@ wierny port V1, nie nowy błąd — zaakceptowane bez zmian, patrz `KNOWN_ISSUES
 
 **Status: zaimplementowane, 0 Critical/Important otwartych, 0 razy potwierdzone w prawdziwej
 grze.** Dokładne liczby testów/SHA256 po finalnym builcie — patrz `PROJECT_STATE.md`.
+
+## 2026-12-22 — Stage 2B MP: diagnoza GameEngine w KCD:MP + pierwsza warstwa danych Multiplayer
+
+**Diagnoza (dowody: `trainer.log` + `client.log` KCD:MP z tej samej sesji):**
+- Attach w MP zawiódł wyłącznie przez czas startu. Silnik był gotowy około 25 s po wstrzyknięciu,
+  a nasz limit wynosił około 1 s.
+- Adres gEnv był poprawny (= `WHGame.dll+0x49D6F00`, jak u KCD:MP).
+- Most Lua nie został ani razu wywołany.
+- Pełny opis: `KNOWN_ISSUES.md`.
+
+**Rozpoznanie integracji:** dokumentacja docs.kcd-mp.com, lokalne SDK (`KcdMp.d.lua`) i prywatna,
+lokalna kopia `KcdMp.Server 0.52.0` w scratchpadzie (`[master] url = ""`, port 27811, nigdzie
+nieogłaszana, zatrzymana po testach). Na żywo potwierdzone:
+- prawdziwe klucze JSON `http_status`;
+- luanet `TcpListener` w trybie Lua.
+
+**Zaimplementowane (TDD):**
+- `attach_retry` i `describe_genv_members`;
+- logowanie `attach()` tylko przy zmianie;
+- `mp_session` (wykrycie MP);
+- `net/json`, `net/http_client`, `WinHttpClient`;
+- `mp_status`, `mp_poller`, `link_code`, `kv_config` (mp.ini);
+- prawdziwy `MultiplayerDataSource`;
+- `mp_panel_model` i `mp_panel`;
+- `Dx12Renderer::set_multiplayer_source`;
+- `trainer_entry`: wątek MP, brak hooka ticka i Lua w MP, linia trybu w podsumowaniu;
+- companion `kcdmp-companion/kt_vitals` z testami Lua;
+- rejestr: `mp.session_info` i `mp.own_character_info` → `Tested`;
+- D7;
+- procedura `MANUAL_SMOKE_TEST_STAGE2B_MP.md`.
+
+**Niezależna recenzja (zlecona przez kontrolera, nie implementatora):** 0 Critical, 5 Important,
+11 Minor.
+- Naprawione: I1, I3, I4 oraz I5 (TOCTOU), a także M1–M3 i M6–M11, plus dwa Minor z ponownej
+  recenzji (`WinHttpSetOption` fail-closed, `KillTimer`).
+- RED potwierdziło realne błędy M8 (locale: 87.5 → 87) i M9 (podążanie za 302).
+- Odrzucone z uzasadnieniem SDK: I2.
+- Zaparkowane: M4, M5 i utajona część I5.
+- Zawężona ponowna recenzja: brak nowych Critical i Important.
+
+**Weryfikacja:**
+- czysty `rm -rf build`: 251 testów natywnych / 0 błędów, 36 sprawdzeń Lua / 0 błędów,
+  `check_distribution: OK`;
+- testy na żywym serwerze:
+  - parse statusu;
+  - e2e poller → `not_linked`;
+  - 403/404/429;
+  - 21 zerwanych połączeń;
+  - hot reload ×2.
+
+**NIE potwierdzone w prawdziwym kliencie KCD:MP.** `RealGameVerified` = 0.
+
+SHA256 finalnego builda:
+```
+KCD2Trainer-V2.exe: ef9e2884ac302869e4acb4f2ffa4d8f980ed2109e74ff98c49ba2dc65362c1ee
+KCD2Trainer-V2.dll: ea53f6cf22e43f8e13fbfe13ded2d42ab7a22bcccb0b13f6668048e10c4a7629
+```

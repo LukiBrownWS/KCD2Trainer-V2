@@ -147,8 +147,9 @@ struct New {
 
 constexpr std::array<New, 17> kNew = {{
     {"mp.own_character_info", Category::Player, Profile::Multiplayer,
-     "planned native MP feature: read the local player's own character state once the native "
-     "multiplayer data source (Stage 4/6) exists; not yet implemented"},
+     "Stage 2B MP: the player's own server-authoritative health/stamina (GetPlayerHealth/"
+     "GetPlayerStamina of their own pid) from the server operator's kt_vitals companion, linked by a "
+     "one-time /kt_link code; unit- and mock-integration-tested, not yet confirmed on a real server"},
     {"mp.own_inventory_browser", Category::Items, Profile::Multiplayer,
      "planned native MP feature: browse the local player's own inventory via the native multiplayer "
      "data source; not yet implemented"},
@@ -156,7 +157,9 @@ constexpr std::array<New, 17> kNew = {{
      "already works in KCD2Trainer-SP v1 via StaticTablesProvider (Tables.pak reading, no Lua bridge "
      "round trip needed); native V2 port of that reader not yet built"},
     {"mp.session_info", Category::System, Profile::Multiplayer,
-     "planned native MP feature: session/server diagnostics; not yet implemented"},
+     "Stage 2B MP: server name/level/game mode/version/players/uptime from KCD:MP's documented "
+     "http_status JSON endpoint (TCP, same port as the game); unit-tested and checked against a real "
+     "local KcdMp.Server 0.52.0, not yet confirmed in a real KCD:MP client session"},
     {"mp.camera_fov", Category::Visuals, Profile::Multiplayer,
      "planned native MP feature: camera FOV control through the native data source; not yet "
      "implemented"},
@@ -187,7 +190,10 @@ FeatureRegistry build_default_registry() {
     for (const New& n : kNew) {
         registry.add({n.id, n.category, n.profile,
                       n.id == std::string_view("visuals.player_esp") ? FeatureStatus::Unavailable
-                                                                     : FeatureStatus::NotImplemented,
+                      : (n.id == std::string_view("mp.session_info") ||
+                         n.id == std::string_view("mp.own_character_info"))
+                          ? FeatureStatus::Tested
+                          : FeatureStatus::NotImplemented,
                       n.reason});
     }
     // Stage 2B (2026-12-22): the first real vertical slice, not part of either list above (not a
