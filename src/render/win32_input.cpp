@@ -688,10 +688,10 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
 
     // Task 3 / V1 focus-steal port: detect the menu open/close transition caused by this message
     // (on_key(), above, is the only thing that can change MenuToggle's state) and act on it after
-    // full processing. Both the pre-existing diagnostics transition handling and the new foreground-
-    // steal logic below reuse this SAME was_open/is_open_now pair (now computed once, by process_
-    // message_and_detect_transition() above) - not a second, separate transition-detection
-    // mechanism.
+    // full processing. The foreground-steal logic below uses this was_open/is_open_now pair (computed
+    // once, by process_message_and_detect_transition() above). Fix-loop round 2: the diagnostics
+    // transition below this does NOT reuse this same pair any more - see its own comment a few lines
+    // down for why (the close transition can now happen on the trap thread instead of this one).
     const bool is_open_now = transition.is_open_now;
 
     // V1 focus-steal port: see win32_input.hpp's own header comment for the full V1 citation. This
