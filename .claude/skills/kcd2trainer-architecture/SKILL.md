@@ -44,17 +44,27 @@ src/injector/          Logika wstrzykiwania + install_check (weryfikacja prawdzi
 
 ```
 dx12_hook.*            Patch vtable DXGI/D3D12: CreateSwapChainForHwnd (slot 15) + legacy
-                      CreateSwapChain (slot 10), Present, ResizeBuffers. Jeden callback
-                      kontrakt (HookCallbacks): on_create_swap_chain, on_before_present
-                      (tu rysuje się ImGui, PRZED prawdziwym Present), on_present (po, do
-                      raportowania HRESULT/device-lost), on_resize_buffers(swap_chain, before).
+                      CreateSwapChain (slot 10), Present (slot 8), Present1 (slot 22),
+                      ResizeBuffers (slot 13). UWAGA: IDXGISwapChain3::ResizeBuffers1
+                      (slot 39) NIE jest hookowany - znane, nieprzetestowane ryzyko, patrz
+                      KNOWN_ISSUES.md ("audyt finałowy Stage 2A"). Te sloty vtable DXGI COM są
+                      jedynym wyjątkiem od "offsety tylko w kcd2_layout.hpp" poniżej - to sloty
+                      standardowego interfejsu COM, nie offsety silnika gry, więc żyją tutaj.
+                      Jeden callback kontrakt (HookCallbacks): on_create_swap_chain,
+                      on_before_present (tu rysuje się ImGui, PRZED prawdziwym Present),
+                      on_present (po, do raportowania HRESULT/device-lost),
+                      on_resize_buffers(swap_chain, before).
 
 dx12_renderer.*        Dx12Renderer - maszyna stanów (NotImplemented/Active/Error).
                       state_mutex_ pokrywa całe handle_before_present/handle_present/
                       handle_resize_buffers + set_status()/gettery. is_bound_swap_chain()
                       odróżnia "zbindowany" od "tylko oczekujący" (pending_swap_chains_,
                       ograniczone do 8 wpisów FIFO). bound_key_/bound_entry_ to fallback do
-                      odzyskania po transient failure.
+                      odzyskania po transient failure (potwierdzone tylko testami jednostkowymi,
+                      NIE w prawdziwej grze - patrz PROJECT_STATE.md).
+                      is_exclusive_fullscreen() dereferencjonuje current_swap_chain_ (surowy
+                      wskaźnik, bez śledzenia cyklu życia/AddRef) - teoretyczne ryzyko
+                      use-after-free, patrz KNOWN_ISSUES.md.
 
 win32_input.*          WndProc subclass na OKNIE GRY (ten sam HWND co swap chain -
                       IDXGISwapChain::GetDesc().OutputWindow). should_swallow() = czysta
@@ -63,6 +73,16 @@ win32_input.*          WndProc subclass na OKNIE GRY (ten sam HWND co swap chain
                       wątek okna tylko push()uje, wątek Present tylko drain()uje (Finding C2 -
                       ImGui NIGDY nie jest dotykane z wątku okna bezpośrednio).
                       MouseCaptureDiagnostics = liczniki telemetryczne do trainer.log.
+                      Port z V1 (potwierdzony w prawdziwej grze, Single Player, 2026-12-22):
+                      okno-pułapka (invisible WS_POPUP) jako cel SetForegroundWindow/ClipCursor,
+                      z WŁASNYM dedykowanym wątkiem (CreateThread, nie std::thread - patrz
+                      DECISIONS.md D5) i prawdziwą pętlą GetMessageW/DispatchMessageW
+                      (focus_trap_thread_proc) - bez tego klawiatura (w tym INSERT/ESC) nigdy nie
+                      dociera dokądkolwiek po kradzieży aktywacji. WM_MOUSEACTIVATE ->
+                      MA_NOACTIVATE gdy menu otwarte. Zabezpieczenie
+                      Dx12Renderer::is_exclusive_fullscreen() przed kradzieżą w trybie exclusive
+                      fullscreen (w tym trybie kamera z założenia NIE będzie zablokowana - patrz
+                      DECISIONS.md D5). Pełna historia portu i 3 rund recenzji: WORKLOG.md.
 
 input_toggle.*         MenuToggle - stan otwarcia menu (INSERT/ESC), niezależny od reszty.
 
@@ -72,8 +92,10 @@ proof_of_life.*        Diagnostyka działania renderera (licznik klatek itp.) do
 
 ## Zasady przepływu danych między modułami
 
-- `src/engine/kcd2_layout.hpp` jest JEDYNYM miejscem z magicznymi offsetami/slotami vtable. Nigdy
-  nie wklejaj liczby bezpośrednio gdzie indziej.
+- `src/engine/kcd2_layout.hpp` jest jedynym miejscem z magicznymi OFFSETAMI SILNIKA GRY (gEnv,
+  vtable RTTI itp.) — nigdy nie wklejaj takiej liczby bezpośrednio gdzie indziej. Wyjątek: sloty
+  vtable standardowego interfejsu COM DXGI (`IDXGISwapChain`/`IDXGISwapChain1`) w `dx12_hook.cpp`
+  — to nie są offsety silnika gry, tylko stałe z nagłówków DXGI, i żyją tam celowo.
 - Wątek okna (`win32_input.cpp`'s `subclass_wndproc`) **nigdy** nie woła żadnej funkcji ImGui
   bezpośrednio - tylko kolejkuje. Wątek Present (`dx12_renderer.cpp`'s `draw_frame`/`handle_before_present`)
   jest jedynym miejscem, gdzie ImGui jest faktycznie dotykane. Złamanie tego = powrót Finding C2

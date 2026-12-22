@@ -105,23 +105,83 @@ dotykamy działającego kodu"):**
 - **Kluczowy fakt:** w obecnej architekturze (od rundy 1 poprawek) przejście zamknięcia menu jest
   zwykle wykrywane na wątku okna-pułapki (gdy to ONO odbiera INSERT/ESC), więc `SetForegroundWindow`
   jest wołane z WĄTKU OKNA-PUŁAPKI, celując w okno gry należące do INNEGO wątku (ten sam proces,
-  różne wątki). Udokumentowana semantyka Win32 (`SetForegroundWindow`) mówi, że zwrócenie `TRUE`
-  oznacza, że żądanie zostało przyjęte — nie gwarantuje, że globalny wskaźnik "okno pierwszoplanowe"
-  jest już zaktualizowany w momencie powrotu z funkcji, szczególnie przy aktywacji między wątkami w
-  obrębie tego samego procesu, gdzie część przetwarzania (przełączenie kolejki wejścia, dostarczenie
-  `WM_ACTIVATE`) może dokończyć się odrobinę później niż zwrot z samego wywołania.
+  różne wątki).
+- **Korekta po finałowym audycie Stage 2A (2026-12-22):** poprzednia wersja tej notatki błędnie
+  powoływała się na "udokumentowaną semantykę Win32" jakoby `TRUE` z `SetForegroundWindow` oznaczało
+  tylko "żądanie przyjęte" — dokumentacja Microsoftu mówi w rzeczywistości coś przeciwnego (nonzero =
+  okno zostało faktycznie wyniesione na pierwszy plan). To był błąd w uzasadnieniu, poprawiony. **To
+  pozostaje jednak technicznie wiarygodna HIPOTEZA, nie potwierdzony fakt:** przy aktywacji
+  międzywątkowej w obrębie tego samego procesu `SetForegroundWindow` z wątku pułapki może od razu
+  przełączyć "kolejkę pierwszoplanową", ale faktyczne okno aktywne tej kolejki ustawia się dopiero,
+  gdy wątek gry przetworzy zdarzenie aktywacji — `GetForegroundWindow()` wywołane natychmiast po
+  (bez żadnego opóźnienia, na tym samym wątku co `SetForegroundWindow`) mogłoby więc zwrócić `NULL`
+  w trakcie tego przejścia, co wyglądałoby dokładnie jak obserwowana niespójność.
 - **Dowód, że to NIE jest błąd funkcjonalny:** użytkownik potwierdził wprost w TEJ SAMEJ sesji, że
   "sterowanie wraca po zamknięciu menu" za każdym razem, włącznie z sesjami, w których ten log się
   pojawił. Gdyby aktywacja faktycznie nie wróciła do gry, kamera/klawiatura pozostałyby martwe —
   czego użytkownik nie zgłosił. To wskazuje na **różnicę czasową w odczycie, nie na rzeczywiste
   niepowodzenie powrotu aktywacji**.
 - **Decyzja: NIE zmieniamy mechanizmu `focus-trap`** (dokładnie jak wymaga zadanie) — nie ma dowodu
-  błędu użytkowego, tylko niespójność w samej diagnostyce odczytu. Jeśli w przyszłości pojawi się
-  realny dowód (np. zgłoszenie "kamera/klawiatura nie wróciła po zamknięciu menu"), rozważyć
-  nieinwazyjną poprawkę diagnostyki: odczyt `GetForegroundWindow()` z małym opóźnieniem (np. przy
-  następnym komunikacie/klatce) zamiast natychmiast, żeby odróżnić realne niepowodzenie od zwykłego
-  wyścigu w odczycie. **Nie zaimplementowane — to tylko zanotowana opcja na przyszłość, nie zadanie
-  do wykonania teraz.**
+  błędu użytkowego, tylko niespójność w samej diagnostyce odczytu.
+- **Poprawka diagnostyki zaimplementowana po finałowym audycie (2026-12-22, nieinwazyjna, bez zmiany
+  zachowania):** log teraz zapisuje faktyczny uchwyt zwrócony przez `GetForegroundWindow()`, nie
+  tylko binarne "tak/nie zgadza się z celem". `NULL` w tym miejscu potwierdzi hipotezę wyścigu
+  (nikt jeszcze nie jest oknem pierwszoplanowym w trakcie przejścia); jakikolwiek INNY, konkretny
+  uchwyt (ani pułapka, ani gra) wskazywałby na realny problem wart dalszego dochodzenia. To jedyna
+  zmiana kodu w tym miejscu — bez opóźnień, bez ponownych prób, bez zmiany logiki kradzieży/zwrotu
+  aktywacji.
+
+## Znaleziska Minor z finałowego audytu Stage 2A (2026-12-22, niezależna recenzja całej gałęzi)
+
+Żadne z poniższych nie zablokowało uznania Stage 2A za ukończony (0 Critical, 1 Important
+warunkowy — patrz `PROJECT_STATE.md`). Trzy pierwsze naprawione od razu (tanie, jednoznacznie
+uzasadnione, bez dotykania mechanizmu focus-trap); reszta udokumentowana jako świadome,
+nieprzetestowane ograniczenia, bez zmian w kodzie.
+
+**Naprawione (commit — patrz `WORKLOG.md`):**
+- Nieudany reinit GPU (`dx12_renderer.cpp`, gałąź porażki `reinit_gpu_resources`) nie wołał
+  `release_gpu_resources()` — mogło to zostawić żywe referencje do `device_`/back bufferów aż do
+  następnej próby (do 60 wywołań backoffu), blokując `ResizeBuffers` gry przez ten czas. Wymaga
+  porażki reinitu PO udanym `GetDevice`/`GetBuffer`, czyli praktycznie tylko po realnej utracie
+  urządzenia — nieprzetestowane w grze, ale poprawka jest tania i bez ryzyka.
+- Okno wyścigu przy patchowaniu slotu vtable w `dx12_hook.cpp` (`try_patch`): oryginalny wskaźnik
+  był zapisywany PO podmianie slotu (`InterlockedExchange`), nie przed — Present gry trafiający w
+  to mikrosekundowe okno dostałby błędny `E_UNEXPECTED`. Naprawione przez zamianę kolejności
+  (zapisz oryginał, potem podmień slot).
+- `kt::log::info` w `DllMain` na ścieżce zakończenia procesu (`entry.cpp`, `lpReserved != nullptr`)
+  brał mutex loggera — jeśli inny wątek zabity przez `ExitProcess` trzymał ten mutex w trakcie
+  zapisu do pliku, `DllMain` mógłby zawisnąć i gra nie zamknęłaby się. Usunięto to jedno wywołanie
+  logu na tej konkretnej ścieżce (proces i tak kończy działanie, nie ma kto przeczytać loga).
+- Diagnostyka powrotu fokusu (patrz sekcja wyżej) — log zapisuje teraz faktyczny `GetForegroundWindow()`,
+  nie tylko tak/nie.
+
+**Udokumentowane, NIE naprawiane (brak dowodu błędu funkcjonalnego lub poza uzasadnionym zakresem
+tego audytu — każde poniżej wymaga realnego testu w grze, zanim cokolwiek się zmieni w kodzie):**
+- **Alt+Tab z otwartym menu z zewnątrz procesu gry nie jest obsługiwany w ogóle** — żadna reakcja na
+  `WM_ACTIVATEAPP`/aktywację spoza procesu. Konkretny, nieprzetestowany scenariusz: Alt+Tab do innej
+  aplikacji z otwartym menu, powrót do gry — okno gry odzyskuje aktywację z zewnątrz, mechanizm
+  focus-trap tego nie przewiduje, kamera najpewniej zacznie się znów obracać mimo widocznego menu,
+  dopóki użytkownik nie zamknie i nie otworzy menu ponownie. Osobno: kliknięcie w okno gry przy
+  otwartym menu dostaje `MA_NOACTIVATE` celowo (patrz D5) — więc próba przywrócenia gry z paska zadań
+  kliknięciem, zamiast Alt+Tab, przy otwartym menu też nie zadziała.
+- **Klawisz trzymany w momencie kradzieży aktywacji** (np. W) — `focus_trap_wndproc` połyka KAŻDY
+  `WM_KEYUP`, więc zwolnienie takiego klawisza nigdy nie dociera do okna gry. Nieprzetestowane, czy
+  powoduje to "zawieszony" ruch do czasu ponownego naciśnięcia tego samego klawisza. To jest
+  wyjątek od ogólnej zasady tego projektu "zwolnienie zawsze przechodzi" (patrz skill
+  `input-capture-debugging`) — zasada tam opisana jako bezwzględna, w rzeczywistości ma ten jeden,
+  udokumentowany wyjątek.
+- **`check_distribution.sh` to denylista, nie allowlista** — wyłapie znane złe DLL-e MinGW/MSYS, ale
+  nie nową zależność spoza listy (np. `zlib1`, `libgomp`, `libzstd`, dowolny `msys-*.dll`), gdyby
+  kiedyś trafiła do importów. Działa poprawnie dziś; ryzyko czysto na przyszłość.
+- **Rzadki (opisany przez recenzenta jako "bardzo wąska kombinacja") wyścig przy reinicie
+  okna-pułapki na NOWY HWND w trakcie, gdy poprzedni wątek pułapki wciąż się zamyka** — porzucony,
+  przeterminowany wątek może skasować uchwyt NOWEGO wątku. Wymaga konkretnego, mało prawdopodobnego
+  zbiegu w czasie (Present trzymający `state_mutex_` w trakcie reinitu NA NOWY HWND, czekający na
+  wątek pułapki, który akurat sam czeka na ten sam mutex). Nie dotyczy zwykłego reinitu na TYM SAMYM
+  HWND (najczęstszy przypadek device-loss), tylko zmiany okna.
+- Pojedyncza porażka `CreateWindowExW`/`RegisterClassExW` przy tworzeniu okna-pułapki wyłącza
+  kradzież aktywacji do końca sesji (bez automatycznego ponawiania) — zdegradowane do samego
+  filtrowania komunikatów, bez crasha.
 
 ## Inne znane ograniczenia (nie błędy per se, świadome kompromisy)
 

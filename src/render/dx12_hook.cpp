@@ -368,6 +368,16 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
     auto try_patch = [&](void* com_object, std::size_t slot, std::uintptr_t trampoline,
                           std::atomic<std::uintptr_t>& orig_storage, const char* what) -> bool {
         std::uintptr_t* vt = vtable_of(com_object);
+        // Final-audit fix (Minor): publish a forwarding target BEFORE the slot is actually
+        // patched below, not after. Before this fix, orig_storage was only written once
+        // virtual_protect_patch() had already swapped the slot to our trampoline - any call
+        // through that slot landing in the gap between the swap and this store would see
+        // orig_storage's stale default (0) and forward to nothing (present_trampoline's
+        // E_UNEXPECTED path). Nothing can legitimately call through our trampoline before the
+        // slot is swapped to point at it, so this pre-store is always safe; the store below (with
+        // virtual_protect_patch's own authoritative return value) overwrites it immediately after
+        // the real patch, so a stale pre-read self-corrects at once if it ever mattered.
+        orig_storage.store(vt[slot], std::memory_order_release);
         std::uintptr_t original = 0;
         if (!virtual_protect_patch(vt + slot, trampoline, original)) {
             why = std::string("failed to patch vtable slot for ") + what;

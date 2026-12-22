@@ -139,3 +139,93 @@ miał, bo nie hookuje realnego swap chaina gry).
 + 2× recenzent) + 1 własny build kontrolera po finalnej poprawce.
 **Status:** zaimplementowane, zrecenzowane, **nie potwierdzone w prawdziwej grze** — patrz
 `KNOWN_ISSUES.md` po 5 konkretnych pytań, które rozstrzygnie tylko realny test w KCD2.
+
+## 2026-12-22 — Stage 2A: REAL-GAME TEST PASSED + finałowy audyt + 4 poprawki Minor
+
+**Cel:** zadanie użytkownika "Stage 2A — Final Verification, Documentation & Release Audit":
+zarejestrować potwierdzony test w prawdziwej grze, przeanalizować niespójność logu powrotu fokusu,
+przeprowadzić finałowy audyt całej gałęzi, wykonać pełny build+testy+recenzję, zaktualizować
+dokumentację, przygotować (bez implementacji) raport gotowości do Stage 2B.
+
+**Test w prawdziwej grze (potwierdzony przez użytkownika, Single Player):** INSERT otwiera menu;
+kamera przestaje reagować na mysz przy otwartym menu; menu działa; powtarzalne otwieranie/zamykanie;
+sterowanie wraca po zamknięciu; `Dx12Renderer` osiąga `Active`; overlay renderuje się w realnym
+procesie gry. Log: `Dx12Renderer: status NotImplemented -> Active`, `independent Present observed
+within 10s`, `foreground is now the focus-trap window as expected`. Zarejestrowane w
+`PROJECT_STATE.md`/`KNOWN_ISSUES.md` jako **pierwsze pełne potwierdzenie działania mechanizmu
+kradzieży aktywacji przeniesionego z V1.**
+
+**Analiza niespójności logu powrotu fokusu:** w części sesji log pokazywał
+`foreground is now NOT the game window`, mimo że użytkownik potwierdził działające sterowanie w tej
+samej sesji. Prześledzone do `execute_foreground_action()`'s `kReturnToGame` — `SetForegroundWindow`
+wołane z wątku okna-pułapki (inny wątek niż okno gry), natychmiastowy `GetForegroundWindow()` bez
+opóźnienia. Hipoteza: wyścig w odczycie aktywacji międzywątkowej, nie błąd funkcjonalny — brak
+dowodu awarii użytkowej. **Decyzja: mechanizm NIE zmieniony.** Dodana tylko nieinwazyjna poprawka
+diagnostyki (patrz niżej, poprawka 4).
+
+**Finałowy audyt całej gałęzi (dispatch: opus, `general-purpose`):** 0 Critical, 1 Important
+warunkowy (nieprzetestowana zmiana rozdzielczości/trybu wyświetlania — dwa konkretne mechanizmy:
+`ResizeBuffers1` niehookowany, `is_exclusive_fullscreen()` surowy wskaźnik bez śledzenia cyklu
+życia — **nie naprawiane bez dowodu**, zgodnie z rekomendacją audytu "przetestuj najpierw"), kilka
+Minor, 11 niespójności dokumentacja-vs-implementacja.
+
+**4 poprawki Minor zaimplementowane bezpośrednio przez kontrolera (uzasadnione, tanie, bez zmiany
+architektury):**
+1. `dx12_renderer.cpp`: `release_gpu_resources()` wołane też w gałęzi porażki `reinit_gpu_resources`
+   (wcześniej tylko przed próbą) — zapobiega wyciekowi częściowo zaalokowanych zasobów GPU. Nowy
+   test: `dx12_renderer_releases_gpu_resources_again_on_a_failed_reinit_not_just_before_attempting_it`.
+2. `dx12_hook.cpp`: `try_patch()` publikuje `orig_storage` (nie-atomowy odczyt slotu) PRZED
+   faktycznym atomowym podmieniem slotu (`virtual_protect_patch`), nie po — zamyka okno wyścigu,
+   w którym trampolina mogłaby odczytać `orig_storage` zanim dostała realną wartość.
+3. `entry.cpp`: usunięte wywołanie `kt::log::info(...)` w gałęzi `DLL_PROCESS_DETACH` przy
+   faktycznym zakończeniu procesu — ryzyko zawieszenia `DllMain` na mutexie loggera, jeśli
+   `ExitProcess` zabił inny wątek trzymający ten sam mutex. Usunięty też nieużywany `#include
+   "core/log.hpp"`.
+4. `win32_input.cpp`: log niespójności powrotu fokusu zapisuje teraz faktyczny `GetForegroundWindow()`
+   (hex, `%p`) zamiast tylko tak/nie — pozwoli przyszłej sesji odróżnić `NULL` (wspiera hipotezę
+   wyścigu) od innego realnego uchwytu (wskazywałoby na prawdziwy problem).
+
+**Poprawki dokumentacji (bez zmiany zachowania):** nazwa funkcji `focus_trap_thread_main()` →
+`focus_trap_thread_proc()` w komentarzach `win32_input.hpp`/`.cpp`; skill `kcd2trainer-architecture`
+uzupełniony o `Present1`/brak hooka `ResizeBuffers1`/mechanizm okna-pułapki z własnym wątkiem/ryzyko
+cyklu życia w `is_exclusive_fullscreen()`; skill `input-capture-debugging` — udokumentowany wyjątek
+(`focus_trap_wndproc` połyka każdy `WM_KEYUP`) od reguły "zwolnienie zawsze przechodzi";
+`KNOWN_ISSUES.md` — skorygowane błędne powołanie się na "udokumentowaną semantykę Win32"
+(w rzeczywistości MS dokumentuje coś przeciwnego), przeformułowane jako hipoteza.
+
+**Build/testy po poprawkach:** czysty `rm -rf build` + `ninja -C build -j1` (46/46), 162/162 testów
+(161 + 1 nowy), `check_distribution: OK`.
+
+**Niezależna recenzja tych 4 poprawek (opus, `general-purpose`, diff 355 linii src/+tests):**
+werdykt — **kod wszystkich 4 poprawek jest poprawny i bezpieczny, 0 nowych błędów.** Przeanalizował
+każdą ścieżkę porażki `reinit_gpu_resources()` wobec `release_gpu_resources()` (bezpieczne w każdym
+stanie częściowym), potwierdził brak nowego wyścigu w poprawce 2 (wstępny nie-atomowy odczyt nie
+gubi żadnego równoległego zapisu, bo żaden kod nie woła trampoliny przed faktyczną podmianą slotu),
+potwierdził rozmiar bufora w poprawce 4 (`char[19]`, `%p` daje dokładnie 16 cyfr hex na tym
+toolchainie — zweryfikowane empirycznie). Wymagał przed commitem: (1) aktualizacji
+`docs/MANUAL_SMOKE_TEST_STAGE2A.md` (test 9 oczekiwał linii logu, którą poprawka 3 usunęła na
+zawsze), (2) poprawienia dwóch nieścisłych komentarzy (`entry.cpp` twierdził, że "nikt by i tak nie
+przeczytał tego logu" — nieprawda, log był flushowany i czytany właśnie w teście 9 — zapisany jako
+realny koszt zmiany, nie zignorowany; `dx12_renderer.cpp` twierdził, że `release_gpu_resources()`
+jest wołane "bezwarunkowo przy każdym wejściu" — nieprawda, tylko na ścieżce rebindu). Opcjonalnie
+zasugerował jawne "NULL" zamiast samych zer w logu poprawki 4 — zaimplementowane.
+
+**Poprawki po recenzji (bez kolejnej rundy — czysto tekstowe/komentarzowe, zgodnie z ustaloną
+praktyką tej sesji):** zaktualizowany `MANUAL_SMOKE_TEST_STAGE2A.md` test 9 (brak linii "detaching"
+jest teraz warunkiem PASS, nie rozbieżnością); poprawione oba nieścisłe komentarze; dodane jawne
+"NULL" w logu poprawki 4.
+
+**Finalny build po korektach:** czysty `rm -rf build`, 46/46, **162/162 testów**,
+`check_distribution: OK`.
+**SHA256 finalnego builda:**
+```
+KCD2Trainer-V2.exe: d3614a39037908a1e8a7546b7d848dfefb119bbd8248b474767ddc260e77d1a8
+KCD2Trainer-V2.dll: f7b2fa8737a2b06b939e2fdd6db5595b401242a29108d0668847b631fe35a7e8
+```
+**Pozostałe problemy:** 1 Important warunkowy z audytu finałowego (zmiana rozdzielczości/trybu
+wyświetlania, nieprzetestowana w grze) — celowo nie naprawiany bez dowodu, czeka na konkretny test
+użytkownika. Reszta Minor z audytu (Alt+Tab, trzymany klawisz przy kradzieży, denylist
+`check_distribution.sh`, wąski wyścig reinitu okna-pułapki na nowy HWND, pojedyncza porażka
+tworzenia okna-pułapki bez retry) — udokumentowana w `KNOWN_ISSUES.md`, nie naprawiana (brak dowodu
+błędu użytkowego, poza zakresem tego audytu lub zbyt rzadki przypadek, by uzasadnić zmianę kodu bez
+testu).

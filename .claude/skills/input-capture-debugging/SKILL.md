@@ -62,6 +62,14 @@ musi zawsze przejść, niezależnie od stanu blokady - inaczej gra "myśli", że
 wciśnięty. Ten sam wzorzec dla `WM_KEYUP`/`WM_SYSKEYUP` w `InputMessageQueue::is_critical_message`.
 Każda nowa ścieżka blokowania wejścia musi powtórzyć ten wzorzec, nie wymyślać go od nowa inaczej.
 
+**Znany, udokumentowany wyjątek od tej zasady (audyt finałowy Stage 2A, 2026-12-22):**
+`focus_trap_wndproc` (okno-pułapka portu V1) połyka KAŻDY `WM_KEYUP` bez wyjątku, w tym dla
+klawisza trzymanego w momencie kradzieży aktywacji okna. Nie jest to przeoczenie wzorca - okno-
+pułapka istnieje wyłącznie jako cel `SetForegroundWindow`, nie jako kanał wejścia do gry - ale
+efekt (czy trzymany klawisz "zawiesza się" w stanie wciśniętym w grze) jest nieprzetestowany w
+prawdziwej grze. Patrz `KNOWN_ISSUES.md`, pytanie 5. Nie traktuj tej zasady jako bezwzględnej bez
+sprawdzenia tego konkretnego miejsca.
+
 ## Granice - czego NIE robić przy diagnozowaniu/naprawianiu wejścia
 
 Nie implementuj hooków DirectInput, przechwytywania `GetRawInputBuffer`, ingerencji w

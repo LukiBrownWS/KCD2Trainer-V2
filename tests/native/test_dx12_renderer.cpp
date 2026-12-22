@@ -78,6 +78,10 @@ public:
     }
 
     int reinit_calls_for_test() const { return reinit_calls_; }
+    // Final-audit fix (Minor): lets a test confirm release_gpu_resources() actually runs on a
+    // failed reinit, not just a successful teardown/resize - the real bug this guards against left
+    // partial GPU resources (device_/back_buffers_/etc.) held until the next retry attempt.
+    int release_calls_for_test() const { return release_calls_; }
 
     // Stands in for recreate_back_buffer_resources()'s real GetBuffer/CreateCommandAllocator loops
     // failing partway through (e.g. a transient OOM) - lets a test drive handle_resize_buffers()'s
@@ -127,7 +131,7 @@ protected:
         }
         return true;
     }
-    void release_gpu_resources() override {}
+    void release_gpu_resources() override { ++release_calls_; }
 
     bool get_back_buffer_size(IDXGISwapChain*, UINT& width, UINT& height) const override {
         if (override_size_) {
@@ -178,6 +182,7 @@ private:
     HWND fake_hwnd_ = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(0x1000));
     ID3D12CommandQueue* fake_queue_ = reinterpret_cast<ID3D12CommandQueue*>(static_cast<std::uintptr_t>(0x2000));
     int reinit_calls_ = 0;
+    int release_calls_ = 0;
     bool override_size_ = false;
     UINT override_width_ = 0;
     UINT override_height_ = 0;
@@ -445,6 +450,30 @@ TEST(dx12_renderer_backs_off_failed_reinit_instead_of_retrying_every_present_cal
     r.simulate_present(1, S_OK);  // the kReinitRetryIntervalCalls-th call since the failure
     CHECK_EQ(r.reinit_calls_for_test(), 2);
     CHECK(r.status() == RendererStatus::Active);
+}
+
+// Final-audit fix (Minor, 2026-12-22): a failed reinit_gpu_resources() can leave partial GPU
+// resources (device_/back_buffers_/etc.) held - release_gpu_resources() must run again on the
+// failure path itself, not just once (unconditionally, before every attempt) at the top of
+// handle_before_present(). Confirmed via the delta: a successful attempt only gets the
+// unconditional pre-attempt call (+1); a failed attempt must get that SAME pre-attempt call plus
+// this fix's own failure-branch call (+2).
+TEST(dx12_renderer_releases_gpu_resources_again_on_a_failed_reinit_not_just_before_attempting_it) {
+    FakeDx12Renderer r;
+    r.set_install_result(true, "");
+    r.try_install();
+    r.simulate_create_swap_chain(1);
+
+    r.set_reinit_result(true, "");
+    r.simulate_present(1, S_OK);  // successful attempt: exactly the unconditional pre-attempt call
+    CHECK_EQ(r.release_calls_for_test(), 1);
+
+    r.simulate_create_swap_chain(2);
+    r.set_reinit_result(false, "simulated reinit failure");
+    const int release_before = r.release_calls_for_test();
+    r.simulate_present(2, S_OK);  // failed attempt: pre-attempt call + this fix's failure-branch call
+    CHECK_EQ(r.release_calls_for_test(), release_before + 2);
+    CHECK(r.status() == RendererStatus::Error);
 }
 
 TEST(dx12_renderer_does_not_back_off_a_brand_new_swap_chain_after_a_different_one_failed) {

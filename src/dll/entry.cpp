@@ -7,7 +7,14 @@
 //   - Non-null lpvReserved: the process itself is terminating (not an explicit FreeLibrary unload).
 //     Per Microsoft's DllMain guidance, the DLL should avoid calling functions that need other DLLs
 //     in this case, and the OS reclaims every handle, GPU resource and mapped DLL regardless. So
-//     the full teardown is skipped entirely; this branch only logs.
+//     the full teardown is skipped entirely, and this branch does nothing at all - no logging
+//     either (final-audit fix): kt::log::info() takes log.cpp's own mutex, and ExitProcess() can
+//     have killed any other thread mid-write while still holding that same mutex, which would hang
+//     this call (and so hang the whole process exit) forever. Real cost of this, flagged by the
+//     independent review of this fix: the removed line was fflush()ed immediately and WAS actually
+//     readable in trainer.log after a normal game close (docs/MANUAL_SMOKE_TEST_STAGE2A.md's own
+//     test 9 relied on it) - so a normal close no longer leaves a detach-specific line at all. The
+//     hang risk, however small, was judged worse than losing this one diagnostic line.
 //   - Null lpvReserved: an explicit FreeLibrary unload (no call site exists in this codebase today;
 //     there is no "eject trainer" feature). The D3D12/DXGI vtable hooks and the input subclass must
 //     be removed before this DLL unmaps, because the host game keeps running and would jump into
@@ -17,7 +24,6 @@
 //     a bounded join crashed the host, an unbounded join hung), so that state is leaked instead.
 #include <windows.h>
 
-#include "core/log.hpp"
 #include "dll/trainer_entry.hpp"
 
 namespace {
@@ -39,8 +45,8 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID lpReserved) {
         }
         case DLL_PROCESS_DETACH:
             if (lpReserved != nullptr) {
-                // Process termination, not an explicit unload - see the file comment above.
-                kt::log::info("KCD2Trainer-V2 detaching: process terminating, skipping explicit teardown");
+                // Process termination, not an explicit unload - no logging here, deliberately;
+                // see the file comment above for why.
                 break;
             }
             kt::UnloadTrainerHooksOnly();

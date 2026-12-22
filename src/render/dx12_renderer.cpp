@@ -340,6 +340,16 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         release_gpu_resources();
         std::string why;
         if (!reinit_gpu_resources(hwnd, queue, swap_chain1, why)) {
+            // Final-audit finding (Minor): reinit_gpu_resources() can fail partway through (e.g.
+            // GetBuffer/CreateCommandAllocator failing after GetDevice/CreateDescriptorHeap already
+            // succeeded), leaving device_/rtv_heap_/back_buffers_/etc. partially populated with live
+            // COM references. Without this call, those stayed held until the next retry attempt (up
+            // to kReinitRetryIntervalCalls calls later) - blocking the game's own ResizeBuffers via
+            // our dangling back-buffer references in the meantime. release_gpu_resources() is
+            // null-safe per-resource and already called once just above (line 340), right before
+            // this reinit attempt, so calling it again here on a partial failure is always safe
+            // (worst case, its own early-return guard makes it a no-op).
+            release_gpu_resources();
             current_swap_chain_ = nullptr;
             last_failed_swap_chain_ = swap_chain;
             calls_since_last_failed_reinit_ = 0;

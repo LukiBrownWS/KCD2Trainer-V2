@@ -3,6 +3,7 @@
 #include "core/log.hpp"
 
 #include <atomic>
+#include <cstdio>
 #include <string>
 
 #include <imgui.h>
@@ -422,12 +423,23 @@ void execute_foreground_action(ForegroundStealAction action, HWND return_to_hwnd
         case ForegroundStealAction::kReturnToGame: {
             const BOOL ok = SetForegroundWindow(return_to_hwnd);
             const HWND landed = GetForegroundWindow();
+            // Final-audit fix (Minor, non-invasive diagnostic only - no behavior change): log the
+            // actual landed HWND, not just a yes/no match, whenever it does not match. NULL here
+            // supports the cross-thread activation-timing race hypothesis (see KNOWN_ISSUES.md) -
+            // no window is foreground yet mid-transition. Any OTHER non-null, non-game HWND would
+            // instead point at a real problem worth investigating, not just a read-timing artifact.
+            char landed_hex[2 + sizeof(void*) * 2 + 1];
+            std::snprintf(landed_hex, sizeof(landed_hex), "%p", static_cast<void*>(landed));
+            // Spelled out explicitly rather than left as all-zero hex, so a future reader of
+            // trainer.log doesn't have to know that "landed=0000000000000000" means NULL.
+            const std::string landed_display = landed ? landed_hex : "NULL";
             kt::log::info(std::string("win32_input: menu closed - attempted to return foreground "
                                        "activation to the game window; SetForegroundWindow ") +
                           (ok ? "reported success" : "reported FAILURE") + ", foreground is now " +
-                          (landed == return_to_hwnd ? "the game window as expected"
-                                                      : "NOT the game window - the return may not "
-                                                        "have taken effect"));
+                          (landed == return_to_hwnd
+                               ? "the game window as expected"
+                               : std::string("NOT the game window (landed=") + landed_display +
+                                     ") - the return may not have taken effect"));
             break;
         }
         case ForegroundStealAction::kSkipExclusiveFullscreen:
@@ -444,7 +456,7 @@ void execute_foreground_action(ForegroundStealAction action, HWND return_to_hwnd
 }
 
 // Trivial for everything except keyboard: this window's only job is to be a SetForegroundWindow()
-// destination and to keep pumping its own message loop (focus_trap_thread_main() below) so that
+// destination and to keep pumping its own message loop (focus_trap_thread_proc() below) so that
 // loop, not Windows' default handling, is what receives the keyboard input Windows routes here once
 // this window has activation.
 //

@@ -220,20 +220,24 @@ minutes / N toggles" or "grew from X MB to Y MB over N toggles").
    closing its window), **not** by killing the trainer process or forcing an unload.
 2. Confirm no crash (no Windows Error Reporting dialog, no hang).
 3. Check `trainer.log`'s final lines. A normal game close is process termination, which is a
-   `DLL_PROCESS_DETACH` call with a non-null `lpvReserved` (per the comment in
-   `src/dll/entry.cpp`: "the process itself is terminating... the full teardown is skipped
-   entirely; this branch only logs"). The expected final line in that case is:
-   ```
-   KCD2Trainer-V2 detaching: process terminating, skipping explicit teardown
-   ```
-   (exact source: `kt::log::info("KCD2Trainer-V2 detaching: process terminating, skipping explicit teardown");` in `src/dll/entry.cpp`'s `DLL_PROCESS_DETACH` branch.)
+   `DLL_PROCESS_DETACH` call with a non-null `lpvReserved`. **Updated 2026-12-22 (final-audit
+   fix):** this branch used to log a line here, but that log call was removed — it took
+   `log.cpp`'s own mutex, and `ExitProcess()` could have already killed another thread while it
+   held that same mutex mid-write, which would hang `DllMain` (and so hang the whole game's exit)
+   forever. The real cost of removing it, flagged by the independent review of this fix: the old
+   line was flushed to disk immediately and was actually readable after the game closed — exactly
+   what this test step used to check — so a normal game close now produces **no new line at all**
+   in `trainer.log` at this point (the last line will be whatever was logged before close, not a
+   detach-specific line). **Expected result: no `KCD2Trainer-V2 detaching: process terminating...`
+   line appears** — its absence is now the PASS condition, not a discrepancy.
 
    Note: this project's `UnloadTrainerHooksOnly()` path (explicit `FreeLibrary`, not a game
-   close) logs a *different* line — `KCD2Trainer-V2 detaching: hooks removed; GPU/ImGui state
+   close) still logs a line — `KCD2Trainer-V2 detaching: hooks removed; GPU/ImGui state
    intentionally not released` — but nothing in this project calls `FreeLibrary` on this DLL
-   today, so a normal game close should produce the process-terminating line above, not this
-   one. **If the other line appears instead, record that discrepancy explicitly** — it would
-   mean the close path taken was not what this document expected.
+   today. **If that line appears after what was supposed to be a normal game close, record that
+   discrepancy explicitly** — it would mean the close path taken was not what this document
+   expected (e.g. the game called `FreeLibrary` on this DLL itself, which would be new and
+   unexpected behavior worth investigating).
 
 Record: Pass/Fail/Could not test, plus the exact last few `trainer.log` lines captured at
 close.

@@ -228,7 +228,7 @@ bool is_legacy_mouse_button_up(UINT msg);
 //   1. (Critical) The focus-trap window had no message loop of its own, so once it actually held OS
 //      foreground, every keystroke (including INSERT/ESC) silently vanished - nothing was reading
 //      its queue. It now runs on its own dedicated worker thread with a real GetMessageW loop (see
-//      win32_input.cpp's focus_trap_thread_main()), mirroring V1's own thread_main() structurally
+//      win32_input.cpp's focus_trap_thread_proc()), mirroring V1's own thread_main() structurally
 //      (not its ImGui-feeding specifics, which do not apply here - V2 still only ever touches ImGui
 //      from the Present thread, Finding C2, unchanged).
 //   2. (Important) Mouse messages go to whatever window is physically under the cursor regardless of
