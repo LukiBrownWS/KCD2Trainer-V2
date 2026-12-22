@@ -47,6 +47,7 @@
 // independently of the other's success/failure).
 #pragma once
 
+#include "data/data_source.hpp"
 #include "render/input_toggle.hpp"
 #include "render/renderer.hpp"
 
@@ -162,6 +163,18 @@ public:
     // class (status()/unavailable_reason() above) - this is called from win32_input.cpp's window
     // thread, a different thread from whichever one last wrote current_swap_chain_.
     bool is_exclusive_fullscreen() const;
+
+    // Stage 2B: the source draw_frame() reads from (via get_player_state()) to feed the Player
+    // State panel - the renderer still only draws a value it was handed, never fetching one
+    // itself off the data source's internals (see docs/DECISIONS.md: no direct game-memory access
+    // inside an ImGui callback). Null (the default) means the panel always reports "Unavailable" -
+    // every existing test and caller that never calls this keeps working unchanged.
+    void set_player_state_source(const IDataSource* source);
+    // Test-only. Same reasoning as reinit_count_for_test() etc.: FakeDx12Renderer's draw_frame()
+    // override is a no-op (same pre-existing boundary as every other real-GPU call this class
+    // makes), so nothing exercises the stored pointer from inside draw_frame() in a host test;
+    // this at least lets a test confirm the setter stores what it was given.
+    const IDataSource* player_state_source_for_test() const;
 
 protected:
     // ---- test seam: real D3D12/ImGui work, overridden by FakeDx12Renderer in tests ----
@@ -404,6 +417,12 @@ private:
     // handle_create_swap_chain(), the only other place pending_swap_chains_mutex_ is taken, never
     // touches state_mutex_ at all), so no lock-order inversion is possible either.
     mutable std::mutex state_mutex_;
+
+    // Stage 2B: guarded by state_mutex_ like every other field in this block, even though it is
+    // only ever written once at startup (set_player_state_source()) and read from draw_frame() -
+    // consistent with this class's existing rule that nothing reads/writes this block without
+    // the lock, rather than a special case for a field that happens to be effectively immutable.
+    const IDataSource* player_state_source_ = nullptr;
 
     RendererStatus status_ = RendererStatus::NotImplemented;
     std::string unavailable_reason_ = "native D3D12 Present-hook renderer not yet installed";

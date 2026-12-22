@@ -190,6 +190,19 @@ FeatureRegistry build_default_registry() {
                                                                      : FeatureStatus::NotImplemented,
                       n.reason});
     }
+    // Stage 2B (2026-12-22): the first real vertical slice, not part of either list above (not a
+    // V1 port - V1 has no live health/stamina display - and not one of the original 17 planned MP
+    // entries). Implemented and unit-tested; NOT FeatureStatus::RealGameVerified - no real-game
+    // session has confirmed the displayed numbers are correct yet (see docs/PROJECT_STATE.md).
+    // soul:GetState is unverified even as an API: KCD2Trainer-SP (V1) uses it in its own shipped,
+    // never-verified Lua runtime, and an independent public KCD2 cheat-codes source confirms its
+    // sibling soul:SetState for KCD2 specifically, but no independent source confirms GetState -
+    // see docs/DECISIONS.md. Every failure mode (no player, pcall failure, malformed/stale reply,
+    // channel not ready) is reported as Unavailable with a reason, never a guessed number.
+    registry.add({"player.state_panel", Category::Player, Profile::SinglePlayer, FeatureStatus::Tested,
+                  "real-time read-only health/stamina panel via player.soul:GetState() through the main-"
+                  "thread CharacterManager::Update tick hook and the kt_out Lua reply channel; unit-"
+                  "tested, not yet confirmed by a real-game session"});
     return registry;
 }
 

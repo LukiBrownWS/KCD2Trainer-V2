@@ -209,6 +209,21 @@ TEST(dx12_renderer_starts_as_not_implemented) {
     CHECK(!r.unavailable_reason().empty());
 }
 
+// Independent review (Minor): nothing previously exercised set_player_state_source() at all. The
+// full draw_frame() integration (the player_state_source_ ? ... : ... branch) stays outside any
+// host test - same pre-existing boundary as every other real-GPU call this class makes, since
+// FakeDx12Renderer's draw_frame() override is a no-op - but the setter itself is plain state and
+// is worth covering directly.
+TEST(dx12_renderer_set_player_state_source_stores_what_it_is_given) {
+    Dx12Renderer r;
+    CHECK(r.player_state_source_for_test() == nullptr);
+    SinglePlayerDataSource source;
+    r.set_player_state_source(&source);
+    CHECK(r.player_state_source_for_test() == &source);
+    r.set_player_state_source(nullptr);
+    CHECK(r.player_state_source_for_test() == nullptr);
+}
+
 TEST(dx12_renderer_reports_install_failure_reason_verbatim) {
     FakeDx12Renderer r;
     r.set_install_result(false, "CreateDXGIFactory2 failed");

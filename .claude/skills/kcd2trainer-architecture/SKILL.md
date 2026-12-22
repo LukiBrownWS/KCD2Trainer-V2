@@ -22,16 +22,27 @@ src/dll/              KCD2Trainer-V2.dll - ładunek. entry.cpp = DllMain, traine
 src/engine/           Odczyt procesu gry z zewnątrz od renderera: PE (pe_image), wzorce AOB
                       (pattern), MSVC RTTI (rtti), odnajdywanie gEnv (genv), layout offsetów
                       (kcd2_layout.hpp - WSZYSTKIE magiczne offsety/sloty żyją tutaj, nigdzie indziej).
+                      Od Stage 2B także: GameEngine (game_engine.*, most skryptowy Lua +
+                      ExecuteBuffer + kanał kt_out), tick_hook.* + tick_trampoline.S (detour
+                      CharacterManager::Update, wywołanie na realnym wątku głównym gry),
+                      player_state.* (czysta logika zapytania/parsowania), player_state_poll.*
+                      (throttlowany poller + cache chroniony mutexem). Szczegóły: sekcja niżej.
 
 src/render/           Rdzeń Stage 2A. Patrz sekcja niżej - to najbardziej aktywny moduł projektu.
 
 src/features/         Feature Registry (registry.cpp) - lista funkcji widocznych w menu, z ich
-                      stanem (toggle/value/action/unavailable). 105 pozycji na 2026-12-21, 0
-                      zaimplementowanych (Stage 2A to warstwa renderera, nie gameplayu - to
-                      oczekiwany stan).
+                      stanem (Planned/Implemented/Tested/RealGameVerified/Unavailable -
+                      5-stanowy model od Stage 2B). Stan na koniec Stage 2A: 105 pozycji, 0
+                      zaimplementowanych. Stan po pierwszej funkcji Stage 2B (2026-12-22): 106
+                      pozycji, 1 `Tested` (`player.state_panel`) - patrz PROJECT_STATE.md.
 
-src/data/             Warstwa danych SP/MP (data_source.hpp) - dwie niezależne implementacje
-                      jednego kontraktu, obie dziś "not implemented" uczciwie (nie udają).
+src/data/             Warstwa danych SP/MP (data_source.hpp). `IDataSource::get_player_state()`
+                      (od Stage 2B) jest NIEZALEŻNA od `status()`/`unavailable_reason()` -
+                      SinglePlayerDataSource może honestly zwracać prawdziwy stan gracza przez
+                      get_player_state() nawet gdy status() nadal mówi NotImplemented (bo reszta
+                      kontraktu - ekwipunek, świat, ... - faktycznie nie jest zaimplementowana).
+                      Nie traktuj status()==NotImplemented jako "nic tu nie działa" bez sprawdzenia
+                      per-capability.
 
 src/core/              log.* (trainer.log/loader.log pod %LOCALAPPDATA%\KCD2Trainer-V2\logs\),
                       paths.* (rozwiązywanie ścieżek).
@@ -90,6 +101,62 @@ liveness_diagnostic.*,
 proof_of_life.*        Diagnostyka działania renderera (licznik klatek itp.) do AttachSummary.
 ```
 
+## `src/engine/` - most skryptowy Lua i hook wątku głównego (Stage 2B, 2026-12-22)
+
+Każda przyszła funkcja gameplay, która musi czytać/zmieniać realny stan gry (nie tylko
+renderer/wejście), prawdopodobnie przejdzie przez TEN SAM mechanizm - zbudowany raz, do
+wielokrotnego użycia (nie buduj drugiego, równoległego sposobu odczytu stanu gry bez wyraźnego
+powodu, dla którego ten nie wystarcza):
+
+```
+game_engine.*          GameEngine - most do silnika: attach() (WHGame.dll/gEnv/vtable, na bazie
+                      ISTNIEJĄCYCH funkcji genv.cpp - nie duplikuje wykrywania), exec_lua()
+                      (CScriptSystem::ExecuteBuffer), kanał zwrotny kt_out (zarejestrowany cvar
+                      typu string - ensure_out_cvar/read_out/write_out). Implementuje
+                      IScriptChannel (interfejs - pozwala na fake w testach, patrz
+                      player_state_poll.*). Port warstwy silnikowej V1-owej klasy Game
+                      (KCD2Trainer-SP/src/trainer/core/game.cpp) - patrz skill
+                      v1-reference-porting po pełny opis mapowania V1 -> V2.
+
+tick_hook.* +         Detour na slocie vtable CharacterManager::Update (kcd2_layout.hpp).
+tick_trampoline.S     set_main_tick_callback() rejestruje funkcję wołaną RAZ NA KLATKĘ na
+                      REALNYM WĄTKU GŁÓWNYM GRY - jedynym miejscu, gdzie wolno wołać
+                      exec_lua()/dostęp do encji (zasada V1, patrz CLAUDE.md V1). Ma komplet
+                      begin_shutdown()/wait_for_quiescence()/remove() - ta sama postać co
+                      dx12_hook.*'s odpowiedniki, bo ten sam rodzaj zagrożenia (odładowanie DLL
+                      podczas wywołania w locie). Port TYLKO trybu vtable-slot z V1-owego
+                      hook.cpp - V1 ma dodatkowo słabszy fallback WindowMessage, celowo
+                      nieportowany (patrz KNOWN_ISSUES.md, sekcja Stage 2B).
+
+player_state.*         Czysta logika (ZERO dostępu do procesu/silnika): build_player_state_query()
+                      buduje fragment Lua (z pcall/sprawdzeniem typu - defensywnie, bo
+                      player.soul:GetState nie ma niezależnego od V1 potwierdzenia, patrz
+                      DECISIONS.md D6), parse_player_state_reply() parsuje odpowiedź z kt_out.
+                      Wzorzec dla KAŻDEJ przyszłej funkcji opartej o ten sam most: trzymaj budowę
+                      zapytania/parsowanie odpowiedzi jako czystą logikę w osobnym pliku, w pełni
+                      testowalną bez realnej gry - nie mieszaj jej z kodem, który faktycznie woła
+                      silnik.
+
+player_state_poll.*    Wzorzec throttlowanego pollera: IScriptChannel& + throttling czasowy +
+                      cache chroniony mutexem (PlayerStatePoller). poll_if_due() wołane TYLKO z
+                      wątku głównego gry (przez tick_hook); snapshot() wołane z dowolnego wątku
+                      (np. wątku Present). To jest REUŻYWALNY wzorzec dla każdej przyszłej
+                      funkcji odczytującej stan gry cyklicznie - nie pisz nowego mechanizmu
+                      cache'owania/throttlingu od zera dla kolejnej funkcji, chyba że ten
+                      konkretnie nie pasuje.
+```
+
+**Jak podłączyć kolejną funkcję korzystającą z tego mostu (wzorzec z `player.state_panel`):**
+1. Dodaj czyste funkcje budowy-zapytania/parsowania-odpowiedzi (jak `player_state.*`) - testowalne
+   bez gry.
+2. Jeśli potrzebujesz cyklicznego odczytu, użyj/rozszerz `PlayerStatePoller` (albo analogiczny
+   poller dla innego fragmentu stanu) zamiast pisać nowy mechanizm cache'owania.
+3. Dodaj metodę na `IDataSource` (z domyślną "brak implementacji") - nie omijaj tej warstwy.
+4. Dodaj czystą funkcję rysującą ImGui, przyjmującą już gotową wartość - **NIGDY** dostępu do
+   `GameEngine`/`PlayerStatePoller`/pamięci gry wewnątrz niej. Wartość pobiera `Dx12Renderer::
+   draw_frame()` PRZED wywołaniem funkcji rysującej, pod już istniejącym `state_mutex_`.
+5. Nowa pozycja w Feature Registry (nigdy nie omijaj rejestru jako punktu wejścia UI).
+
 ## Zasady przepływu danych między modułami
 
 - `src/engine/kcd2_layout.hpp` jest jedynym miejscem z magicznymi OFFSETAMI SILNIKA GRY (gEnv,
@@ -104,6 +171,10 @@ proof_of_life.*        Diagnostyka działania renderera (licznik klatek itp.) do
   getterami - każda nowa metoda publiczna czytająca stan dzielony musi brać ten sam lock.
 - Żadna zmiana w `win32_input.cpp` nie powinna wymagać zmiany w `dx12_hook.cpp` ani odwrotnie -
   jeśli wymaga, to sygnał, że odpowiedzialności się rozjechały.
+- (Stage 2B) Żadna funkcja rysująca ImGui (np. `draw_player_state_panel()`) nie woła `GameEngine`/
+  `IScriptChannel`/`IDataSource` ani nie czyta pamięci gry sama - przyjmuje gotową wartość jako
+  parametr. Dostęp do silnika/skryptów dzieje się wyłącznie na wątku głównym gry (przez
+  `tick_hook.*`), nigdy na wątku Present wewnątrz `draw_frame()`.
 
 ## Build
 

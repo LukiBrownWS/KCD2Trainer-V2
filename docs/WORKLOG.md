@@ -229,3 +229,93 @@ użytkownika. Reszta Minor z audytu (Alt+Tab, trzymany klawisz przy kradzieży, 
 tworzenia okna-pułapki bez retry) — udokumentowana w `KNOWN_ISSUES.md`, nie naprawiana (brak dowodu
 błędu użytkowego, poza zakresem tego audytu lub zbyt rzadki przypadek, by uzasadnić zmianę kodu bez
 testu).
+
+## 2026-12-22 (druga sesja tego dnia) — Stage 2A: ZAMKNIĘCIE ostatniego warunkowego problemu
+
+**Zdarzenie:** użytkownik przetestował w prawdziwej grze zmianę rozdzielczości i trybu wyświetlania
+przy aktywnym overlayu i potwierdził: działa bez crasha/artefaktów.
+**Efekt:** zamyka jedyny pozostały warunkowy Important z finałowego audytu Stage 2A (`ResizeBuffers1`
+niehookowany, `is_exclusive_fullscreen()` surowy wskaźnik) — zgodnie z rekomendacją audytu, obie
+poprawki pozostają niezaimplementowane (test przeszedł, więc nie ma dowodu problemu).
+**Status: Stage 2A ZAMKNIĘTY.** Nie otwieramy go ponownie bez wykazanej regresji.
+**Zaktualizowane:** `PROJECT_STATE.md`, `KNOWN_ISSUES.md`.
+
+## 2026-12-22 — Stage 2B: rozpoczęcie implementacji funkcji gameplayowych
+
+**Zadanie użytkownika:** "KCD2Trainer-V2 — STAGE 2B: ROZPOCZĘCIE IMPLEMENTACJI" — zaimplementować
+teraz pierwszą rzeczywistą funkcję gameplay Single Player jako pełny wertykalny wycinek (silnik →
+dane → render), nie kolejny etap czysto infrastrukturalny. Preferowany wybór użytkownika: panel
+stanu gracza (zdrowie/stamina, tylko do odczytu).
+
+**Audyt przed implementacją:** przeczytane (odczyt, bez zmian): `src/features/registry.*`
+(Feature Registry — 105 pozycji, żadna nie czyta stanu gracza), `src/engine/genv.*`/
+`kcd2_layout.hpp` (istniejąca infrastruktura wykrywania `gEnv`/vtable, zero offsetów encji
+gracza), `src/data/data_source.hpp` (czyste stuby), `src/dll/trainer_entry.cpp`, `src/render/
+dx12_renderer.cpp` + `proof_of_life.*` (wzorzec integracji panelu ImGui do skopiowania), V1
+(READ-ONLY): `CLAUDE.md`, `docs/GAME_API.md` (brak gettera zdrowia/staminy w tabeli — V1 ma tylko
+akcje/settery), `src/trainer/core/game.cpp`/`bridge.cpp`/`hook.cpp`, `src/engine/
+tick_trampoline.S`, `lua/runtime/10_player.lua` (potwierdzone: `soul:GetState`/`SetState` to
+realny, używany w V1 wzorzec, nieudokumentowany w `GAME_API.md` samego V1).
+
+**Research zewnętrzny (poza V1):** szukane niezależne potwierdzenie `GetState`/`SetState` dla
+KCD2. Znalezione: `soul:SetState('state', level)` potwierdzone na publicznej stronie kodów do
+konsoli KCD2 (niezależnie od V1). `soul:GetState` — BRAK niezależnego potwierdzenia, także po
+otwarciu oficjalnej strony Warhorse ScriptBind (`https://warhorse.nexusmods.com/diff.html` —
+treściowo pusta, sama zapowiedź). Decyzja: traktować `GetState` jako hipotezę z realnego,
+działającego (ale niepotwierdzonego w grze) kodu V1, nie jako wymysł ani jako potwierdzony fakt —
+pełne uzasadnienie w `DECISIONS.md` D6.
+
+**Implementacja (wertykalny wycinek, wszystko nowe o ile nie zaznaczono inaczej):**
+- `src/engine/game_engine.*` — `GameEngine`, port warstwy silnikowej V1-owej `Game` (atach,
+  `exec_lua`, kanał `kt_out`), na bazie ISTNIEJĄCYCH funkcji `genv.cpp` (zero duplikacji).
+- `src/engine/tick_hook.*` + `tick_trampoline.S` (dodany język `ASM` do `CMakeLists.txt`) — detour
+  `CharacterManager::Update`, port trybu vtable-slot z V1-owego `hook.cpp`.
+- `src/engine/player_state.*` — czysta logika: budowa zapytania Lua (z defensywnym `pcall`/
+  sprawdzeniem typu, sentinel `no_player`/`read_failed`), parsowanie odpowiedzi.
+- `src/engine/player_state_poll.*` — `PlayerStatePoller`, throttlowane odpytywanie przez
+  `IScriptChannel` (nowy interfejs — umożliwia testowanie bez realnej gry przez fake), cache
+  chroniony mutexem.
+- `src/data/data_source.hpp` — `IDataSource::get_player_state()` (nowa metoda z domyślną
+  implementacją), `SinglePlayerDataSource` czyta z `PlayerStatePoller`.
+- `src/render/player_state_panel.*` — czysta funkcja rysująca ImGui (wzorzec `draw_proof_of_life`),
+  spięta w `Dx12Renderer::draw_frame()` przez nowy `set_player_state_source()`/
+  `player_state_source_` pod istniejącym `state_mutex_`.
+- `src/features/feature.hpp` — nowy stan `FeatureStatus::RealGameVerified`.
+- `src/features/registry.cpp` — nowa pozycja `player.state_panel` (status `Tested`).
+- `src/dll/trainer_entry.cpp` — spięcie całości przy starcie (z ograniczoną pulą prób ataku na
+  silnik, tak jak istniejący wzorzec dla `try_install()`), zdjęcie hooka przy `UnloadTrainerHooksOnly()`.
+- 22 nowe testy jednostkowe (`test_player_state.cpp`, `test_player_state_poll.cpp`,
+  `test_tick_hook.cpp`) + aktualizacja `test_feature_registry.cpp` dla nowej liczby pozycji/stanu.
+
+**Build/testy przed recenzją:** czysty `rm -rf build`, 184/184 testów, `check_distribution: OK`.
+
+**Niezależna recenzja (dispatched przez kontrolera, general-purpose, pełny zakres nowego i
+zmienionego kodu + odczyt V1-owych plików referencyjnych):** 0 Critical. **2 Important:**
+1. `tick_hook.cpp` nie miał odpowiednika `dx12_hook.cpp`'s `begin_shutdown()`/
+   `wait_for_quiescence()` — ryzyko (dziś nieosiągalne w praktyce, bo nic nie woła `FreeLibrary`
+   na tym DLL jeszcze) crasha gry przy odładowaniu DLL w trakcie wywołania na wątku głównym gry.
+2. Nowy kod cytował wpisy w `DECISIONS.md`/`KNOWN_ISSUES.md`/`PROJECT_STATE.md` jako uzasadnienie
+   decyzji, których te pliki jeszcze nie zawierały (ten dokument w trakcie pisania).
+Kilka Minor: `strtod` akceptował `"nan"`/`"inf"` jako "poprawną" liczbę; brak testu dla
+`set_player_state_source()`; bezpośredni odczyt `*slot` z pominięciem `MemoryReader` (uznane za
+wierny port V1, nie nowy błąd — zaakceptowane bez zmian, patrz `KNOWN_ISSUES.md`); brak atomika na
+`g_callback`/`kt_v2_original_update` (uznane za tę samą, już zaakceptowaną postać ryzyka co
+`s_active` w `dx12_renderer.cpp` — zaakceptowane bez zmian); boundary SEH vs C++ exception w
+`kt_v2_on_main_tick()` doprecyzowane w komentarzu.
+
+**Poprawki po recenzji (kontroler, przed commitem):**
+1. `tick_hook.*` — dodana para `main_tick_hook_begin_shutdown()`/`main_tick_hook_wait_for_
+   quiescence()` (identyczny wzorzec co `dx12_hook.*`), wołana w tej kolejności w
+   `UnloadTrainerHooksOnly()` przed `main_tick_hook_remove()`. Nowy test współbieżności
+   (wątek blokujący + krótki timeout + zwolnienie + sukces).
+2. `player_state.cpp` — `parse_strict_double()` odrzuca teraz NaN/Infinity (`std::isfinite()`).
+3. `dx12_renderer.*` — nowy `player_state_source_for_test()` + test round-trip dla
+   `set_player_state_source()`.
+4. Ten dokument + `PROJECT_STATE.md`/`DECISIONS.md`/`KNOWN_ISSUES.md` — wpisane treści, na które
+   nowy kod się powoływał (zamknięcie drugiego Important).
+
+**Zaktualizowane:** `PROJECT_STATE.md`, `DECISIONS.md` (D6), `KNOWN_ISSUES.md`, ten plik,
+`docs/MANUAL_SMOKE_TEST_STAGE2B.md` (nowy — procedura testu manualnego, NIE uruchomiona).
+
+**Status: zaimplementowane, 0 Critical/Important otwartych, 0 razy potwierdzone w prawdziwej
+grze.** Dokładne liczby testów/SHA256 po finalnym builcie — patrz `PROJECT_STATE.md`.

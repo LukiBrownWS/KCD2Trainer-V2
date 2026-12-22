@@ -15,6 +15,9 @@ struct AttachSummary {
     std::size_t feature_count = 0;
     std::size_t implemented_count = 0;
     std::size_t tested_count = 0;
+    // Stage 2B: FeatureStatus::RealGameVerified count - distinct from tested_count (Tested means
+    // only a unit test passed; this means an actual real-game session also confirmed it).
+    std::size_t real_game_verified_count = 0;
     std::size_t unavailable_count = 0;
     std::size_t not_implemented_count = 0;
     DataSourceStatus data_source_status = DataSourceStatus::NotImplemented;

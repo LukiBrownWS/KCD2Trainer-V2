@@ -82,8 +82,14 @@ Zebrane przez niezależną recenzję portu. Stan na 2026-12-22, po pierwszym uda
 5. Czy klawisz trzymany w momencie kradzieży aktywacji (np. W) dostaje swoje zwolnienie z powrotem
    do gry, czy zostaje zawieszony — **nie zgłoszono problemu z zawieszonym ruchem**, ale nie był to
    celowy test tego konkretnego scenariusza (trzymać klawisz, otworzyć menu, zwolnić klawisz, czy
-   postać faktycznie przestaje się ruszać). **Do sprawdzenia przy następnym teście**, razem z
-   Alt+Tab, exclusive fullscreen i wieloma swap chainami (patrz `PROJECT_STATE.md`).
+   postać faktycznie przestaje się ruszać). **Do sprawdzenia przy kolejnej okazji**, razem z
+   Alt+Tab (patrz `PROJECT_STATE.md`).
+
+**Pytanie 6 — ZAMKNIĘTE (2026-12-22):** zmiana rozdzielczości/trybu wyświetlania przy aktywnym
+overlayu — użytkownik potwierdził w drugim teście w prawdziwej grze: **działa bez crasha, bez
+artefaktów.** To była podstawa jedynego warunkowego Important z audytu finałowego Stage 2A (hook
+`ResizeBuffers1` niehookowany; `is_exclusive_fullscreen()` surowy wskaźnik bez śledzenia cyklu
+życia) — oba pozostają niezaimplementowane, zgodnie z rekomendacją audytu "przetestuj, nie zgaduj".
 
 ### Niespójność logu powrotu fokusu (2026-12-22, obserwacja z sesji testowej, NIE naprawiana bez dowodu błędu funkcjonalnego)
 
@@ -133,8 +139,8 @@ dotykamy działającego kodu"):**
 
 ## Znaleziska Minor z finałowego audytu Stage 2A (2026-12-22, niezależna recenzja całej gałęzi)
 
-Żadne z poniższych nie zablokowało uznania Stage 2A za ukończony (0 Critical, 1 Important
-warunkowy — patrz `PROJECT_STATE.md`). Trzy pierwsze naprawione od razu (tanie, jednoznacznie
+Żadne z poniższych nie zablokowało uznania Stage 2A za ukończony (0 Critical, 0 Important —
+jedyny warunkowy Important zamknięty 2026-12-22, patrz wyżej i `PROJECT_STATE.md`). Trzy pierwsze naprawione od razu (tanie, jednoznacznie
 uzasadnione, bez dotykania mechanizmu focus-trap); reszta udokumentowana jako świadome,
 nieprzetestowane ograniczenia, bez zmian w kodzie.
 
@@ -196,3 +202,25 @@ tego audytu — każde poniżej wymaga realnego testu w grze, zanim cokolwiek si
   dowodzi jednoznacznie DirectInput/`GetRawInputBuffer`; jest też zgodne z obsługą `WM_INPUT`
   bezpośrednio w pętli komunikatów gry (przed dispatchem) albo z innym `hwndTarget` rejestracji raw
   inputu. Nie przedstawiać tego jako rozstrzygnięty dowód.
+
+## Stage 2B — ograniczenia świadomie przyjęte w pierwszym wycinku (Player State Panel, 2026-12-22)
+
+- **Brak fallbacku `WindowMessage` dla hooka głównego wątku.** `tick_hook.*` portuje z V1-owego
+  `hook.cpp` wyłącznie tryb vtable-slot. V1 ma dodatkowo słabszy fallback (subclassing okna gry +
+  własny zarejestrowany komunikat, pompowany okresowo) na wypadek, gdyby patch vtable się nie udał
+  — V2 go nie ma. Skutek: jeśli `GameEngine::attach()` lub `main_tick_hook_install()` zawiedzie
+  (po 5 próbach co 200ms przy starcie, patrz `trainer_entry.cpp`), `player.state_panel` zostaje
+  `Unavailable` **do końca życia procesu** — nie ma żadnego późniejszego ponawiania. Świadomy
+  kompromis zakresu (YAGNI na tym etapie), nie przeoczenie — jeśli w praktyce `WHGame.dll` bywa
+  niegotowy dłużej niż ~1s od wstrzyknięcia, trzeba będzie albo wydłużyć pulę prób, albo jednak
+  sportować fallback.
+- **`main_tick_hook_install()` czyta `*slot` bezpośrednio, z pominięciem `MemoryReader`.**
+  Niezależna recenzja (2026-12-22) to zauważyła jako odstępstwo od reguły projektu ("każdy odczyt
+  pamięci silnika idzie przez `MemoryReader`", `memory.hpp`) — ale potwierdziła, że to wierny port
+  identycznego wzorca z V1-owego `hook.cpp::install()`, nie nowy błąd, i że `character_manager_
+  vtable` samo w sobie już jest zwalidowane przez RTTI zanim do tej funkcji dotrze. Zaakceptowane
+  bez zmian — zmiana wymagałaby rozszerzenia `MemoryReader` o odczyt pojedynczego wskaźnika z
+  adresu w tym samym procesie, co dziś nie jest potrzebne nigdzie indziej.
+- **`soul:GetState` (ścieżka odczytu zdrowia/staminy) to niepotwierdzone zewnętrznie API.** Patrz
+  `docs/DECISIONS.md` D6 i `docs/PROJECT_STATE.md` sekcja "Stage 2B" — pełne uzasadnienie i plan
+  obronny (nigdy nie pokazuj zgadniętej liczby).

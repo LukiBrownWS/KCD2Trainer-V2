@@ -8,6 +8,9 @@
 #include "core/paths.hpp"
 #include "data/data_source.hpp"
 #include "dll/attach_summary.hpp"
+#include "engine/game_engine.hpp"
+#include "engine/player_state_poll.hpp"
+#include "engine/tick_hook.hpp"
 #include "features/registry.hpp"
 #include "render/dx12_renderer.hpp"
 #include "render/liveness_diagnostic.hpp"
@@ -17,7 +20,13 @@ namespace kt {
 namespace {
 
 HANDLE g_mutex = nullptr;
-SinglePlayerDataSource g_sp_source;
+// Stage 2B: declaration order matters here (all three live in this one translation unit, so this
+// is plain initialization order, not the cross-TU static-init-order fiasco) - g_engine must exist
+// before g_player_state_poller binds a reference to it, which must exist before g_sp_source is
+// constructed holding a pointer to it.
+GameEngine g_engine;
+PlayerStatePoller g_player_state_poller(g_engine, /*poll_interval_seconds=*/0.5);
+SinglePlayerDataSource g_sp_source(&g_player_state_poller);
 MultiplayerDataSource g_mp_source;
 // A raw, heap-allocated pointer that is never deleted. Destroying it would run ~Dx12Renderer()'s GPU
 // and ImGui teardown, which deadlocks under the loader lock during an explicit FreeLibrary (Task 9).
@@ -25,6 +34,17 @@ MultiplayerDataSource g_mp_source;
 // Process termination never reaches here (src/dll/entry.cpp skips teardown entirely in that case).
 Dx12Renderer* g_renderer = nullptr;
 FeatureRegistry g_registry;
+
+// Runs once per frame on the game's real main thread, inside CharacterManager::Update, once
+// tick_hook.hpp's main_tick_hook_install() has patched its vtable slot (see InitializeTrainer()
+// below). Never touches the renderer or any ImGui state - only polls the player-state cache that
+// draw_frame() later reads from a different thread (see dx12_renderer.cpp's
+// player_state_source_ use, under state_mutex_).
+void on_main_tick() {
+    using namespace std::chrono;
+    const double now_seconds = duration<double>(steady_clock::now().time_since_epoch()).count();
+    g_player_state_poller.poll_if_due(now_seconds);
+}
 
 }  // namespace
 
@@ -77,11 +97,54 @@ void InitializeTrainer(HMODULE module) {
         kt::render::start_liveness_diagnostic(std::chrono::seconds(10));
     }
 
+    // Stage 2B: find WHGame.dll/gEnv/the engine vtables, then patch CharacterManager::Update's
+    // vtable slot so on_main_tick() runs on the game's real main thread. Bounded retry (same
+    // justification as try_install()'s loop above): WHGame.dll's own static data may not be fully
+    // initialized in the first instant after injection. If this never succeeds within the process's
+    // lifetime, player.state_panel honestly stays Unavailable - there is no later retry (see
+    // docs/KNOWN_ISSUES.md); this is a deliberate scope limit for this first vertical slice, not a
+    // silent failure: every step below is logged.
+    bool engine_attached = false;
+    bool tick_hook_installed = false;
+    {
+        constexpr int kAttachAttempts = 5;
+        constexpr DWORD kAttachRetryDelayMs = 200;
+        std::string why;
+        for (int attempt = 1; attempt <= kAttachAttempts; ++attempt) {
+            if (g_engine.attach(why)) {
+                engine_attached = true;
+                log::info("GameEngine: attach() succeeded on attempt " + std::to_string(attempt));
+                break;
+            }
+            if (attempt < kAttachAttempts) Sleep(kAttachRetryDelayMs);
+        }
+        if (!engine_attached) {
+            log::warn("GameEngine: attach() failed after " + std::to_string(kAttachAttempts) + " attempts - " + why +
+                       " (player.state_panel will report Unavailable for this session)");
+        } else {
+            set_main_tick_callback(&on_main_tick);
+            std::string hook_why;
+            if (main_tick_hook_install(g_engine.image(), g_engine.vtables().character_manager,
+                                        g_engine.character_manager_update(), hook_why)) {
+                tick_hook_installed = true;
+                log::info("tick_hook: CharacterManager::Update hooked - player-state polling active");
+            } else {
+                log::warn("tick_hook: main_tick_hook_install() failed - " + hook_why +
+                           " (player.state_panel will report Unavailable for this session)");
+            }
+        }
+    }
+    // Stage 2B: wire the renderer to the SP data source regardless of whether the engine attached -
+    // get_player_state() reports its own honest Unavailable reason either way (see
+    // SinglePlayerDataSource::get_player_state() and PlayerStatePoller's "not polled yet" default).
+    if (g_renderer) g_renderer->set_player_state_source(&g_sp_source);
+
     AttachSummary summary;
-    summary.engine_found = false;  // Stage 1 does not discover a real engine process: no hook is installed yet
+    summary.engine_found = engine_attached && tick_hook_installed;
     summary.feature_count = g_registry.all().size();
     summary.implemented_count = g_registry.count(FeatureStatus::Implemented);
     summary.tested_count = g_registry.count(FeatureStatus::Tested);
+    summary.real_game_verified_count = g_registry.count(FeatureStatus::RealGameVerified);
     summary.unavailable_count = g_registry.count(FeatureStatus::Unavailable);
     summary.not_implemented_count = g_registry.count(FeatureStatus::NotImplemented);
     summary.data_source_status = g_sp_source.status();  // SP and MP stubs agree: both NotImplemented
@@ -99,6 +162,20 @@ void UnloadTrainerHooksOnly() {
     // attempts). So g_renderer is never reset or deleted here and its GPU/ImGui state is leaked for
     // the remaining life of the process. No code in this project calls FreeLibrary on this DLL today.
     if (g_renderer) g_renderer->shutdown_hooks_only();
+    // Stage 2B: same safety-critical reasoning as the renderer's hooks just above - the game keeps
+    // running after this unload, so a still-patched CharacterManager::Update slot would jump into
+    // this DLL's now-unmapped trampoline on the game's very next frame. Independent review
+    // (Important): a call already in flight on the game's main thread (e.g. mid-way through a Lua
+    // exec_lua() round trip, which can take noticeably longer than a single frame) must be allowed
+    // to finish naturally before the slot is restored and this DLL can be unloaded - same
+    // begin_shutdown()-then-wait_for_quiescence()-then-remove() order as Dx12Renderer::
+    // shutdown_hooks_only() above uses for the DXGI hook.
+    main_tick_hook_begin_shutdown();
+    if (!main_tick_hook_wait_for_quiescence(std::chrono::milliseconds(2000))) {
+        log::warn("tick_hook: timed out after 2s waiting for an in-flight main-tick call to drain "
+                   "before hook removal; proceeding anyway");
+    }
+    main_tick_hook_remove();
     log::info("KCD2Trainer-V2 detaching: hooks removed; GPU/ImGui state intentionally not released");
     log::close();
     if (g_mutex) {

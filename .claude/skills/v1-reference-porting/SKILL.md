@@ -55,6 +55,47 @@ architektonicznie na tyle, że identyczny kod może mieć inny efekt w innym kon
 renderowania. Weryfikacja = realny test w grze, dokładnie tak samo jak dla każdej innej zmiany w V2
 (patrz skill `testing-and-release`) - nigdy sama kompilacja/testy jednostkowe.
 
+## Przykład już wykonanego portu: most skryptowy Lua + hook wątku głównego (Stage 2B, 2026-12-22)
+
+Większość pozostałych 104 pozycji Feature Registry (poza `player.state_panel`) będzie
+potrzebować DOKŁADNIE tego samego mostu do silnika gry co ta pierwsza funkcja - V1 realizuje
+prawie każdą funkcję gameplay przez ten sam wzorzec (Lua + kanał cvar). Zanim zbudujesz COKOLWIEK
+nowego do wołania silnika gry, sprawdź, czy `src/engine/game_engine.*`/`tick_hook.*`/
+`player_state_poll.*` już nie wystarczają (patrz skill `kcd2trainer-architecture`, sekcja "most
+skryptowy Lua").
+
+**Mapowanie V1 -> V2 (co przeniesiono, 1:1 koncepcyjnie):**
+- `KCD2Trainer-SP/src/trainer/core/game.cpp`'s `Game` klasa (attach/exec_lua/kanał kt_out) ->
+  `src/engine/game_engine.cpp`'s `GameEngine`, zbudowana NA bazie już istniejących funkcji
+  `src/engine/genv.cpp` (zero duplikacji wykrywania `gEnv`/vtable - to już było w V2 od
+  wcześniejszego etapu, tylko nieużywane przez żadną funkcję).
+- `KCD2Trainer-SP/src/trainer/core/hook.cpp`'s hook `CharacterManager::Update` (tryb vtable-slot)
+  -> `src/engine/tick_hook.cpp` + port `src/engine/tick_trampoline.S` (ta sama asemblerowa
+  trampolina x86-64, zmienione tylko nazwy symboli `kt_v2_*` dla higieny, mimo że to osobne
+  binaria/procesy).
+- `KCD2Trainer-SP/src/trainer/core/bridge.cpp`'s `Bridge::main_tick()` -> **NIE przeniesiono 1:1**.
+  V1-owy `Bridge` to pełna maszyna stanów boot + kolejka żądań z budżetem 4ms/klatkę, bo V1 ma
+  WIELE jednoczesnych funkcji wywołujących Lua. Dla pierwszej funkcji V2 ta złożoność była
+  niepotrzebna (YAGNI) - `PlayerStatePoller::poll_if_due()` to zwykłe throttlowane wywołanie
+  bezpośrednio z callbacku tick-hooka, bez kolejki/budżetu. **Jeśli/gdy kolejna funkcja
+  gameplay doda DRUGIE źródło periodycznych zapytań Lua na tym samym wątku, wtedy (nie wcześniej)
+  rozważ, czy potrzebna jest wspólna kolejka z budżetem czasowym jak w V1-owym Bridge** - nie buduj
+  jej teraz "na zapas".
+
+**Co V1 ma, a CELOWO nie przeniesiono (udokumentowany, świadomy kompromis zakresu, nie
+przeoczenie):** V1-owy `hook.cpp`'s fallback `Mode::WindowMessage` (subclassing okna gry +
+własny zarejestrowany komunikat, na wypadek gdyby patch vtable się nie udał). Pominięty w
+pierwszym wycinku Stage 2B - patrz `docs/KNOWN_ISSUES.md`. Jeśli przyszła sesja odkryje, że patch
+vtable faktycznie zawodzi w praktyce (nie tylko teoretycznie), to jest dokładnie ten fallback do
+sportowania, nie nowy mechanizm od zera.
+
+**Nowa wiedza o API Lua KCD2, odkryta przy tym porcie (przyda się każdej kolejnej funkcji
+używającej tego mostu):** `player.soul:GetState(name)`/`SetState(name, value)` dla `'health'`,
+`'stamina'`, `'hunger'`, `'exhaust'`, `'alcoholism'` (potwierdzone w realnym, szytym kodzie V1,
+`lua/runtime/10_player.lua`). `SetState` ma niezależne od V1 potwierdzenie zewnętrzne (publiczna
+strona kodów konsolowych KCD2); `GetState` - NIE ma, traktuj jako hipotezę z realnego kodu V1, nie
+jako fakt, dopóki realna gra nie potwierdzi. Pełne uzasadnienie: `docs/DECISIONS.md` D6.
+
 ## Gdzie zapisać wynik
 
 - `docs/V1_V2_COMPARISON.md` - mechanizm V1, co przeniesiono, co wymagało adaptacji, dlaczego.

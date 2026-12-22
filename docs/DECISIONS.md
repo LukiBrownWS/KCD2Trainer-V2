@@ -35,3 +35,31 @@ Chronologicznie. Każdy wpis: decyzja → dlaczego → co by kosztowało, gdyby 
 **Konsekwencja wprost (dodana po finałowym audycie Stage 2A, 2026-12-22):** w trybie exclusive fullscreen kradzież aktywacji jest ZAWSZE pomijana, a fallback (filtrowanie na poziomie komunikatów) **z założenia NIE blokuje kamery** — `KNOWN_ISSUES.md` dokumentuje wprost, że wszystkie podejścia na poziomie komunikatów wypróbowane przed tym portem nie zatrzymały obrotu kamery. **Należy więc oczekiwać, że w exclusive fullscreen menu trenera nie zablokuje kamery** — to świadomy, udokumentowany kompromis (bezpieczeństwo DXGI > blokada kamery), nie błąd. Nieprzetestowane w prawdziwej grze.
 
 **Status na 2026-12-22: zaimplementowane, zweryfikowane w 3 rundach recenzji + finałowym audycie całej gałęzi (patrz `WORKLOG.md`), POTWIERDZONE W PRAWDZIWEJ GRZE (Single Player, tryb okno/borderless)** — pierwsze pełne potwierdzenie działania w praktyce. **Nadal nieprzetestowane:** tryb exclusive fullscreen, zmiana rozdzielchości/trybu wyświetlania w trakcie sesji (patrz `PROJECT_STATE.md`, sekcja "Audyt finałowy"), Alt+Tab z otwartym menu. Doświadczenie z portu: okno-pułapka samo w sobie nie wystarczyło — V1 działa, bo jego okno z aktywacją JEST też oknem z własną pętlą komunikatów (ten sam wątek). V2 musiało dodać oknu-pułapce *własny, dedykowany wątek z prawdziwą pętlą komunikatów* (`CreateThread`, nie `std::thread` — moduł-globalny `std::thread` wciąż-joinable przy wyjściu z procesu woła `std::terminate()`, co zostało empirycznie odtworzone przez recenzenta), żeby klawiatura (w tym INSERT/ESC) w ogóle gdziekolwiek docierała po kradzieży fokusu. To koryguje wcześniejszą notatkę w `V1_V2_COMPARISON.md` sugerującą, że cała logika przejścia może żyć wyłącznie w `subclass_wndproc()` na wątku okna gry — nieprawda, gdy to okno traci aktywację.
+
+## D6 — Odczyt stanu gracza przez most skryptowy Lua (`ExecuteBuffer`/`kt_out`), nie przez surowy offset pamięci
+
+**Decyzja (2026-12-22, Stage 2B, pierwsza funkcja gameplay):** `player.state_panel` czyta
+zdrowie/staminę przez `CScriptSystem::ExecuteBuffer` (wołanie fragmentu Lua w natywnej maszynie
+Lua SAMEJ gry, nie osobny interpreter) + kanał zwrotny przez zarejestrowany cvar `kt_out`
+(`GameEngine`, port warstwy silnikowej V1-owej klasy `Game`), zamiast szukać/zgadywać offset
+struktury gracza w pamięci. Hook na `CharacterManager::Update` (slot vtable, `tick_hook.*` +
+`tick_trampoline.S`, port TYLKO trybu vtable-slot z V1-owego `hook.cpp`) zapewnia, że to wołanie
+zawsze dzieje się na realnym wątku głównym gry, nigdy z wątku Present/renderera.
+**Dlaczego:** `src/engine/` (genv/RTTI/AOB) dziś nie zna żadnej struktury encji gracza — budowa i
+weryfikacja takiej struktury od zera byłaby znacznie większym ryzykiem (błędny offset = realny
+crash gry lub cichy, błędny odczyt) niż ponowne użycie tego samego mostka Lua, który V1 już ma w
+produkcyjnym (choć nigdy niepotwierdzonym w realnej grze) kodzie, i który ma częściowe,
+niezależne od V1 potwierdzenie zewnętrzne (`soul:SetState` — publiczna strona kodów do konsoli
+KCD2; `soul:GetState`, ścieżka odczytu, NIE ma takiego potwierdzenia — traktowana jako hipoteza,
+nie fakt, patrz `PROJECT_STATE.md` sekcja "Stage 2B").
+**Koszt błędnej decyzji / ryzyko:** każde wywołanie `ExecuteBuffer` zależy od tego, że gra jest w
+aktywnej sesji z realnym obiektem `player` — stąd kod Lua musi sam się bronić (`pcall`, sprawdzenie
+typu) zamiast zakładać sukces; błąd tutaj objawia się jako "Unavailable" (bezpieczne), nie jako
+wymyślona liczba. **Reguła architektoniczna wymuszona przez tę decyzję:** żaden dostęp do
+silnika/skryptów nie może dziać się wewnątrz callbacku rysującego ImGui (`draw_player_state_panel()`
+przyjmuje już gotową wartość `PlayerState`) — inaczej dostęp do pamięci/Lua trafiłby na wątek
+Present, nie na wątek główny gry, gdzie jedynie V1 (i teraz V2) uznaje taki dostęp za bezpieczny.
+**Status na 2026-12-22: zaimplementowane, 184/184 testów, 0 razy potwierdzone w prawdziwej grze.**
+Niezależna recenzja (2026-12-22) znalazła i spowodowała naprawę brakującego mechanizmu
+`begin_shutdown()`/`wait_for_quiescence()` w `tick_hook.cpp` (ten sam wzorzec, który `dx12_hook.cpp`
+już miał dla identycznego zagrożenia) — patrz `WORKLOG.md` po pełny opis rundy recenzji.

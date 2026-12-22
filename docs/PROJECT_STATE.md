@@ -3,7 +3,10 @@
 Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny obraz — nie historia
 (historia jest w `WORKLOG.md`).
 
-## Stage 2A (renderer D3D12 + overlay ImGui) — status: REAL-GAME TEST PASSED — Single Player (2026-12-22)
+## Stage 2A (renderer D3D12 + overlay ImGui) — status: ZAMKNIĘTY — REAL-GAME TEST PASSED (2026-12-22)
+
+**Stage 2A jest zakończony.** Nie otwieramy go ponownie bez wykazanej regresji (zgodnie z
+instrukcją użytkownika). Stage 2B (funkcje gameplayowe) trwa — patrz sekcja "Stage 2B" niżej.
 
 **Potwierdzone w prawdziwej grze (nie tylko testy jednostkowe) — cała lista poniżej potwierdzona
 wprost przez użytkownika po realnej sesji w KCD2 Single Player:**
@@ -23,12 +26,18 @@ Szczegóły audytu i rund recenzji: `WORKLOG.md`. Drobna niespójność diagnost
 nie naprawiana bez dowodu błędu) — patrz `KNOWN_ISSUES.md`, sekcja "Niespójność logu powrotu
 fokusu".
 
-**Pozostaje NIE potwierdzone / do przetestowania:**
+**Dodatkowo potwierdzone w prawdziwej grze (2026-12-22, drugi test użytkownika):** zmiana
+rozdzielczości i zmiana trybu wyświetlania przy aktywnym overlayu — **DZIAŁA**. To zamyka warunkowy
+problem Important z finałowego audytu Stage 2A (patrz sekcja niżej) — zgłoszone bez zastrzeżeń,
+bez crasha, bez artefaktów.
+
+**Pozostaje NIE potwierdzone / do przetestowania (nie blokuje zamknięcia Stage 2A — brak dowodu
+problemu, tylko brak jeszcze przeprowadzonego testu):**
 - Zachowanie przy Alt+Tab z otwartym menu (utrata/odzyskanie fokusu okna z zewnątrz procesu gry).
-- Zachowanie w trybie DXGI exclusive fullscreen (zabezpieczenie `is_exclusive_fullscreen()` nie
-  zostało jeszcze przetestowane w tym trybie — potwierdzona sesja była w oknie/borderless).
-- Zachowanie przy wielu swap chainach (np. po utracie urządzenia / zmianie rozdzielczości w trakcie
-  otwartego menu).
+- Zachowanie w trybie DXGI exclusive fullscreen w ścisłym sensie (potwierdzony test obejmował
+  zmianę trybu/rozdzielczości, ale nie exclusive fullscreen per se — jeśli KCD2 nie oferuje trybu
+  exclusive fullscreen od strony DXGI, to rozróżnienie może być czysto teoretyczne).
+- Konkretna ścieżka utraty urządzenia (device-lost) wymuszona przez grę w trakcie otwartego menu.
 
 ## Co jest zaimplementowane (moduł po module)
 
@@ -57,28 +66,26 @@ fokusu".
   od Win32 w ogóle.
 - `src/dll/attach_summary.*` — jednorazowy zrzut diagnostyczny przy podłączeniu, teksty stanu
   renderera rozróżnione (`Active`/`Error`/`NotImplemented`).
-- `src/features/registry.*` — Feature Registry, obecnie 105 pozycji, 0 zaimplementowanych (Stage 2A
-  to warstwa renderera/wejścia, nie funkcji gameplayowych — to jest oczekiwany stan, nie błąd).
+- `src/features/registry.*` — Feature Registry. Stan na koniec Stage 2A: 105 pozycji, 0
+  zaimplementowanych (warstwa renderera/wejścia, nie funkcji gameplayowych — oczekiwany stan, nie
+  błąd). **Stan po Stage 2B/pierwsza funkcja (2026-12-22): 106 pozycji, 1 `Tested`** — patrz sekcja
+  "Stage 2B" niżej.
 
-## Audyt finałowy Stage 2A (2026-12-22, niezależna recenzja — 0 Critical, 1 Important warunkowy)
+## Audyt finałowy Stage 2A (2026-12-22, niezależna recenzja — 0 Critical, 0 Important — ZAMKNIĘTY)
 
 Pełny audyt całej gałęzi Stage 2A (nie tylko diff ostatniej zmiany) po pierwszym udanym teście w
-grze. Wynik: **0 Critical**. **1 Important, warunkowy** — zmiana rozdzielczości/trybu wyświetlania
-(fullscreen↔okno, resize okna) z aktywnym overlayem jest **nieprzetestowana w grze** i ma dwa
-konkretne, zidentyfikowane w kodzie mechanizmy potencjalnej awarii:
-1. `ResizeBuffers1` (slot 39, `IDXGISwapChain3`) nie jest hookowany — jeśli KCD2 go używa zamiast
-   zwykłego `ResizeBuffers`, wywołanie gry zwróci `DXGI_ERROR_INVALID_CALL`, bo renderer wciąż
-   trzyma referencje do starych back bufferów, o których gra nie wie.
-2. `Dx12Renderer::is_exclusive_fullscreen()` dereferencjonuje surowy wskaźnik `current_swap_chain_`
-   bez śledzenia cyklu życia (brak `AddRef`/hooka `Release`) — teoretyczne ryzyko use-after-free,
-   jeśli gra zniszczy i odtworzy swap chain (np. zmiana trybu w opcjach) dokładnie w momencie
-   naciśnięcia INSERT.
+grze. Wynik: **0 Critical**. Pierwotnie **1 Important warunkowy** — zmiana rozdzielczości/trybu
+wyświetlania z aktywnym overlayem, z dwoma konkretnymi, zidentyfikowanymi w kodzie mechanizmami
+potencjalnej awarii (`ResizeBuffers1` niehookowany; `is_exclusive_fullscreen()` surowy wskaźnik bez
+śledzenia cyklu życia) — **zamknięty 2026-12-22**, użytkownik potwierdził w prawdziwej grze, że
+zmiana rozdzielczości i trybu wyświetlania przy aktywnym overlayu działa bez crasha/artefaktów,
+zgodnie z rekomendowanym przez audyt testem ("nie zgaduj, przetestuj" — test przeszedł, więc hook
+`ResizeBuffers1` i zabezpieczenie cyklu życia w `is_exclusive_fullscreen()` pozostają
+niezaimplementowane; brak dowodu problemu).
 
-**Rekomendacja audytu (nie wykonana bez dowodu — zgodnie z zasadą "nie zgaduj, przetestuj"):** jeden
-test w grze: zmiana rozdzielczości, przełączenie fullscreen/okno, zmiana rozmiaru okna przy
-aktywnym overlayu (raz z zamkniętym, raz z otwartym menu). Jeśli przejdzie bez crasha/artefaktów —
-ryzyko spada do Minor i nie blokuje zamknięcia Stage 2A. Jeśli nie przejdzie — dopiero wtedy hook
-`ResizeBuffers1` i/lub zabezpieczenie cyklu życia w `is_exclusive_fullscreen()` są uzasadnione.
+**Nadal otwarte, ale jako Minor/niezbadane, NIE jako warunek zamknięcia Stage 2A** (Stage 2A jest
+zamknięty — te pozycje to materiał dla ewentualnej przyszłej sesji, jeśli pojawi się dowód
+problemu): Alt+Tab z otwartym menu; wymuszona przez grę utrata urządzenia w trakcie otwartego menu.
 Pełna lista znalezisk Minor: `KNOWN_ISSUES.md`.
 
 **4 poprawki Minor zaimplementowane i niezależnie zrecenzowane (2026-12-22) — werdykt recenzenta:
@@ -99,12 +106,11 @@ Build po poprawkach: czysty `rm -rf build`, 46/46, **162/162 testów**, `check_d
 
 ## Co NIE jest jeszcze zrobione
 
-- Stage 2B (funkcje gameplayowe) — **nie rozpoczęte, celowo** (wielokrotnie powtarzana instrukcja
-  użytkownika: najpierw dokończyć i zweryfikować Stage 2A). Feature Registry ma 105 pozycji, **0
-  zaimplementowanych i przetestowanych funkcji gameplay** — to nie jest gotowa funkcjonalność
-  trenera, tylko lista planowana.
-- Alt+Tab, exclusive fullscreen, wielokrotne swap chainy — patrz lista wyżej, nie testowane jeszcze
-  w realnej grze.
+- Stage 2B (funkcje gameplayowe) poza pierwszą funkcją — **104 z 106 pozycji rejestru nadal
+  `NotImplemented`/`Unavailable`**, patrz sekcja "Stage 2B" niżej dla stanu pierwszej funkcji i
+  proponowanej kolejnej partii.
+- Alt+Tab, wymuszona utrata urządzenia w trakcie otwartego menu — patrz lista wyżej, nie testowane
+  jeszcze w realnej grze (nie blokuje niczego — brak dowodu problemu).
 
 ## Gotowość do Stage 2B (raport, BEZ implementacji — zgodnie z zadaniem użytkownika)
 
@@ -148,17 +154,101 @@ jednostronnie):** każda nowa funkcja gameplay wymaga: (a) testu jednostkowego l
 realnej gry, (b) potwierdzenia w prawdziwej grze przed oznaczeniem jako "działająca", (c) wpisu w
 `KNOWN_ISSUES.md`, jeśli test w grze się nie powiedzie, zamiast cichego porzucenia.
 
-## Infrastruktura testowa (stan na 2026-12-22)
+## Stage 2B — pierwsza funkcja: Player State Panel (Single Player), status: zaimplementowana i
+przetestowana jednostkowo, **NIE potwierdzona w prawdziwej grze**
 
-162 testy natywne (`tests/native/`, `kt_v2_native_tests.exe`), `check_distribution.sh` zawsze
-musi przejść. Trzy niezależne czyste buildy tej samej gałęzi są standardem przy każdej rundzie
-(implementator → niezależny recenzent → kontroler) — nie ufać liczbie testów podanej przez kogoś
-innego bez własnego przebiegu.
+**Wybór i uzasadnienie.** Spośród 105 zaplanowanych pozycji rejestru żadna nie czyta i nie
+wyświetla aktualnego stanu gracza (V1 ma wyłącznie akcje/settery jak `DealDamage`/`SetStatLevel`,
+nie gettery) — panel stanu gracza to nowa pozycja (`player.state_panel`), zgodnie z preferencją
+użytkownika z zadania Stage 2B. Odczyt idzie przez Lua silnika gry (`player.soul:GetState('health'
+/'stamina')`), **nie** przez surowy offset pamięci — dokładnie ten sam mechanizm mostka
+skryptowego, co V1 (`CScriptSystem::ExecuteBuffer` + kanał zwrotny przez cvar `kt_out`), tyle że w
+V2 nigdy wcześniej niezaimplementowany.
 
-## Hashe SHA256 aktualnego builda (2026-12-22, czysty build kontrolera po 4 poprawkach Minor +
-korektach z recenzji)
+**Status dowodowy `GetState` — jawna hipoteza, nie potwierdzony fakt.** `soul:SetState` ma
+niezależne, zewnętrzne (spoza V1) potwierdzenie składni dla KCD2 (publiczna strona kodów do
+konsoli gry: `#player.soul:SetState('state', level)`). `soul:GetState` (ścieżka odczytu, której
+ta funkcja faktycznie używa) **nie ma** takiego niezależnego potwierdzenia — występuje wyłącznie w
+kodzie V1 (nigdy niepotwierdzonym w realnej grze, `KCD2Trainer-SP/CLAUDE.md`) i w oficjalnej
+dokumentacji Warhorse (`https://warhorse.nexusmods.com/diff.html`), która jest treściowo pusta
+(sama zapowiedź, bez listingu funkcji). Dlatego: kod Lua jest maksymalnie defensywny (`pcall` wokół
+każdego wywołania `GetState`, sprawdzenie typu `player`/`player.soul`/`player.id` przed użyciem,
+`tonumber()` na wyniku), a każda porażka (brak gracza, `pcall` się nie powiódł, odpowiedź
+niepoprawnej postaci, NaN/Infinity) kończy się stanem "Unavailable" z konkretnym powodem — nigdy
+wymyśloną liczbą. To spełnia wymóg zadania: nie zakładać istnienia nieudokumentowanego API jako
+faktu, ale też nie porzucać go jako "wymyślonego", skoro pochodzi z realnego, działającego kodu V1,
+tylko dotąd niepotwierdzonego.
+
+**Architektura / przepływ danych (nowe moduły):**
+- `src/engine/game_engine.*` (`GameEngine`) — odnajduje `WHGame.dll`/`gEnv`/vtable silnika
+  (ponowne użycie istniejących `find_engine_vtables()`/`vote_genv()`/`validate_genv()`/
+  `scan_genv_structural()` z `genv.cpp` — zero duplikacji logiki wykrywania), implementuje
+  `IScriptChannel` (`exec_lua`/`ensure_out_cvar`/`read_out`/`write_out`) — bezpośredni port
+  warstwy silnikowej V1-owej klasy `Game` (`KCD2Trainer-SP/src/trainer/core/game.cpp`).
+- `src/engine/tick_hook.*` + `tick_trampoline.S` — detour na slocie vtable
+  `CharacterManager::Update` (slot z `kcd2_layout.hpp`), trampolina asemblerowa x86-64
+  (GAS/Intel, dyrektywy SEH) wołająca zarejestrowany callback raz na klatkę na realnym wątku
+  głównym gry — jedynym wątku, na którym V1 bezpiecznie woła Lua/dostęp do encji
+  (`KCD2Trainer-SP/CLAUDE.md`). Port **tylko trybu vtable-slot** z V1-owego `hook.cpp` — fallback
+  `WindowMessage` (słabszy, mógłby nie działać na realnym wątku silnika) **celowo nieportowany w
+  tym pierwszym wycinku**, patrz `KNOWN_ISSUES.md`. Ma teraz komplet `begin_shutdown()`/
+  `wait_for_quiescence()`/`remove()` (dodane po niezależnej recenzji, patrz niżej) — tej samej
+  postaci co `dx12_hook.cpp`.
+- `src/engine/player_state.*` — czysta logika: budowa zapytania Lua (`build_player_state_query()`)
+  i parsowanie odpowiedzi (`parse_player_state_reply()`) — żadnego dostępu do procesu/silnika,
+  w pełni testowalne.
+- `src/engine/player_state_poll.*` (`PlayerStatePoller`) — odpytuje `IScriptChannel` z throttlingiem
+  (domyślnie co 0.5s), wynik trzyma w cache'u chronionym mutexem; `poll_if_due()` wołane wyłącznie
+  z wątku głównego gry (przez `tick_hook`), `snapshot()` może być wołane z dowolnego wątku.
+- `src/data/data_source.hpp` — `IDataSource` ma nową metodę `get_player_state()` (domyślnie
+  "brak implementacji"); `SinglePlayerDataSource` czyta z `PlayerStatePoller::snapshot()`.
+- `src/render/player_state_panel.*` — czysta funkcja rysująca ImGui, przyjmuje gotową wartość
+  `PlayerState` — **żadnego dostępu do pamięci gry/silnika wewnątrz callbacku ImGui** (zasada
+  z zadania Stage 2B). `Dx12Renderer::draw_frame()` pobiera wartość z `IDataSource` PRZED
+  wywołaniem funkcji rysującej, pod już istniejącym `state_mutex_` (bez nowego/dodatkowego locka).
+- `src/features/feature.hpp` — nowy stan `FeatureStatus::RealGameVerified` (5-stanowy model z
+  zadania Stage 2B: Planned/Implemented/Tested/RealGameVerified/Unavailable) — **nieużywany
+  jeszcze nigdzie** poza definicją enuma; `player.state_panel` ma status `Tested`, nie
+  `RealGameVerified`.
+
+**Status realnej implementacji:** zaimplementowane end-to-end (silnik → hook → dane → render),
+**0 razy uruchomione/potwierdzone w prawdziwej grze.** Dokładna procedura testu manualnego:
+`docs/MANUAL_SMOKE_TEST_STAGE2B.md` (status: procedura, NIE uruchomiona).
+
+**Niezależna recenzja (2026-12-22, przed commitem):** 0 Critical, 2 Important, kilka Minor —
+**wszystkie naprawione przed commitem:**
+1. (Important) `tick_hook.cpp` nie miał odpowiednika `dx12_hook.cpp`'s `begin_shutdown()`/
+   `wait_for_quiescence()` — ryzyko (dziś nieosiągalne, bo nic jeszcze nie woła `FreeLibrary` na
+   tym DLL) crasha gry, gdyby DLL został odładowany w trakcie wywołania na wątku głównym gry.
+   Naprawione: identyczna para funkcji co w `dx12_hook.*`, wołana w tej samej kolejności w
+   `UnloadTrainerHooksOnly()`, z testem współbieżności (wątek blokujący + `wait_for_quiescence`
+   z krótkim timeoutem, potem zwolnienie i sukces).
+2. (Important) Nowy kod cytował `docs/DECISIONS.md`/`docs/KNOWN_ISSUES.md`/`docs/PROJECT_STATE.md`
+   jako uzasadnienie decyzji, których te pliki jeszcze nie zawierały. Naprawione: ta sekcja +
+   odpowiednie wpisy w `DECISIONS.md`/`KNOWN_ISSUES.md`/`WORKLOG.md` (patrz tam).
+3. (Minor) `parse_strict_double()` akceptował `"nan"`/`"inf"` jako "poprawną" liczbę (realne
+   zachowanie `strtod`) — naprawione (`std::isfinite()`), z testem.
+4. (Minor) `Dx12Renderer::set_player_state_source()` nie miał żadnego testu — dodany
+   `player_state_source_for_test()` + test round-trip (sama integracja wewnątrz `draw_frame()`
+   pozostaje poza zasięgiem testów hosta — ta sama, wcześniej istniejąca granica co każde inne
+   realne wywołanie GPU w tej klasie, `FakeDx12Renderer::draw_frame()` jest no-opem).
+
+**Build po poprawkach z recenzji:** czysty `rm -rf build`, pełna regresja, `check_distribution:
+OK` — dokładne liczby i finalne SHA256 w sekcjach niżej.
+
+## Infrastruktura testowa (stan na 2026-12-22, po Stage 2B/pierwszej funkcji)
+
+188 testów natywnych (`tests/native/`, `kt_v2_native_tests.exe`) — 162 ze stanu Stage 2A + 26
+nowych ze Stage 2B (22 z pierwszej implementacji + 4 dodane po niezależnej recenzji: 2 testy
+współbieżności `wait_for_quiescence`, 1 test NaN/Infinity, 1 test `set_player_state_source`).
+`check_distribution.sh` zawsze musi przejść. Czysty build kontrolera (`rm -rf build`) jest
+standardem przed każdym commitem — nie ufać liczbie testów podanej przez kogoś innego bez
+własnego przebiegu.
+
+## Hashe SHA256 aktualnego builda (2026-12-22, czysty build kontrolera po Stage 2B + poprawkach
+z niezależnej recenzji — 188/188 testów, `check_distribution: OK`)
 
 ```
-KCD2Trainer-V2.exe: d3614a39037908a1e8a7546b7d848dfefb119bbd8248b474767ddc260e77d1a8
-KCD2Trainer-V2.dll: f7b2fa8737a2b06b939e2fdd6db5595b401242a29108d0668847b631fe35a7e8
+KCD2Trainer-V2.exe: d59bee27d9fe15925b90ef2d8f8db8c22d0536b86f842a3224b9dcc763b8e7cd
+KCD2Trainer-V2.dll: 5ba40ee1f100dde7deff4ff3b58e2d24dc3938d38bd3962d1199bae9d6605dc8
 ```
