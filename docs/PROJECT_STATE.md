@@ -334,6 +334,22 @@ się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie u�
 - **Nie sprawdzone:** serwer 0.54.0, nadanie prawdziwemu graczowi. Procedura:
   `docs/MANUAL_SMOKE_TEST_STAGE5_GRANT.md`.
 
+## Stage 5, runda 2 — okno Item Giver — status: ZAIMPLEMENTOWANE, testy na mockach, NIE uruchomione na serwerze ani w grze (2026-12-22)
+
+- **Item Giver** (osobne okno, „Open in Item Giver” w szczegółach przedmiotu):
+  - dane przedmiotu: nazwy PL/EN, internal name, ID/GUID, kategoria, źródło, waga (bez ikon);
+  - Amount, Health/Condition, Quality;
+  - Add to Inventory, Add Multiple (zaznaczone, maks. 50, po kolei), Repeat Last Grant; każda akcja
+    z potwierdzeniem;
+  - kopiowanie definicji i parametrów nadania (opisane, czym są i czym nie są);
+  - wynik, historia i raport partii.
+- **Nowe stany i kody:** `NotDelivered` (nigdy nie połączono), timeout i utrata połączenia jako
+  `Unknown`, `link_expired`. Potwierdzenie tylko przy przyroście dokładnie o zleconą ilość.
+- **Companion 2.1.0 / kt_grant 1.1.0:** `kt_settings.lua`, wygasanie linków, `/kt_unlink`, waga
+  w odpowiedzi.
+- **Acceptance:** Jaspis ×5 (`e0db7ff2-cde0-455f-9af8-ce4f39055196`) przechodzi tylko na mockach.
+  Prawdziwy test po wdrożeniu dodatku na serwerze: `docs/MANUAL_SMOKE_TEST_STAGE5_GRANT.md`.
+
 ## Infrastruktura testowa (stan na 2026-12-22, po Stage 2B MP)
 
 - 251 testów natywnych i 36 sprawdzeń Lua (`tests/lua/test_kt_vitals.lua`, wymaga Lua 5.4;

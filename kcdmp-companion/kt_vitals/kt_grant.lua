@@ -20,7 +20,7 @@
 -- request_id makes a grant idempotent: the same id from the same player answers the first result
 -- again (replayed=true) and never gives twice - a trainer that lost the reply can safely re-send.
 
-local G = { VERSION = "1.0.0", GRANT_PATH = "/kt/v1/grant", CAPS_PATH = "/kt/v1/capabilities" }
+local G = { VERSION = "1.1.0", GRANT_PATH = "/kt/v1/grant", CAPS_PATH = "/kt/v1/capabilities" }
 
 G.REQUIRED_API = { "GivePlayerItem", "GetPlayerInventory", "GetItemInfo", "IsPlayerAdmin", "IsPlayerInWorld",
                    "GetPlayerName", "SendClientMessage", "JsonDecode", "Log" }
@@ -65,7 +65,7 @@ function G.settings(cfg, log)
     end
   end
   local function num(key, lo, hi)
-    local n = tonumber(s[key])
+    local n = type(s[key]) == "number" and s[key] == s[key] and s[key] or nil
     if not n then
       if log then log("[kt_grant] " .. key .. "=" .. tostring(s[key]) .. " is not a number - using " .. tostring(G.DEFAULTS[key])) end
       n = G.DEFAULTS[key]
@@ -178,22 +178,24 @@ function G.attach(core, api, cfg, memory)
   end
 
   function self.grant(ctx)
-    local code, message = disabled_reason()
-    if code then return refuse(503, code, message) end
     local ok, req = pcall(api.JsonDecode, ctx.body)
-    if not ok or type(req) ~= "table" or req.v ~= 1 then return refuse(400, "bad_request", "not a v1 grant request") end
-    local rid = req.request_id
-    if type(rid) ~= "string" or not rid:match("^%x+$") or #rid < 16 or #rid > 32 then
-      return refuse(400, "bad_request_id", "request_id must be 16-32 hex characters")
-    end
-    local key = core.identity(ctx.link) .. "|" .. rid:lower()
-    local cached = self.cache[key]
+    local v1 = ok and type(req) == "table" and req.v == 1
+    local rid = v1 and req.request_id or nil
+    local rid_ok = type(rid) == "string" and rid:match("^%x+$") ~= nil and #rid >= 16 and #rid <= 32
+    local key = rid_ok and (core.identity(ctx.link) .. "|" .. rid:lower()) or nil
+    -- A finished request answers with its own outcome FIRST - also when grants were switched off in
+    -- the meantime, so a trainer that lost the reply never reads "refused" for an item it was given.
+    local cached = key and self.cache[key]
     if cached then
       local v = {}
       for k, x in pairs(cached.value) do v[k] = x end
       v.replayed = true
       return cached.status, v
     end
+    local code, message = disabled_reason()
+    if code then return refuse(503, code, message) end
+    if not v1 then return refuse(400, "bad_request", "not a v1 grant request") end
+    if not rid_ok then return refuse(400, "bad_request_id", "request_id must be 16-32 hex characters") end
     local pid = ctx.pid
     local function final(status, value)  -- definitive outcomes are cached for replays
       self.cache[key] = { at = ctx.now, status = status, value = value }
@@ -268,7 +270,7 @@ function G.attach(core, api, cfg, memory)
     -- error while building it can never make a retry of this request_id give a second time.
     local built, value = pcall(function()
       local after = count_of(pid, class)
-      local confirmed = before ~= nil and after ~= nil and after - before >= amount
+      local confirmed = before ~= nil and after ~= nil and after - before == amount
       local name = type(info) == "table" and info.name or nil
       local display = type(info) == "table" and info.display or nil
       local shown = (display and display ~= "") and display or name or class
@@ -288,6 +290,7 @@ function G.attach(core, api, cfg, memory)
         message = confirmed and "added and confirmed by the server's inventory records"
                             or "the server ordered the gift but its inventory records do not show it - check your inventory",
         request_id = rid, item = item, class = class, name = name, display = display, category = category,
+        weight = type(info) == "table" and tonumber(info.weight) or nil,  -- the catalogue's unit weight
         amount = amount, quality = quality, health = health, character = character, confirmed = confirmed,
         before = before, after = after, replayed = false,
       }

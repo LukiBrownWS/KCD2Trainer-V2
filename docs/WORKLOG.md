@@ -469,3 +469,32 @@ KCD2Trainer-V2.exe: 6f2d13557f7550aab67e7b7477c6fc6a9fba2d3d00272560df92f52fa3d2
 KCD2Trainer-V2.dll: 2a36e612a011e1c6865f51b3ab5a22fb0e5706be4f0bdf351c1222c621f762f0
 kcdmp-companion-kt_vitals-2.0.0.zip: a3c7981b25456ba6896ac8f16f3a0b2cd9317f9a1124a233d0ac799f4369474b
 ```
+
+## 2026-12-22 — Stage 5 (runda 2): okno Item Giver, partie, konfiguracja operatora
+
+**Zaimplementowane:**
+- okno „Item Giver”; Add Multiple (kolejka, raport, „Cancel remaining”); Repeat Last Grant;
+- `items/item_grant_form`; stan `NotDelivered`; dokładny przyrost jako warunek potwierdzenia;
+- companion 2.1.0 / kt_grant 1.1.0: `kt_settings.lua`, wygasanie linków, `/kt_unlink`, README
+  z instalacją 0.54.x i rollbackiem, test Jaspis ×5.
+
+**Jaspis z danych gry:** `bsmt_jaspis`, `e0db7ff2-cde0-455f-9af8-ce4f39055196`, CraftingMaterial,
+waga 0,55.
+
+**Recenzja:** 1 Critical (odmowa po zgubionej odpowiedzi czytana jako „nic nie dodano”), 4 Important,
+6 Minor. Naprawione, ponowna recenzja zatwierdziła; 3 nowe Minor też naprawione.
+
+**Weryfikacja:**
+- czysty build w `build-stage5-final`: 343 testy natywne, 36 + 100 Lua (mock API),
+  `check_distribution: OK`;
+- prawdziwy `KcdMp.Server` 0.52 (bez gracza): finalny pakiet się ładuje, `grants ON`, usługa C++
+  dostaje `Refused not_linked`.
+
+**Nie sprawdzone:** serwer 0.54.x, prawdziwy gracz, Jaspis ×5 w grze, nowe okno w grze.
+
+SHA256 (runda 2):
+```
+KCD2Trainer-V2.exe: 4cdd96b2d85f2d3144581cf4c1c198acd996b775b616761b401466022e18261d
+KCD2Trainer-V2.dll: db3b8284e36bb6333d984f30c757471966a4df60f164062fef9269dd7e36f9e4
+kcdmp-companion-kt_vitals-2.1.0.zip: 5644b15cb38fb2c5aa8581afdfd51a9999c81cb6018ac452611e58acddb1883f
+```

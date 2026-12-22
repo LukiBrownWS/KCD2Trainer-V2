@@ -2,10 +2,12 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 
 #include "items/item_details.hpp"
+#include "items/item_grant_form.hpp"
 
 namespace kt::render {
 namespace {
@@ -29,6 +31,7 @@ void ItemBrowserPanel::draw() {
     ImGui::SetNextWindowSize(ImVec2(1080, 660), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("KCD2Trainer-V2 - Item Browser")) {
         ImGui::End();
+        if (giver_open_ && model_.data()) draw_giver();  // a collapsed browser does not hide the giver
         return;
     }
     model_.refresh();
@@ -63,6 +66,7 @@ void ItemBrowserPanel::draw() {
     ImGui::EndChild();
     draw_export_bar();
     ImGui::End();
+    if (giver_open_) draw_giver();  // its own window (Stage 5)
 }
 
 void ItemBrowserPanel::draw_filters() {
@@ -168,7 +172,7 @@ void ItemBrowserPanel::draw_details() {
         copy_feedback_ = "JSON copied";
     }
     if (!copy_feedback_.empty()) ImGui::TextDisabled("%s", copy_feedback_.c_str());
-    draw_grant(*r);
+    if (ImGui::Button("Open in Item Giver")) giver_open_ = true;
     ImGui::Separator();
     if (ImGui::BeginTable("details", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -189,21 +193,79 @@ void ItemBrowserPanel::draw_details() {
     }
 }
 
-void ItemBrowserPanel::draw_grant(const ItemRecord& r) {
-    ImGui::SeparatorText("Add to inventory");
+void ItemBrowserPanel::draw_giver() {
+    ImGui::SetNextWindowPos(ImVec2(1180, 80), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(520, 640), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("KCD2Trainer-V2 - Item Giver", &giver_open_)) {
+        ImGui::End();
+        return;
+    }
+    const ItemRecord* sel = model_.selected_record();
+    const Language lang = model_.query().language;
     IItemGrantService* svc = grant_.load();
+
+    // ---- the selected item (local data; nothing here comes from the server) ----
+    ImGui::SeparatorText("Item");
+    if (!sel) {
+        ImGui::TextDisabled("Pick an item in the Item Browser.");
+    } else if (ImGui::BeginTable("giver_item", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+        auto row = [](const char* k, const std::string& v, bool known = true) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextColored(kGrey, "%s", k);
+            ImGui::TableSetColumnIndex(1);
+            if (known) ImGui::TextWrapped("%s", v.c_str());
+            else ImGui::TextColored(kOrange, "%s", v.c_str());
+        };
+        row("Icon", "(item icons are not shown in this build)", false);
+        row("Name (PL)", sel->name_pl.empty() ? "(not in the localization data)" : sel->name_pl, !sel->name_pl.empty());
+        row("Name (EN)", sel->name_en.empty() ? "(not in the localization data)" : sel->name_en, !sel->name_en.empty());
+        row("Internal name", sel->internal_name.empty() ? "(not in the item data)" : sel->internal_name,
+            !sel->internal_name.empty());
+        row("ID", sel->id);
+        row("GUID", is_class_guid(sel->id) ? "yes - this ID is the item's class GUID"
+                                           : "no - this ID is not a GUID; the server will refuse it",
+            is_class_guid(sel->id));
+        row("Category", std::string(to_string(sel->category)) + (sel->type_label.empty() ? "" : " / " + sel->type_label));
+        row("Source", sel->from_mod ? "mod (" + sel->origin + ")" : (sel->dev ? "game (developer/test table)" : "game"));
+        row("Unit weight", sel->weight ? fmt_num(sel->weight) : std::string("(not in the item data)"), sel->weight.has_value());
+        ImGui::EndTable();
+    }
+
+    // ---- copy: four different meanings, said plainly ----
+    if (sel) {
+        if (ImGui::SmallButton("Copy definition")) {
+            ImGui::SetClipboardText(model_.copy_text(CopyKind::Xml).c_str());
+            giver_feedback_ = "definition copied (text, not an item)";
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", describe_copy_kind(CopyMode::Definition).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Copy grant parameters")) {
+            ImGui::SetClipboardText(grant_parameters_text(make_grant_request(*sel, grant_form(), lang)).c_str());
+            giver_feedback_ = "grant parameters copied (class, amount, quality, condition)";
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", describe_copy_kind(CopyMode::GrantParameters).c_str());
+        if (!giver_feedback_.empty()) ImGui::TextDisabled("%s", giver_feedback_.c_str());
+        ImGui::TextDisabled("%s", describe_copy_kind(CopyMode::FullInstance).c_str());
+    }
+
+    // ---- server side ----
+    ImGui::SeparatorText("Add to inventory (KCD:MP server)");
     if (!svc) {
         ImGui::TextWrapped("Available in KCD:MP sessions on a server whose operator runs the kt_vitals companion "
                            "with kt_grant enabled. Single Player: not available in this build.");
+        ImGui::End();
         return;
     }
     const GrantServiceView v = svc->view();
     if (!v.available) {
         ImGui::TextColored(kOrange, "Unavailable");
         ImGui::TextWrapped("%s", v.unavailable_reason.c_str());
+        ImGui::End();
         return;
     }
-    // what the server allows (read from the companion, refreshed every 30 s)
     if (!v.caps.known) {
         ImGui::TextColored(kOrange, "Server rules unknown");
         ImGui::TextWrapped("%s", v.caps_error.empty() ? "asking the server..." : v.caps_error.c_str());
@@ -218,44 +280,56 @@ void ItemBrowserPanel::draw_grant(const ItemRecord& r) {
     }
     if (ImGui::SmallButton("Refresh server rules")) svc->refresh_capabilities();
 
+    // parameters
     const int max_amount = v.caps.known && v.caps.max_amount > 0 ? v.caps.max_amount : kGrantAbsoluteMaxAmount;
     ImGui::SetNextItemWidth(120);
     ImGui::InputInt("Amount", &grant_amount_);
     if (grant_amount_ < 1) grant_amount_ = 1;
     if (grant_amount_ > max_amount) grant_amount_ = max_amount;
-    const bool quality_ok = !v.caps.known || v.caps.quality;
-    const bool health_ok = !v.caps.known || v.caps.health;
-    ImGui::BeginDisabled(!quality_ok);
-    ImGui::SetNextItemWidth(160);
+    quality_ok_ = !v.caps.known || v.caps.quality;
+    health_ok_ = !v.caps.known || v.caps.health;
+    ImGui::BeginDisabled(!quality_ok_);
+    ImGui::SetNextItemWidth(170);
     const char* qualities[] = {"Quality: item's own", "Quality: I", "Quality: II", "Quality: III", "Quality: IV"};
     ImGui::Combo("##grant_quality", &grant_quality_, qualities, 5);
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!health_ok);
-    ImGui::Checkbox("Condition", &grant_set_health_);
+    ImGui::BeginDisabled(!health_ok_);
+    ImGui::Checkbox("Health / condition", &grant_set_health_);
     ImGui::SameLine();
     ImGui::BeginDisabled(!grant_set_health_);
-    ImGui::SetNextItemWidth(120);
+    ImGui::SetNextItemWidth(140);
     ImGui::SliderInt("##grant_health", &grant_health_, 0, 100, "%d%%");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
-    if (r.quest) ImGui::TextColored(kOrange, "Quest item: adding it may confuse the quest that tracks it.");
-    if (r.dev) ImGui::TextColored(kOrange, "Developer/test table item: the server may not know it.");
+    if (sel && sel->quest) ImGui::TextColored(kOrange, "Quest item: adding it may confuse the quest that tracks it.");
+    if (sel && sel->dev) ImGui::TextColored(kOrange, "Developer/test table item: the server may not know it.");
 
     const bool blocked = v.busy || (v.caps.known && !v.caps.enabled);
-    ImGui::BeginDisabled(blocked);
-    if (ImGui::Button("Add to inventory")) {
-        ItemGrantRequest req;
-        req.item_id = r.id;
-        req.item_name = r.display_name(model_.query().language);
-        req.amount = grant_amount_;
-        if (quality_ok && grant_quality_ > 0) req.quality = grant_quality_;
-        if (health_ok && grant_set_health_) req.health = grant_health_;
-        grant_error_ = validate_grant_request(req, v.caps);
-        if (grant_error_.empty()) {
-            grant_pending_ = req;
-            ImGui::OpenPopup("Confirm: add to inventory");
-        }
+    const std::size_t checked = model_.checked_count();
+    ImGui::BeginDisabled(blocked || !sel);
+    if (ImGui::Button("Add to Inventory") && sel) {
+        grant_pending_ = make_grant_request(*sel, grant_form(), lang);
+        grant_error_ = validate_grant_request(grant_pending_, v.caps);
+        if (grant_error_.empty()) ImGui::OpenPopup("Confirm: add to inventory");
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(blocked || checked == 0);
+    char multi[64];
+    std::snprintf(multi, sizeof(multi), "Add Multiple (%zu checked)", checked);
+    if (ImGui::Button(multi) && model_.data()) {
+        std::vector<std::string> missing;
+        grant_batch_ = make_grant_batch(model_.data()->db, model_.checked_ids(), grant_form(), lang, missing);
+        grant_error_ = missing.empty() ? std::string() : std::to_string(missing.size()) + " checked id(s) no longer exist - skipped";
+        if (!grant_batch_.empty()) ImGui::OpenPopup("Confirm: add multiple");
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(blocked || !v.last_request);
+    if (ImGui::Button("Repeat Last Grant") && v.last_request) {
+        grant_pending_ = *v.last_request;
+        grant_error_ = validate_grant_request(grant_pending_, v.caps);
+        if (grant_error_.empty()) ImGui::OpenPopup("Confirm: repeat last grant");
     }
     ImGui::EndDisabled();
     if (!grant_error_.empty()) ImGui::TextColored(kOrange, "%s", grant_error_.c_str());
@@ -270,22 +344,79 @@ void ItemBrowserPanel::draw_grant(const ItemRecord& r) {
         if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+    if (ImGui::BeginPopupModal("Confirm: repeat last grant", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("This is a NEW grant: the server adds the item(s) AGAIN.");
+        ImGui::TextUnformatted(grant_confirmation_text(grant_pending_, v.character).c_str());
+        if (ImGui::Button("Add again")) {
+            grant_error_ = svc->submit(grant_pending_);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (ImGui::BeginPopupModal("Confirm: add multiple", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        // what is shown is what will be sent: the stored requests, not the live form
+        const ItemGrantRequest& first = grant_batch_.front();
+        ImGui::Text("Add %zu different item(s) one after another, each %dx%s%s?", grant_batch_.size(), first.amount,
+                    first.quality ? ", chosen quality" : "", first.health ? ", chosen condition" : "");
+        std::size_t quest = 0, dev = 0;
+        if (model_.data())
+            for (const auto& q : grant_batch_)
+                if (const ItemRecord* rec = model_.data()->db.find(q.item_id)) {
+                    quest += rec->quest ? 1 : 0;
+                    dev += rec->dev ? 1 : 0;
+                }
+        if (quest) ImGui::TextColored(kOrange, "%zu quest item(s): adding them may confuse their quests.", quest);
+        if (dev) ImGui::TextColored(kOrange, "%zu developer/test item(s): the server may not know them.", dev);
+        ImGui::TextDisabled("The server's per-minute limit applies; the batch waits for it. It can be cancelled.");
+        const std::size_t shown = std::min<std::size_t>(grant_batch_.size(), 12);
+        for (std::size_t i = 0; i < shown; ++i) ImGui::BulletText("%s", grant_batch_[i].item_name.c_str());
+        if (grant_batch_.size() > shown) ImGui::TextDisabled("... and %zu more", grant_batch_.size() - shown);
+        if (ImGui::Button("Add all")) {
+            grant_error_ = svc->submit_batch(grant_batch_);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 
+    // ---- results: only what the server reported ----
+    ImGui::SeparatorText("Result");
     const GrantResult& g = v.current;
-    if (g.state != GrantState::Idle) {
-        const ImVec4 colour = (g.state == GrantState::Granted)                                          ? ImVec4(0.4f, 1.0f, 0.4f, 1.0f)
-                              : (g.state == GrantState::Refused || g.state == GrantState::GrantedUnconfirmed) ? kOrange
-                              : (g.state == GrantState::Unknown)                                         ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f)
-                                                                                                         : ImVec4(0.8f, 0.8f, 0.8f, 1.0f);
+    if (g.state == GrantState::Idle) {
+        ImGui::TextDisabled("No grant yet in this session.");
+    } else {
+        const ImVec4 colour = (g.state == GrantState::Granted) ? ImVec4(0.4f, 1.0f, 0.4f, 1.0f)
+                              : (g.state == GrantState::Refused || g.state == GrantState::GrantedUnconfirmed ||
+                                 g.state == GrantState::NotDelivered)
+                                  ? kOrange
+                              : (g.state == GrantState::Unknown) ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f)
+                                                                 : ImVec4(0.8f, 0.8f, 0.8f, 1.0f);
         ImGui::PushStyleColor(ImGuiCol_Text, colour);
         ImGui::TextWrapped("%s", describe_grant_result(g).c_str());
         ImGui::PopStyleColor();
-        if (g.code == "not_linked") ImGui::TextWrapped("Link command: /kt_link %s", v.link_code.c_str());
+        if (g.code == "not_linked" || g.code == "link_expired")
+            ImGui::TextWrapped("Link command: /kt_link %s", v.link_code.c_str());
+    }
+    if (v.batch.total > 1) {
+        ImGui::TextWrapped("%s", describe_batch(v.batch).c_str());
+        if (v.busy && ImGui::SmallButton("Cancel remaining")) svc->cancel_remaining();
     }
     if (!v.history.empty() && ImGui::TreeNode("grant_history", "Recent grants (%zu)", v.history.size())) {
         for (const auto& h : v.history) ImGui::BulletText("%s", describe_grant_result(h).c_str());
         ImGui::TreePop();
     }
+    ImGui::End();
+}
+
+items::GrantForm ItemBrowserPanel::grant_form() const {
+    GrantForm f;
+    f.amount = grant_amount_;
+    if (quality_ok_ && grant_quality_ > 0) f.quality = grant_quality_;
+    if (health_ok_ && grant_set_health_) f.health = grant_health_;
+    return f;
 }
 
 void ItemBrowserPanel::draw_export_bar() {

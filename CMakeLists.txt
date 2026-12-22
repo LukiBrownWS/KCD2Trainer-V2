@@ -54,6 +54,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/items/item_repository.cpp
   src/items/item_sources.cpp
   src/items/item_browser_model.cpp
+  src/items/item_grant_form.cpp
 )
 if(WIN32)
   list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp src/loader/loader_paths.cpp

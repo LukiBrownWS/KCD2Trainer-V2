@@ -1,6 +1,7 @@
 #include "data/mp_item_grant.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 
@@ -41,6 +42,18 @@ std::optional<int> opt_int(const JsonValue& v, const char* key) {
     return static_cast<int>(m->number);
 }
 
+std::string num2(double v) {  // locale-independent, at most 2 decimals ("2.75", "0.55", "3")
+    char buf[64];
+    const auto r = std::to_chars(buf, buf + sizeof(buf), std::round(v * 100.0) / 100.0, std::chars_format::fixed, 2);
+    std::string s = r.ec == std::errc() ? std::string(buf, r.ptr) : std::string("?");
+    while (s.size() > 1 && s.find('.') != std::string::npos && (s.back() == '0' || s.back() == '.')) {
+        const bool dot = s.back() == '.';
+        s.pop_back();
+        if (dot) break;
+    }
+    return s;
+}
+
 // Backoff before attempt n+1 after attempt n failed without an answer (seconds).
 double backoff(int attempts) {
     static const double k[] = {1, 2, 4, 8, 15, 30};
@@ -57,6 +70,7 @@ const char* to_string(GrantState s) {
         case GrantState::Granted: return "granted";
         case GrantState::GrantedUnconfirmed: return "granted (unconfirmed)";
         case GrantState::Refused: return "refused";
+        case GrantState::NotDelivered: return "not delivered";
         case GrantState::Unknown: return "unknown";
     }
     return "?";
@@ -107,10 +121,20 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
     g.amount = r.amount;
     g.quality = r.quality;
     g.health = r.health;
+    g.local_unit_weight = r.unit_weight;
     if (!resp.transport_ok) {
+        // WinHTTP error numbers in the transport error text: 12002 timeout (sent, no answer),
+        // 12029/12007/12005 could not connect / resolve (nothing sent), 12030/12152 lost mid-way.
         g.state = GrantState::Unknown;
-        g.code = "no_reply";
-        g.message = resp.error;
+        const std::string& e = resp.error;
+        if (e.find("(12002)") != std::string::npos) g.code = "timeout";
+        else if (e.find("(12029)") != std::string::npos || e.find("(12007)") != std::string::npos ||
+                 e.find("(12005)") != std::string::npos)
+            g.code = "no_connection";
+        else if (e.find("(12030)") != std::string::npos || e.find("(12152)") != std::string::npos)
+            g.code = "connection_lost";
+        else g.code = "no_reply";
+        g.message = e;
         return g;
     }
     JsonValue v;
@@ -121,6 +145,7 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
         g.message = "HTTP " + std::to_string(resp.status) + " with a reply that is not JSON";
         return g;
     }
+    if (const JsonValue* rp = v.get("replayed")) g.replayed = rp->as_bool();
     const std::string error = str_of(v, "error");  // kt_vitals-level errors (before the grant module)
     if (!error.empty()) {
         g.code = error;
@@ -133,7 +158,9 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
             g.message = "the companion reported an internal error before answering";
         } else {
             g.state = GrantState::Refused;
-            g.message = error == "not_linked" ? "not linked" : error;
+            g.message = error == "not_linked"     ? "not linked"
+                        : error == "link_expired" ? "the link expired"
+                                                  : error;
         }
         return g;
     }
@@ -161,7 +188,8 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
         g.category = str_of(v, "category");
         g.character = str_of(v, "character");
         if (const JsonValue* c = v.get("confirmed")) g.confirmed = c->as_bool();
-        if (const JsonValue* rp = v.get("replayed")) g.replayed = rp->as_bool();
+        if (const JsonValue* w = v.get("weight"); w && w->is_number() && std::isfinite(w->number) && w->number >= 0)
+            g.server_unit_weight = w->number;
         g.before = int_of(v, "before", -1);
         g.after = int_of(v, "after", -1);
         const long long amount = int_of(v, "amount", r.amount);
@@ -174,6 +202,7 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
         g.quality = opt_int(v, "quality");
         g.health = opt_int(v, "health");
         g.matches_definition = !g.server_class.empty() && lower(g.server_class) == lower(r.item_id);
+        if (g.before >= 0 && g.after >= 0 && g.after - g.before != r.amount) g.confirmed = false;  // exact, or not confirmed
         g.state = (g.confirmed && status != "unconfirmed") ? GrantState::Granted : GrantState::GrantedUnconfirmed;
         return g;
     }
@@ -239,6 +268,8 @@ std::string describe_grant_result(const GrantResult& g) {
         case GrantState::Idle: return {};
         case GrantState::Sending: return "Sending the request for " + what + " to the server...";
         case GrantState::Retrying: {
+            if (g.code == "quota")
+                return "Waiting for the server's per-minute limit - the same request for " + what + " will be sent again";
             std::string s = "No answer yet (attempt " + std::to_string(g.attempts) + " of " +
                             std::to_string(kGrantMaxAttempts) + ") - re-sending the SAME request; the server gives at most once per request";
             if (g.code == "not_linked") s += ". Re-link with /kt_link so the server can answer";
@@ -252,6 +283,8 @@ std::string describe_grant_result(const GrantResult& g) {
                 s = "Added " + what + (g.character.empty() ? std::string() : " to " + g.character) +
                     " - confirmed by the server's inventory records";
                 if (g.before >= 0 && g.after >= 0) s += " (" + std::to_string(g.before) + " -> " + std::to_string(g.after) + ")";
+                const std::optional<double> w = g.server_unit_weight ? g.server_unit_weight : g.local_unit_weight;
+                if (w) s += "; calculated weight +" + std::to_string(g.amount) + " x " + num2(*w) + " = " + num2(*w * g.amount);
             } else {
                 s = "NOT confirmed: the server ordered " + what +
                     (g.character.empty() ? std::string() : " for " + g.character) +
@@ -266,10 +299,18 @@ std::string describe_grant_result(const GrantResult& g) {
         }
         case GrantState::Refused:
             if (g.code == "not_linked") return "Refused: not linked - type the /kt_link command shown in the Multiplayer panel in the game chat";
+            if (g.code == "link_expired") return "Refused: the link expired - type the /kt_link command shown in the Multiplayer panel again";
             return "Refused: " + (g.message.empty() ? g.code : g.message) + (g.code.empty() ? "" : " [" + g.code + "]");
-        case GrantState::Unknown:
-            return "No reliable answer from the server (" + (g.message.empty() ? g.code : g.message) +
+        case GrantState::NotDelivered:
+            return "Not delivered: the companion could not be reached (" + (g.message.empty() ? g.code : g.message) +
+                   ") - nothing was added";
+        case GrantState::Unknown: {
+            const std::string why = g.code == "timeout"           ? "the request timed out"
+                                    : g.code == "connection_lost" ? "the connection was lost"
+                                                                  : (g.message.empty() ? g.code : g.message);
+            return "No reliable answer from the server (" + why +
                    ") - the item may or may not have been added; check your inventory before trying again";
+        }
     }
     return {};
 }
@@ -280,6 +321,21 @@ std::string grant_confirmation_text(const ItemGrantRequest& r, const std::string
                     " on this server?\nQuality: " + (r.quality ? roman(*r.quality) : "the item's own") +
                     ".  Condition: " + (r.health ? std::to_string(*r.health) + "%" : std::string("new (100%)")) + ".";
     return s;
+}
+
+std::string grant_parameters_text(const ItemGrantRequest& r) {
+    return "{\"item\":\"" + r.item_id + "\",\"amount\":" + std::to_string(r.amount) +
+           ",\"quality\":" + (r.quality ? std::to_string(*r.quality) : std::string("null")) +
+           ",\"health\":" + (r.health ? std::to_string(*r.health) : std::string("null")) +
+           ",\"note\":\"KCD2Trainer-V2 grant parameters (class, amount, quality, condition) - not a copy of an "
+           "inventory item: the server recreates only these\"}";
+}
+
+std::string describe_batch(const GrantBatchReport& b) {
+    if (b.total == 0) return {};
+    return "Batch: " + std::to_string(b.granted) + " granted, " + std::to_string(b.unconfirmed) + " not confirmed, " +
+           std::to_string(b.refused) + " refused, " + std::to_string(b.not_delivered) + " not delivered, " + std::to_string(b.not_sent) + " not sent, " +
+           std::to_string(b.unknown) + " unknown (" + std::to_string(b.done) + " of " + std::to_string(b.total) + " done)";
 }
 
 net::HttpResponse ServerGrantAdapter::send_grant(const ItemGrantRequest& r) {
@@ -322,6 +378,8 @@ GrantServiceView MultiplayerItemGrantService::view() const {
     v.busy = busy_;
     v.current = current_;
     v.history = history_;
+    v.batch = batch_;
+    v.last_request = last_request_;
     v.link_code = code_;
     v.character = session_.player_name.value_or(std::string());
     return v;
@@ -332,40 +390,157 @@ void MultiplayerItemGrantService::refresh_capabilities() {
     caps_requested_ = true;
 }
 
+std::string MultiplayerItemGrantService::admit_locked(double now) const {
+    if (busy_) return "a grant is still in progress - wait for its result";
+    if (now - last_done_ < kGrantMinInterval) return "please wait a moment before the next grant";
+    return {};
+}
+
+void MultiplayerItemGrantService::start_next_locked() {
+    pending_ = queue_.front();
+    queue_.pop_front();
+    last_request_ = pending_;
+    active_ = true;
+    unknown_seen_ = false;
+    all_no_connection_ = true;
+    quota_waits_ = 0;
+    current_ = GrantResult{};
+    current_.state = GrantState::Sending;
+    current_.request_id = pending_.request_id;
+    current_.item_id = pending_.item_id;
+    current_.item_name = pending_.item_name;
+    current_.amount = pending_.amount;
+    current_.quality = pending_.quality;
+    current_.health = pending_.health;
+    current_.local_unit_weight = pending_.unit_weight;
+}
+
 std::string MultiplayerItemGrantService::submit(ItemGrantRequest r) {
     if (!unavailable_.empty()) return unavailable_;
     const double now = clock_();
     std::lock_guard<std::mutex> lock(mutex_);
-    if (busy_) return "a grant is still in progress - wait for its result";
-    if (now - last_done_ < kGrantMinInterval) return "please wait a moment before the next grant";
+    if (std::string why = admit_locked(now); !why.empty()) return why;
     if (std::string why = validate_grant_request(r, caps_); !why.empty()) return why;
     r.request_id = ids_ ? ids_() : std::string();
     bool rid_ok = r.request_id.size() >= 16 && r.request_id.size() <= 32;
     for (char c : r.request_id) rid_ok = rid_ok && is_hex(c);
     if (!rid_ok) return "could not create a request id (random generator failed)";
-    pending_ = r;
+    batch_ = GrantBatchReport{};
+    batch_.total = 1;
+    queue_.push_back(std::move(r));
     busy_ = true;
     next_send_ = 0.0;
-    current_ = GrantResult{};
-    unknown_seen_ = false;
-    current_.state = GrantState::Sending;
-    current_.request_id = r.request_id;
-    current_.item_id = r.item_id;
-    current_.item_name = r.item_name;
-    current_.amount = r.amount;
-    current_.quality = r.quality;
-    current_.health = r.health;
+    start_next_locked();
     return {};
+}
+
+std::string MultiplayerItemGrantService::submit_batch(std::vector<ItemGrantRequest> requests) {
+    if (!unavailable_.empty()) return unavailable_;
+    if (requests.empty()) return "nothing selected - tick the items to add first";
+    if (static_cast<int>(requests.size()) > kGrantMaxBatch)
+        return "at most " + std::to_string(kGrantMaxBatch) + " items per batch";
+    const double now = clock_();
+    GrantResult local_refusal;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (std::string why = admit_locked(now); !why.empty()) return why;
+        batch_ = GrantBatchReport{};
+        batch_.total = static_cast<int>(requests.size());
+        for (auto& r : requests) {
+            std::string why = validate_grant_request(r, caps_);
+            if (why.empty()) {
+                r.request_id = ids_ ? ids_() : std::string();
+                bool rid_ok = r.request_id.size() >= 16 && r.request_id.size() <= 32;
+                for (char c : r.request_id) rid_ok = rid_ok && is_hex(c);
+                if (!rid_ok) why = "could not create a request id (random generator failed)";
+            }
+            if (!why.empty()) {  // reported, never sent
+                GrantResult g;
+                g.state = GrantState::Refused;
+                g.code = "invalid_request";
+                g.message = why;
+                g.item_id = r.item_id;
+                g.item_name = r.item_name;
+                g.amount = r.amount;
+                ++batch_.refused;
+                ++batch_.done;
+                history_.insert(history_.begin(), g);
+                local_refusal = g;
+                continue;
+            }
+            queue_.push_back(std::move(r));
+        }
+        if (history_.size() > static_cast<std::size_t>(kGrantMaxBatch)) history_.resize(kGrantMaxBatch);
+        if (!queue_.empty()) {
+            busy_ = true;
+            next_send_ = 0.0;
+            start_next_locked();
+        } else {
+            last_done_ = now;
+            current_ = local_refusal;  // never leave an older success on screen as this click's answer
+        }
+    }
+    return {};
+}
+
+namespace {
+// Outcomes after which the rest of a batch is not worth sending (or must not be sent before the
+// player has looked at their inventory).
+bool stops_batch(const GrantResult& g) {
+    if (g.state == GrantState::NotDelivered || g.state == GrantState::Unknown) return true;
+    if (g.state != GrantState::Refused) return false;
+    for (const char* c : {"not_linked", "link_expired", "grant_disabled", "server_api_missing", "no_grant_module",
+                          "not_admin", "no_uid"})
+        if (g.code == c) return true;
+    return false;
+}
+}  // namespace
+
+void MultiplayerItemGrantService::cancel_remaining() {
+    const double now = clock_();
+    std::lock_guard<std::mutex> lock(mutex_);
+    batch_.not_sent += static_cast<int>(queue_.size());
+    queue_.clear();
+    // An item waiting for the server's limit was refused, so nothing was given: drop it too (unless a
+    // send is running right now, or an earlier attempt's outcome is unknown).
+    if (active_ && !in_flight_ && !unknown_seen_ && current_.state == GrantState::Retrying && current_.code == "quota") {
+        current_.state = GrantState::Refused;
+        current_.code = "cancelled";
+        current_.message = "cancelled while waiting for the server's limit - nothing was added";
+        ++batch_.not_sent;
+        history_.insert(history_.begin(), current_);
+        active_ = false;
+        busy_ = false;
+        last_done_ = now;
+    }
 }
 
 void MultiplayerItemGrantService::finish(GrantResult g, double now) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         current_ = g;
-        busy_ = false;
-        last_done_ = now;
+        active_ = false;
+        ++batch_.done;
+        switch (g.state) {
+            case GrantState::Granted: ++batch_.granted; break;
+            case GrantState::GrantedUnconfirmed: ++batch_.unconfirmed; break;
+            case GrantState::Refused: ++batch_.refused; break;
+            case GrantState::NotDelivered: ++batch_.not_delivered; break;
+            default: ++batch_.unknown; break;
+        }
         history_.insert(history_.begin(), g);
-        if (history_.size() > 8) history_.resize(8);
+        if (history_.size() > static_cast<std::size_t>(kGrantMaxBatch)) history_.resize(kGrantMaxBatch);
+        last_done_ = now;
+        if (stops_batch(g)) {
+            batch_.not_sent += static_cast<int>(queue_.size());
+            queue_.clear();
+        }
+        if (!queue_.empty()) {
+            next_send_ = now + kGrantBatchSpacing;
+            start_next_locked();
+        } else {
+            busy_ = false;
+        }
     }
     if (log_)
         log_("grant: request " + g.request_id.substr(0, 8) + " " + to_string(g.state) + " - " + std::to_string(g.amount) +
@@ -395,42 +570,62 @@ void MultiplayerItemGrantService::tick(double now) {
 
     ItemGrantRequest req;
     int attempt;
-    GrantState before;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!busy_ || now < next_send_) return;
+        if (!active_ || now < next_send_) return;
         req = pending_;
         attempt = current_.attempts + 1;
-        before = current_.state;
         current_.attempts = attempt;
+        in_flight_ = true;
     }
     GrantResult g = interpret_grant_reply(adapter_.send_grant(req), req);
     g.attempts = attempt;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        in_flight_ = false;
+    }
+    now = std::max(now, clock_());  // the request may have taken seconds
     if (g.state == GrantState::Granted || g.state == GrantState::GrantedUnconfirmed) {
         if (session_.player_name && !g.character.empty() && g.character != *session_.player_name) g.character_mismatch = true;
     }
-    // Transient: nothing is known to have happened, or the outcome is unknown - re-send the SAME
-    // request_id (the companion replays a finished one instead of giving twice).
     // An Unknown that a replay would only repeat (the server's own "unknown", a different amount, a
     // reply to another request) ends at once with its exact reason.
     const bool definitive = g.code == "give_error" || g.code == "unknown" || g.code == "amount_mismatch" ||
                             g.code == "foreign_reply";
     const bool outcome_unknown = g.state == GrantState::Unknown && !definitive;
     const bool limiter = g.state == GrantState::Refused && g.code == "rate_limited";
-    if (outcome_unknown) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        unknown_seen_ = true;
-    }
     bool unknown_before;
+    bool never_connected;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        // "could not connect" means nothing was sent; any other attempt may have reached the server
+        if (!(g.state == GrantState::Unknown && g.code == "no_connection")) all_no_connection_ = false;
+        if (outcome_unknown && g.code != "no_connection") unknown_seen_ = true;
         unknown_before = unknown_seen_;
+        never_connected = all_no_connection_;
     }
-    // not_linked after an attempt whose outcome was unknown: the player may have reconnected - wait for
-    // a re-link, the replay will then tell what happened. Otherwise nothing was given: a refusal.
-    const bool relink = g.state == GrantState::Refused && g.code == "not_linked" && before == GrantState::Retrying &&
-                        unknown_before;
-    if ((outcome_unknown || limiter || relink) && attempt < kGrantMaxAttempts) {
+    // The server's per-minute limit, inside a batch: wait and re-send the same request, without using
+    // up its attempts (it is not cached server-side). A single click shows the refusal at once.
+    if (g.state == GrantState::Refused && g.code == "quota" && !g.replayed && !unknown_before) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (batch_.total > 1 && quota_waits_ < kGrantMaxQuotaWaits) {
+            ++quota_waits_;
+            current_.attempts = attempt - 1;
+            current_.state = GrantState::Retrying;
+            current_.code = g.code;
+            current_.message = g.message;
+            next_send_ = now + kGrantQuotaWait;
+            return;
+        }
+    }
+    // After an attempt with an unknown outcome, a later refusal that is NOT the server's replay of this
+    // request says nothing about the lost attempt: it must never read as "nothing was added". The
+    // session ones may clear (re-link, back in the world): keep asking; the replay then tells.
+    const bool after_lost = unknown_before && g.state == GrantState::Refused && !g.replayed;
+    const bool may_clear = g.code == "not_linked" || g.code == "link_expired" || g.code == "quota" ||
+                           g.code == "rate_limited" || g.code == "not_in_world" || g.code == "disconnected";
+    const bool relink = after_lost && may_clear;
+    if ((outcome_unknown || (limiter && !after_lost) || relink) && attempt < kGrantMaxAttempts) {
         double wait = backoff(attempt);
         if (relink) wait = std::max(wait, 5.0);
         std::lock_guard<std::mutex> lock(mutex_);
@@ -440,9 +635,11 @@ void MultiplayerItemGrantService::tick(double now) {
         next_send_ = now + wait;
         return;
     }
-    if (relink || limiter) {  // out of attempts while waiting: the outcome stays unknown
+    if (g.state == GrantState::Unknown && never_connected) {
+        g.state = GrantState::NotDelivered;  // no attempt ever reached the companion: nothing was sent
+    } else if (after_lost) {
+        g.message = "a reply was lost, and the server now says: " + (g.message.empty() ? g.code : g.message);
         g.state = GrantState::Unknown;
-        if (relink) g.message = "not linked after a lost reply";
     }
     finish(g, now);
 }

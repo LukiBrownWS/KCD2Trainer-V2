@@ -94,6 +94,9 @@ end
 local SWORD = "a1b2c3d4-0000-4000-8000-000000000001"
 local APPLE = "a1b2c3d4-0000-4000-8000-000000000002"
 local COIN = "a1b2c3d4-0000-4000-8000-000000000003"
+-- The real KCD2 1.5.6 class of "Jaspis"/"Jasper" (Tables.pak item__dlc.xml: CraftingMaterial
+-- bsmt_jaspis, Weight 0.55) - the user's BSP reference case. Mock catalogue values mirror it.
+local JASPER = "e0db7ff2-cde0-455f-9af8-ce4f39055196"
 local CODE = "01Z0ZABJPX"
 
 local function mock()
@@ -110,12 +113,15 @@ local function mock()
   api.GetPlayerMaxStamina = function() return 100 end
   api.IsPlayerAdmin = function(pid) return api.admins[pid] == true end
   api.Log = function(line) api.logs[#api.logs + 1] = line end
+  api.time = 0
+  api.GetServerTime = function() return api.time end
   api.JsonEncode = encode
   api.JsonDecode = decode
   api.catalogue = {
     [SWORD:lower()] = { id = 1, name = "sword_hunting", class = SWORD, category = "MeleeWeapon", display = "Hunting Sword" },
     [APPLE:lower()] = { id = 2, name = "apple", class = APPLE, category = "Food", display = "Apple" },
     [COIN:lower()] = { id = 3, name = "coin", class = COIN, category = "Money", display = "Groschen" },
+    [JASPER:lower()] = { id = 4, name = "bsmt_jaspis", class = JASPER, category = "CraftingMaterial", display = "Jasper", weight = 0.55 },
   }
   api.GetItemInfo = function(key) return api.catalogue[tostring(key):lower()] end
   api.GetPlayerInventory = function(pid)
@@ -404,6 +410,108 @@ do -- review M-2: the request_id memory survives a mode reload (re-attach in the
   core2.link(7, CODE)
   local st, r = post(core2, req({ request_id = "b000000000000001" }), nil, 2000)
   check(st == 200 and r.replayed == true and #api.gives == 1, "replayed after a reload, not given twice")
+end
+
+do -- JASPER x5 (the user's BSP acceptance case), mock API: +5 confirmed by the inventory records
+  local api, core = setup({ enabled = true, who = "everyone" })
+  api.inv[7] = { [JASPER] = 0 }
+  local st, r = post(core, req({ item = JASPER, amount = 5, health = 100, request_id = "c000000000000001" }))
+  check(st == 200 and r.ok and r.status == "granted" and r.code == "granted", "jasper x5 granted")
+  check(r.class == JASPER and r.name == "bsmt_jaspis" and r.category == "CraftingMaterial", "jasper: server class/name/category")
+  check(r.amount == 5 and r.health == 100 and r.quality == nil, "jasper: amount 5, health 100, the class's own quality")
+  check(r.before == 0 and r.after == 5 and r.confirmed == true, "jasper: inventory 0 -> 5")
+  check(r.weight == 0.55, "jasper: the catalogue's unit weight is reported (0.55 x 5 = 2.75)")
+  check(api.gives[1].item == JASPER and api.gives[1].amount == 5 and api.gives[1].health == 100, "jasper: GivePlayerItem(pid, class, 5, 100, nil)")
+  check(api.messages[#api.messages].text == "[kt] added 5x Jasper", "jasper: chat line")
+  -- a second identical click is a NEW request (new id) and adds 5 more; a resend of the same id does not
+  st, r = post(core, req({ item = JASPER, amount = 5, health = 100, request_id = "c000000000000001" }))
+  check(r.replayed == true and api.inv[7][JASPER] == 5, "jasper: resend of the same request does not add again")
+end
+
+do -- links expire (link_ttl_minutes) and can be revoked (/kt_unlink); codes never reach the log
+  local api = mock()
+  api.players[7] = { name = "Henry", uid = "u-henry", in_world = true }
+  local core = V.new(api, { rate_per_second = 1000, burst = 1000, link_ttl_minutes = 60 })
+  G.attach(core, api, { enabled = true, who = "everyone" })
+  api.time = 1000
+  core.link(7, CODE)
+  local st, r = post(core, req({ request_id = "d000000000000001" }), nil, 1000 + 59 * 60000)
+  check(st == 200, "link valid before the TTL")
+  st, r = post(core, req({ request_id = "d000000000000002" }), nil, 1000 + 61 * 60000)
+  check(st == 403 and r.error == "link_expired", "link expired after the TTL")
+  st, r = post(core, req({ request_id = "d000000000000003" }), nil, 1000 + 62 * 60000)
+  check(st == 403 and r.error == "not_linked", "an expired link is removed")
+  core.link(7, CODE)
+  core.unlink_command(7)
+  st, r = post(core, req({ request_id = "d000000000000004" }))
+  check(st == 403 and r.error == "not_linked", "/kt_unlink revokes the link")
+  check(api.messages[#api.messages].text:find("unlinked", 1, true), "/kt_unlink answers the player")
+  for _, l in ipairs(api.logs) do check(not l:find(CODE, 1, true), "no link code in the server log") end
+end
+
+do -- the shipped kt_settings.lua parses, is a table, and is safe by default (grants OFF, admins)
+  package.loaded["kt_settings"] = nil
+  local s = require("kt_settings")
+  check(type(s) == "table" and s.port == 27880 and type(s.grant) == "table", "kt_settings.lua loads")
+  check(s.grant.enabled == false and s.grant.who == "admins", "shipped defaults: grants off, admins only")
+  local logs = {}
+  local merged = G.settings(s.grant, function(l) logs[#logs + 1] = l end)
+  check(#logs == 0, "shipped settings produce no warnings")
+  check(merged.max_amount == 100 and merged.cache_minutes == 15, "shipped settings merge cleanly")
+  _G.Log = function() end
+  check(type(KtVitalsSettings) == "function" and KtVitalsSettings("kt_settings").port == 27880, "KtVitalsSettings reloads the file")
+  check(KtVitalsSettings("no_such_settings_file") == nil, "missing settings file -> nil (logged)")
+end
+
+do -- confirmation needs an increase of EXACTLY the ordered amount
+  local api, core = setup({ enabled = true, who = "everyone" })
+  local real = api.GivePlayerItem
+  api.GivePlayerItem = function(pid, item, amount, h, q) return real(pid, item, amount + 1, h, q) end
+  local st, r = post(core, req({ item = JASPER, amount = 5, request_id = "e000000000000001" }))
+  check(st == 200 and r.status == "unconfirmed" and r.after - r.before == 6, "more than ordered is not 'confirmed'")
+end
+
+do -- round-2 review: a finished request replays even after the operator switched grants off
+  local shared = {}
+  local api = mock()
+  api.players[7] = { name = "Henry", uid = "u-henry", in_world = true }
+  local core = V.new(api, { rate_per_second = 1000, burst = 1000 })
+  G.attach(core, api, { enabled = true, who = "everyone" }, shared)
+  core.link(7, CODE)
+  post(core, req({ request_id = "f000000000000001" }), nil, 1000)
+  local core2 = V.new(api, { rate_per_second = 1000, burst = 1000 })
+  G.attach(core2, api, { enabled = false }, shared)
+  core2.link(7, CODE)
+  local st, r = post(core2, req({ request_id = "f000000000000001" }), nil, 2000)
+  check(st == 200 and r.ok and r.replayed == true and #api.gives == 1, "replay wins over grant_disabled")
+  st, r = post(core2, req({ request_id = "f000000000000002" }), nil, 3000)
+  check(st == 503 and r.code == "grant_disabled", "new requests are still refused when disabled")
+end
+
+do -- round-2 review: wrong types are reported and replaced, not silently coerced
+  local logs = {}
+  local function log(l) logs[#logs + 1] = l end
+  local s = G.settings({ per_minute = "25" }, log)
+  check(s.per_minute == 10 and #logs == 1, "a text number is reported and replaced by the default")
+  logs = {}
+  local o = V.check_options({ port = "27880", link_ttl_minutes = "abc", rate_per_second = "abc", burst = 0,
+                              bogus = 1, bind = 5, grant = "yes" }, log)
+  check(o.port == 27880 and o.link_ttl_minutes == 720 and o.rate_per_second == 4 and o.burst == 8, "top-level defaults")
+  check(o.bind == "127.0.0.1" and o.grant == nil and o.bogus == nil and #logs >= 7, "every bad top-level key reported")
+  logs = {}
+  local good = V.check_options({ port = 1234, link_ttl_minutes = 0, grant = {} }, log)
+  check(good.port == 1234 and good.link_ttl_minutes == 0 and type(good.grant) == "table" and #logs == 0, "good values kept")
+end
+
+do -- round-2 re-review: a settings file that failed to load never opens a port
+  local logs, registered = {}, 0
+  _G.Log = function(l) logs[#logs + 1] = l end
+  _G.RegisterCommand = function() registered = registered + 1; return true end
+  local got = KtVitalsInit(KtVitalsSettings("no_such_settings_file"))
+  local said = false
+  for _, l in ipairs(logs) do said = said or l:find("NOT serving", 1, true) ~= nil end
+  check(got == nil and said and registered == 0 and KT_VITALS_LISTENER == nil, "no settings -> not serving")
+  _G.RegisterCommand = nil
 end
 
 do -- the vitals route and 404 still work with routes attached

@@ -18,7 +18,7 @@
 -- This file itself never changes any player's state. Optional modules register further routes on
 -- the same listener and link (kt_grant.lua: POST /kt/v1/grant - off unless the operator enables it).
 
-local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", VERSION = "2.0.0" }
+local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", VERSION = "2.1.0" }
 
 local CODE_LEN = 10
 local CODE_CHARS = "^[0-9A-HJKMNP-TV-Z]+$"  -- Crockford base32 upper-case, as the trainer makes them
@@ -28,7 +28,8 @@ M.MAX_BODY = 4096
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
 -- api: a table with the KCD:MP functions listed above (the real globals in a game mode, mocks in tests).
--- opts: rate_per_second (default 4), burst (default 8), color (chat line colour).
+-- opts: rate_per_second (default 4), burst (default 8), color (chat line colour),
+--       link_ttl_minutes (default 720 = 12 h; 0 = a link lasts until disconnect / relink / /kt_unlink).
 function M.new(api, opts)
   opts = opts or {}
   local self = {
@@ -38,7 +39,13 @@ function M.new(api, opts)
     rate = opts.rate_per_second or 4,
     burst = opts.burst or 8,
     color = opts.color or 0xFFD070FF,
+    link_ttl = math.max(0, tonumber(opts.link_ttl_minutes or 720) or 720) * 60000,
   }
+  local function now_ms()
+    if not api.GetServerTime then return 0 end
+    local ok, t = pcall(api.GetServerTime)
+    return ok and tonumber(t) or 0
+  end
 
   local function tell(pid, text) api.SendClientMessage(pid, self.color, "[kt_vitals] " .. text) end
 
@@ -81,10 +88,18 @@ function M.new(api, opts)
     end
     if holder and holder.pid ~= pid then self.by_pid[holder.pid] = nil end
     self.unlink(pid)
-    self.links[code] = { pid = pid, name = api.GetPlayerName(pid), uid = uid_of(pid) }
+    self.links[code] = { pid = pid, name = api.GetPlayerName(pid), uid = uid_of(pid), at = now_ms() }
     self.by_pid[pid] = code
     tell(pid, "linked: your KCD2Trainer-V2 can now read your own health and stamina (read-only)")
     return true
+  end
+
+  -- `/kt_unlink`: the player revokes their own link (the trainer's code stops working at once).
+  function self.unlink_command(pid)
+    local had = self.by_pid[pid] ~= nil
+    self.unlink(pid)
+    tell(pid, had and "unlinked: your trainer's code no longer works - /kt_link again to reconnect it"
+                  or "you had no link")
   end
 
   local function allow(remote, now)
@@ -154,6 +169,11 @@ function M.new(api, opts)
     local link = code and self.links[code]
     if not link or not still_valid(link) then
       return reply(403, { v = M.PROTOCOL, error = "not_linked" })
+    end
+    local t = now or 0
+    if self.link_ttl > 0 and link.at and (t - link.at > self.link_ttl or t < link.at) then
+      self.unlink(link.pid)  -- expired: the player must /kt_link again
+      return reply(403, { v = M.PROTOCOL, error = "link_expired" })
     end
     if route then
       local ok, status, value = pcall(route, { link = link, pid = link.pid, body = body or "", now = now or 0,
@@ -313,8 +333,54 @@ function KtVitalsExit()
   end
 end
 
+-- Validates the top-level settings: wrong types and unknown keys are reported, never silently used.
+function M.check_options(opts, log)
+  local out = {}
+  local function number_ok(lo) return function(v) return type(v) == "number" and v == v and v >= lo end end
+  local spec = {
+    port = { number_ok(1), 27880 }, bind = { function(v) return type(v) == "string" end, "0.0.0.0" },
+    link_ttl_minutes = { number_ok(0), 720 }, rate_per_second = { number_ok(0.001), 4 },
+    burst = { number_ok(1), 8 }, color = { number_ok(0) }, poll_ms = { number_ok(1) },
+    grant = { function(v) return type(v) == "table" end },
+  }
+  for k, v in pairs(opts or {}) do
+    if not spec[k] then
+      if log then log("[kt_vitals] unknown setting '" .. tostring(k) .. "' ignored") end
+    elseif spec[k][1](v) then
+      out[k] = v
+    elseif k == "bind" then  -- an unreadable bind address must not widen the exposure: local only
+      out.bind = "127.0.0.1"
+      if log then log("[kt_vitals] setting bind=" .. tostring(v) .. " is not valid - listening on 127.0.0.1 only") end
+    elseif log then
+      log("[kt_vitals] setting " .. k .. "=" .. tostring(v) .. " is not valid - using " .. tostring(spec[k][2]))
+    end
+  end
+  for k, rule in pairs(spec) do
+    if out[k] == nil then out[k] = rule[2] end
+  end
+  return out
+end
+
+-- Reads the operator's settings file (kt_settings.lua next to the game mode) afresh - a /reload of
+-- the mode picks up edits (require() alone would return the copy cached before the reload).
+function KtVitalsSettings(name)
+  name = name or "kt_settings"
+  if package and package.loaded then package.loaded[name] = nil end
+  local ok, s = pcall(require, name)
+  if ok and type(s) == "table" then return s end
+  if Log then Log("[kt_vitals] settings file " .. name .. ".lua not loaded: " .. tostring(s)) end
+  return nil
+end
+
 function KtVitalsInit(opts)
-  opts = opts or {}
+  if type(opts) ~= "table" then
+    -- no settings (the file is missing or has an error): open nothing rather than guess
+    KtVitalsExit()
+    active = nil
+    if Log then Log("[kt_vitals] NOT serving: no settings (check kt_settings.lua)") end
+    return nil
+  end
+  opts = M.check_options(opts, Log)
   local api = {
     RegisterCommand = RegisterCommand, SendClientMessage = SendClientMessage, GetPlayerName = GetPlayerName,
     GetPlayerUid = GetPlayerUid, IsPlayerConnected = IsPlayerConnected, IsPlayerInWorld = IsPlayerInWorld,
@@ -344,6 +410,10 @@ function KtVitalsInit(opts)
     params = "<code>",
   })
   if not ok then api.Log("[kt_vitals] RegisterCommand(kt_link) failed: " .. tostring(why)) end
+  ok, why = api.RegisterCommand("kt_unlink", function(pid) active.unlink_command(pid) end, {
+    help = "Revoke your KCD2Trainer-V2 link (its code stops working at once)",
+  })
+  if not ok then api.Log("[kt_vitals] RegisterCommand(kt_unlink) failed: " .. tostring(why)) end
   local listener, err, timer = M.serve(active, api, opts)
   if listener then
     KT_VITALS_LISTENER = listener

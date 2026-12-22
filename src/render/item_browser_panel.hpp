@@ -5,6 +5,7 @@
 
 #include "data/mp_item_grant.hpp"
 #include "items/item_browser_model.hpp"
+#include "items/item_grant_form.hpp"
 
 namespace kt::render {
 
@@ -21,7 +22,8 @@ private:
     void draw_results();
     void draw_details();
     void draw_export_bar();
-    void draw_grant(const items::ItemRecord& r);
+    void draw_giver();  // the "Item Giver" window (Stage 5)
+    items::GrantForm grant_form() const;
 
     items::ItemRepository& repo_;
     items::ItemBrowserModel model_;
@@ -38,6 +40,10 @@ private:
     int grant_health_ = 100;
     std::string grant_error_;
     ItemGrantRequest grant_pending_;  // what the confirmation dialog shows
+    std::vector<ItemGrantRequest> grant_batch_;  // what the "Add multiple" dialog shows
+    bool giver_open_ = false;
+    bool quality_ok_ = true, health_ok_ = true;  // what the server allows (last frame)
+    std::string giver_feedback_;
 };
 
 }  // namespace kt::render

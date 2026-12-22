@@ -11,6 +11,7 @@
 //                              validation, rate limit, same-request_id retries (the companion
 //                              replays a known request_id instead of giving twice)
 #pragma once
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -27,6 +28,10 @@ namespace kt {
 constexpr int kGrantAbsoluteMaxAmount = 5000;  // GivePlayerItem: "One call makes up to 5000 of a class"
 constexpr int kGrantMaxAttempts = 6;           // sends of one request (first + retries of the same request_id)
 constexpr double kGrantMinInterval = 1.5;      // seconds between two requests from the UI
+constexpr int kGrantMaxBatch = 50;             // "Add Multiple": records per batch
+constexpr double kGrantBatchSpacing = 1.0;     // seconds between two grants of one batch
+constexpr double kGrantQuotaWait = 10.0;       // batch only: wait this long after a "quota" refusal ...
+constexpr int kGrantMaxQuotaWaits = 8;         // ... at most this many times per item
 
 struct ItemGrantRequest {
     std::string item_id;    // the class GUID from the local item data (ItemRecord::id)
@@ -35,9 +40,14 @@ struct ItemGrantRequest {
     std::optional<int> quality;  // 1..4 (I..IV); nullopt = the class's own
     std::optional<int> health;   // condition 0..100; nullopt = new
     std::string request_id;      // assigned by the service (16-32 hex), reused for every retry
+    std::optional<double> unit_weight;  // the local record's Weight - display cross-check only
 };
 
-enum class GrantState { Idle, Sending, Retrying, Granted, GrantedUnconfirmed, Refused, Unknown };
+// Granted: the server's records grew by the amount. GrantedUnconfirmed: the server ordered the give
+// but its records do not show it. Refused: the server (or the local check) said no - nothing given.
+// NotDelivered: the companion could never be reached - nothing was sent, nothing given.
+// Unknown: sent, but no usable answer (timeout, lost connection) - may or may not have been given.
+enum class GrantState { Idle, Sending, Retrying, Granted, GrantedUnconfirmed, Refused, NotDelivered, Unknown };
 const char* to_string(GrantState s);
 
 struct GrantResult {
@@ -55,7 +65,15 @@ struct GrantResult {
     long long before = -1, after = -1;
     int attempts = 0;
     bool character_mismatch = false;  // the server named another character than this session's -KcdMp_name
+    std::optional<double> server_unit_weight;  // GetItemInfo's weight, as the companion reported it
+    std::optional<double> local_unit_weight;   // the local record's Weight (from the request)
 };
+
+struct GrantBatchReport {
+    int total = 0, done = 0, granted = 0, unconfirmed = 0, refused = 0, not_delivered = 0, unknown = 0;
+    int not_sent = 0;  // cancelled, or the batch stopped before reaching them
+};
+std::string describe_batch(const GrantBatchReport& b);
 
 struct GrantCapabilities {
     bool known = false;  // a capabilities reply was read
@@ -74,6 +92,9 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
 GrantCapabilities parse_capabilities(int http_status, const std::string& body, std::string& why);
 std::string describe_grant_result(const GrantResult& g);
 std::string grant_confirmation_text(const ItemGrantRequest& r, const std::string& character);
+// The grant's parameters (class, amount, quality, condition) as JSON for the clipboard - explicitly
+// NOT a copy of an inventory item: the server recreates class, amount, condition and quality only.
+std::string grant_parameters_text(const ItemGrantRequest& r);
 
 class ServerGrantAdapter {
 public:
@@ -97,7 +118,9 @@ struct GrantServiceView {
     std::string caps_error;  // why the capabilities are unknown
     bool busy = false;
     GrantResult current;
-    std::vector<GrantResult> history;  // finished requests, newest first (at most 8)
+    std::vector<GrantResult> history;  // finished requests, newest first (at most kGrantMaxBatch)
+    GrantBatchReport batch;            // the last submit/submit_batch
+    std::optional<ItemGrantRequest> last_request;  // the last request actually sent ("Repeat Last Grant")
     std::string link_code;             // to show "/kt_link CODE" when the server says not linked
     std::string character;             // this session's -KcdMp_name (may be empty)
 };
@@ -109,7 +132,12 @@ public:
     virtual GrantServiceView view() const = 0;
     // Validates and queues; "" = accepted, otherwise why not (nothing was sent).
     virtual std::string submit(ItemGrantRequest r) = 0;
+    // "Add Multiple": one grant per entry, sequentially, each with its own request id. Invalid entries
+    // are reported as refused without being sent. "" = accepted.
+    virtual std::string submit_batch(std::vector<ItemGrantRequest> requests) = 0;
     virtual void refresh_capabilities() = 0;
+    // Drops the not-yet-sent entries of the current batch (the one in flight finishes normally).
+    virtual void cancel_remaining() = 0;
 };
 
 class MultiplayerItemGrantService final : public IItemGrantService {
@@ -123,11 +151,15 @@ public:
 
     GrantServiceView view() const override;
     std::string submit(ItemGrantRequest r) override;
+    std::string submit_batch(std::vector<ItemGrantRequest> requests) override;
     void refresh_capabilities() override;
+    void cancel_remaining() override;
     void tick(double now);  // the MP worker thread: does the HTTP
 
 private:
     void finish(GrantResult g, double now);
+    std::string admit_locked(double now) const;  // why a new submission is not accepted right now
+    void start_next_locked();                    // moves the next queued request into flight
 
     const SessionInfo session_;
     const std::string code_;
@@ -144,11 +176,18 @@ private:
     std::string caps_error_;
     double next_caps_ = 0.0;
     bool caps_requested_ = true;
-    bool busy_ = false;
+    bool busy_ = false;    // a request is in flight or queued
+    bool active_ = false;  // a request is in flight
+    std::deque<ItemGrantRequest> queue_;
+    GrantBatchReport batch_;
+    std::optional<ItemGrantRequest> last_request_;
+    bool all_no_connection_ = true;  // every attempt of the request in flight failed to connect
     ItemGrantRequest pending_;
     GrantResult current_;
     double next_send_ = 0.0;
     double last_done_ = -1e9;
+    int quota_waits_ = 0;
+    bool in_flight_ = false;  // the HTTP send of the current request is running
     bool unknown_seen_ = false;  // an attempt of the current request ended without a known outcome
     std::vector<GrantResult> history_;
 };

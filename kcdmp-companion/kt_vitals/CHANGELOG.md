@@ -1,5 +1,19 @@
 # Changelog — kt_vitals / kt_grant
 
+## kt_vitals 2.1.0 + kt_grant 1.1.0 (2026-12-22)
+
+- `kt_settings.lua`: osobny plik konfiguracji operatora, czytany na nowo przy `/reload`
+  (`KtVitalsSettings()`).
+- Wygasanie linków (`link_ttl_minutes`, domyślnie 720; odpowiedź `link_expired`) i komenda
+  `/kt_unlink` (gracz unieważnia swój kod).
+- Odpowiedź na nadanie zawiera wagę jednostkową z katalogu (`weight`), jako kontrolę pomocniczą.
+- Zakończone żądanie oddaje swój wynik także po wyłączeniu nadawania (pamięć `request_id` jest
+  sprawdzana przed polityką).
+- Ustawienia: liczby podane jako tekst i złe klucze najwyższego poziomu są zgłaszane i zastępowane
+  domyślnymi.
+- Brak lub błąd pliku ustawień: port nie jest otwierany. Błędny `bind` zawęża nasłuch do `127.0.0.1`.
+- README: wymagania 0.54.x, konfiguracja, logowanie, odinstalowanie i rollback, test Jaspis ×5.
+
 ## kt_vitals 2.0.0 + kt_grant 1.0.0 (2026-12-22)
 
 - Nowy opcjonalny moduł **kt_grant**: `GET /kt/v1/capabilities` i `POST /kt/v1/grant`.

@@ -56,6 +56,23 @@ W każdym przypadku zanotuj komunikat panelu i porównaj go z ekwipunkiem w grze
 | 14 | Brak `companion_port` w `mp.ini` | sekcja: `Unavailable - companion not configured: set companion_port ...` |
 | 15 | Postać w trakcie ładowania lub respawnu | `Refused: your character is not in the world right now [not_in_world]` |
 
+## Runda 2: Item Giver i test akceptacyjny Jaspis ×5
+
+Pakiet: `kcdmp-companion-kt_vitals-2.1.0.zip`. Instalacja i ustawienia: `README.md` z pakietu. W logu
+serwera: `[kt_grant] 1.1.0: grants ON ...`.
+
+| # | Krok | Oczekiwany wynik |
+|---|---|---|
+| J1 | Zanotuj liczbę Jaspisu w ekwipunku i ciężar postaci | punkt wyjścia |
+| J2 | Item Browser: „Jaspis” → „Open in Item Giver” | ID `e0db7ff2-cde0-455f-9af8-ce4f39055196`, waga 0,55 |
+| J3 | Amount 5, Health 100, „Add to Inventory” → „Add” | `Added 5x Jasper ... (a -> a+5); weight +5 x 0.55 = 2.75` |
+| J4 | Sprawdź ekwipunek w grze | Jaspis +5, stan 100%, ciężar +2,75 |
+| R1 | „Repeat Last Grant” → ostrzeżenie → „Add again” | kolejne +5 |
+| M1 | Zaznacz 3 przedmioty, „Add Multiple (3 checked)” → „Add all” | 3 wyniki po kolei i `Batch: 3 granted, ...` |
+| L1 | `/kt_unlink`, potem „Add to Inventory” | `Refused: not linked ...`; po `/kt_link` działa |
+| T1 | `link_ttl_minutes = 1`, `/reload`, `/kt_link`, odczekaj 2 min | `Refused: the link expired ...` |
+| C1 | Zatrzymany serwer companiona (port zamknięty) | `Not delivered: ... nothing was added` |
+
 ## PASS / FAIL
 
 **PASS:**

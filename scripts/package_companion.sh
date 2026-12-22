@@ -9,10 +9,10 @@ NAME="kcdmp-companion-kt_vitals-${VERSION}"
 STAGE="$OUT/$NAME"
 rm -rf "$STAGE" "$OUT/$NAME.zip"
 mkdir -p "$STAGE"
-for f in kt_vitals.lua kt_grant.lua kt_host_example.lua README.md CHANGELOG.md; do
+for f in kt_vitals.lua kt_grant.lua kt_settings.lua kt_host_example.lua README.md CHANGELOG.md; do
   cp "kcdmp-companion/kt_vitals/$f" "$STAGE/"
 done
-( cd "$STAGE" && sha256sum kt_vitals.lua kt_grant.lua kt_host_example.lua README.md CHANGELOG.md > SHA256SUMS.txt )
+( cd "$STAGE" && sha256sum kt_vitals.lua kt_grant.lua kt_settings.lua kt_host_example.lua README.md CHANGELOG.md > SHA256SUMS.txt )
 # Windows' own bsdtar writes zip archives (-a picks the format from the .zip suffix).
 TAR=/c/Windows/System32/tar.exe
 ( cd "$OUT" && "$TAR" -a -c -f "$NAME.zip" "$NAME" )

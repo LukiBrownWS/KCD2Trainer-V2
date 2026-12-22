@@ -202,3 +202,19 @@ z identycznymi klasami.
 **Zgodność wersji:** sygnatury z SDK 0.52 są identyczne z aktualną dokumentacją online.
 0.54.0 nie jest sprawdzone, dlatego moduł przy starcie kontroluje obecność każdej funkcji
 (`server_api_missing`).
+
+## D10 — Item Giver: partia to seria osobnych nadań, potwierdzenie tylko przy dokładnym przyroście (Stage 5 r.2, 2026-12-22)
+
+- **Add Multiple** nie ma osobnego endpointu. To kolejka zwykłych `POST /kt/v1/grant`, każdy
+  z własnym `request_id`, po kolei (1 s odstępu, maks. 50). Dzięki temu polityka, limity
+  i idempotencja serwera działają bez zmian, a raport pokazuje wynik każdej pozycji.
+- **Repeat Last Grant** to świadomie NOWE żądanie (nowy `request_id`), zawsze po potwierdzeniu
+  z ostrzeżeniem, że przedmiot zostanie dodany ponownie.
+- **Potwierdzenie:** `after - before == amount` po stronie serwera i klienta. Większy przyrost też
+  jest „niepotwierdzony”, bo nie dowodzi, że to nasze nadanie.
+- **`NotDelivered` tylko wtedy, gdy żadna próba się nie połączyła** (WinHTTP 12029/12007/12005).
+  Każda inna porażka transportu to `Unknown`.
+- **Kopiowanie:** rozróżniamy definicję (tekst), parametry nadania, nową instancję (przez serwer)
+  i pełny duplikat instancji (nieobsługiwany, bo API odtwarza tylko klasę, ilość, stan i jakość).
+- **Ikony** przedmiotów pominięte: wymagają ładowania tekstur w rendererze D3D12, którego nie
+  ruszamy bez wykazanego problemu.

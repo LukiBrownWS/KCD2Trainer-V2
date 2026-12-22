@@ -357,3 +357,20 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **Build obok uruchomionej gry:** gra trzyma `build\KCD2Trainer-V2.dll`, więc buduj przez
   `./scripts/test.sh --build-dir <inny>`. Zmienna `KT_BUILD_DIR` nie przechodzi, gdy shebang uruchamia
   bash z innego środowiska MSYS.
+
+## Stage 5 runda 2 — ograniczenia (2026-12-22)
+
+- **Runda 2 nie była uruchomiona na żadnym serwerze ani w grze.** Testy to mocki. Test na
+  prawdziwym procesie serwera 0.52 z rundy 1 nie obejmuje `kt_settings.lua`, wygasania linku ani
+  `/kt_unlink`.
+- **Brak ikon** w Item Giver.
+- **Miejsce w ekwipunku:** API serwera nie zgłasza „braku miejsca”, więc nie ma takiego wyniku.
+- **Potwierdzenie „dokładnie o N”** może dać fałszywe „unconfirmed”, gdyby tryb gry zmieniał tę samą
+  klasę w reakcji na nadanie (w tym samym wywołaniu).
+- **Pełne duplikowanie instancji** (tagi, indywidualne metadane) nie jest obsługiwane.
+- **Po restarcie serwera** pamięć `request_id` ginie (przeżywa tylko `/reload`).
+- **Timeout przy łączeniu** (np. port za firewallem, który porzuca pakiety) daje w WinHTTP błąd
+  12002, więc wynik to `Unknown`, a nie `NotDelivered`. Celowo ostrożnie.
+- **Odmowa po zgubionej odpowiedzi** kończy się `Unknown`, także gdy w rzeczywistości nic nie dodano
+  (np. pierwsza próba nie dotarła). Celowo: lepiej kazać sprawdzić ekwipunek niż dać dwa razy.
+- **Raport partii** to liczniki i historia ostatnich 50 wyników; brak eksportu.

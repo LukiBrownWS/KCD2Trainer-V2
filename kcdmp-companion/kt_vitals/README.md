@@ -1,12 +1,12 @@
-# kt_vitals 2.0 + kt_grant 1.0 — companion serwerowy KCD2Trainer-V2 dla KCD:MP
+# kt_vitals 2.1 + kt_grant 1.1 — companion serwerowy KCD2Trainer-V2 dla KCD:MP
 
 Pakiet instaluje **operator serwera KCD:MP** w swoim trybie gry. Daje trenerowi KCD2Trainer-V2
 konkretnego gracza dwie rzeczy, obie wyłącznie dla **tego samego** gracza:
 
 1. **kt_vitals:** odczyt jego zdrowia i staminy tak, jak liczy je serwer. Tylko odczyt.
-2. **kt_grant** (opcjonalnie, domyślnie **wyłączony**): „Add to inventory” w przeglądarce
-   przedmiotów trenera. Serwer sam wywołuje udokumentowane `GivePlayerItem` dla tego gracza, według
-   zasad ustalonych przez operatora.
+2. **kt_grant** (opcjonalnie, domyślnie **wyłączony**): okno „Item Giver” w trenerze. Serwer sam
+   wywołuje udokumentowane `GivePlayerItem` dla tego gracza, według zasad ustalonych przez operatora,
+   i potwierdza wynik odczytem `GetPlayerInventory`.
 
 Nic tu nie obchodzi zabezpieczeń klienta KCD:MP. Wszystko dzieje się po stronie serwera, przez
 oficjalne API (docs.kcd-mp.com), za zgodą operatora.
@@ -15,122 +15,165 @@ oficjalne API (docs.kcd-mp.com), za zgodą operatora.
 
 | Plik | Rola |
 |---|---|
-| `kt_vitals.lua` | link `/kt_link`, nasłuch TCP, trasa `GET /kt/v1/vitals`, router dla modułów |
+| `kt_vitals.lua` | `/kt_link`, `/kt_unlink`, nasłuch TCP, `GET /kt/v1/vitals`, router dla modułów |
 | `kt_grant.lua` | `GET /kt/v1/capabilities`, `POST /kt/v1/grant` (polityka, walidacja, `GivePlayerItem`, potwierdzenie) |
-| `kt_host_example.lua` | kompletny przykład wpięcia w tryb gry wraz z ustawieniami |
+| `kt_settings.lua` | **konfiguracja operatora** (port, wygasanie linku, polityka nadawania) |
+| `kt_host_example.lua` | kompletny przykład wpięcia w tryb gry (5 linii) |
 | `README.md`, `CHANGELOG.md`, `SHA256SUMS.txt` | dokumentacja i sumy kontrolne |
 
-## Wymagania i zgodność
+## Wymagania — KCD:MP 0.54.x
 
-- Lua trybu gry KCD:MP z luanet (tryby Lua serwera są „trusted”, zgodnie z dokumentacją).
+- Serwer KCD:MP z trybem gry w Lua (tryby Lua serwera są „trusted” i mają luanet, zgodnie
+  z dokumentacją) — tego używa nasłuch TCP.
 - **Katalog przedmiotów serwera** (eksport tabel: `tools/KcdMp.ExportTables.exe` →
-  `data/combat/items.json`, `[combat] tables` w `server.toml`). Bez niego `GetItemInfo` nic nie zna,
-  a `kt_grant` odmawia (`unknown_item`), chyba że ustawisz `allow_unverified = true`.
-- **Wykorzystane API:** `GivePlayerItem`, `GetPlayerInventory`, `GetItemInfo`, `IsPlayerAdmin`,
-  `IsPlayerInWorld`, `GetPlayerName`, `GetPlayerUid`, `SendClientMessage`, `RegisterCommand`,
-  `JsonEncode`, `JsonDecode`, `SetTimer`, `KillTimer`, `GetServerTime`, `Log`.
-  - Przy starcie `kt_grant` sprawdza każdą z nich. Jeśli którejś brakuje, wyłącza nadawanie i podaje
-    w logu oraz w odpowiedzi nazwę brakującej funkcji (`server_api_missing`).
-- **Sprawdzone:**
-  - na prawdziwym procesie `KcdMp.Server` **0.52.0**: wszystkie funkcje obecne; katalog z eksportu
-    0.52 rozpoznał 5604/5604 GUID-ów gry bazowej z tymi samymi klasami; `GivePlayerItem` dla
+  `data/combat/items.json`, `[combat] tables` w `server.toml`). Bez niego `GetItemInfo` nic nie zna
+  i `kt_grant` odmawia (`unknown_item`). Przedmioty z modów serwer zna tylko wtedy, gdy jego eksport
+  je obejmuje.
+- **Wykorzystane API serwera** (wszystkie z oficjalnej dokumentacji):
+  `GivePlayerItem(pid, item, amount, health, quality)`, `GetPlayerInventory(pid)`,
+  `GetItemInfo(key)`, `IsPlayerAdmin`, `IsPlayerInWorld`, `IsPlayerConnected`, `GetPlayerName`,
+  `GetPlayerUid`, `SendClientMessage`, `RegisterCommand`, `JsonEncode`, `JsonDecode`, `SetTimer`,
+  `KillTimer`, `GetServerTime`, `Log`.
+- **Stan sprawdzenia zgodności (uczciwie):**
+  - sprawdzone na prawdziwym procesie `KcdMp.Server` **0.52.0**: wszystkie funkcje obecne; katalog
+    rozpoznał 5604/5604 GUID-ów gry bazowej z tymi samymi klasami; `GivePlayerItem` dla
     niepołączonego gracza zwraca `false`;
-  - sygnatury w aktualnej dokumentacji online są identyczne.
-- **Niesprawdzone:** serwer **0.54.0** i nadanie przedmiotu prawdziwemu, połączonemu graczowi.
-  Zgodności nie zakładamy: kontrola API przy starcie powie, jeśli czegoś brak.
+  - sygnatury w aktualnej dokumentacji online są identyczne;
+  - **0.54.x nie zostało sprawdzone na żywym serwerze.** Dlatego `kt_grant` przy starcie sprawdza
+    obecność każdej funkcji. Jeśli którejś brakuje, w logu pojawi się
+    `grants OFF - this server lacks <nazwa>` i nadawanie pozostaje wyłączone.
 
 ## Instalacja (operator)
 
-1. Skopiuj `kt_vitals.lua` i `kt_grant.lua` obok skryptu trybu gry (folder z `[gamemode] script`).
-2. Wklej do swojego trybu punkty (1)–(5) z `kt_host_example.lua`: `require`, ustawienia,
-   `KtVitalsInit` w `OnGameModeInit`, `KtVitalsOnConnect` w `OnPlayerConnect`, `KtVitalsOnDisconnect`
-   w `OnPlayerDisconnect`, `KtVitalsExit` w `OnGameModeExit`.
-3. Otwórz lub przekieruj **TCP** na `port` (np. 27880), jeśli gracze łączą się spoza Twojej sieci.
-4. Zrestartuj serwer albo wykonaj `/reload`. Log serwera musi zawierać:
-   - `[kt_grant] 1.0.0: grants OFF - the server operator has not enabled item grants` albo
-     `grants ON for ...`;
-   - `[kt_vitals] listening on TCP 0.0.0.0:27880`.
-5. Podaj graczom numer portu. Wpisują go w `%LOCALAPPDATA%\KCD2Trainer-V2\mp.ini` jako
-   `companion_port = 27880`.
+1. **Kopia zapasowa:** skopiuj obecny plik trybu gry (np. `gamemodes/twoj_tryb.lua`) jako
+   `twoj_tryb.lua.bak`. Będzie potrzebny do rollbacku.
+2. Skopiuj `kt_vitals.lua`, `kt_grant.lua` i `kt_settings.lua` obok skryptu trybu gry (folder
+   z `[gamemode] script` w `server.toml`).
+3. Wklej do swojego trybu 5 oznaczonych linii z `kt_host_example.lua`:
+   - `require("kt_vitals")` na górze pliku;
+   - `KtVitalsInit(KtVitalsSettings())` w `OnGameModeInit`;
+   - `KtVitalsOnConnect(pid)` w `OnPlayerConnect`;
+   - `KtVitalsOnDisconnect(pid)` w `OnPlayerDisconnect`;
+   - `KtVitalsExit()` w `OnGameModeExit`.
+4. Ustaw `kt_settings.lua` (sekcja niżej). Otwórz lub przekieruj **TCP** na `port`, jeśli gracze
+   łączą się spoza Twojej sieci.
+5. Zrestartuj serwer albo wykonaj `/reload`. Log serwera musi zawierać:
+   - `[kt_grant] 1.1.0: grants OFF - the server operator has not enabled item grants` (domyślnie)
+     albo `[kt_grant] 1.1.0: grants ON for everyone|admins, max N per request`;
+   - `[kt_vitals] listening on TCP 0.0.0.0:<port>`.
+6. Podaj graczom numer portu. Wpisują go w `%LOCALAPPDATA%\KCD2Trainer-V2\mp.ini` jako
+   `companion_port = <port>`.
 
-## Ustawienia kt_grant (`grant = { ... }` w `KtVitalsInit`)
+## Konfiguracja (`kt_settings.lua`)
+
+Plik jest czytany na nowo przy każdym `/reload`. Gdy się nie wczyta (błąd składni albo brak pliku),
+companion **nie otwiera portu** i pisze `[kt_vitals] NOT serving: no settings`. Błędna wartość `bind`
+zawęża nasłuch do `127.0.0.1`. Zły typ wartości (np. `per_minute = "10"`,
+`enabled = "true"`) albo nieznany klucz są zgłaszane w logu i zastępowane wartością domyślną.
 
 | Klucz | Domyślnie | Znaczenie |
 |---|---|---|
-| `enabled` | `false` | włącza nadawanie przedmiotów |
-| `who` | `"admins"` | `"admins"` (`IsPlayerAdmin`) albo `"everyone"`; ranga admina nie jest wymagana, jeśli wybierzesz `"everyone"` |
-| `max_amount` | `100` | maksimum na jedno żądanie (serwer: 5000 na wywołanie) |
-| `per_minute` | `10` | żądań na gracza na minutę |
-| `items_per_minute` | `500` | sztuk na gracza na minutę |
-| `allow_quality` | `true` | gracz może wybrać jakość I–IV |
-| `allow_health` | `true` | gracz może wybrać stan 0–100 |
-| `categories` | `nil` | lista dozwolonych kategorii `GetItemInfo` (np. `{"Food","Herb"}`); `nil` = wszystkie |
-| `deny_categories` | `{}` | zakazane kategorie (np. `{"Money"}`) |
-| `deny_items` | `{}` | zakazane GUID-y klas |
-| `allow_unverified` | `false` | `true` = zleca GUID-y nieznane katalogowi serwera (niezalecane). Taki przedmiot nie ma kategorii, więc przy ustawionych `categories`/`deny_categories` jest odrzucany (`category_unknown`). Serwer dla nieznanego klucza „nic nie robi”, więc wynik zwykle brzmi `unconfirmed` |
-| `allow_without_uid` | `false` | `true` = także gracze bez `GetPlayerUid` (wejście bez launchera); tożsamość wtedy tylko po nicku |
-| `notify_player` | `true` | linia czatu `[kt] added Nx ...` dla gracza |
-| `audit_log` | `true` | linia w logu serwera: kto, co, ile, jakość, stan, potwierdzenie |
-| `cache_minutes` | `15` | jak długo pamiętany jest wynik `request_id` (ochrona przed duplikatem); minimum 5. Pamięć przeżywa `/reload` trybu |
+| `port` | `27880` | port TCP companiona |
+| `bind` | `"0.0.0.0"` | interfejs; `"127.0.0.1"` = tylko ta maszyna |
+| `link_ttl_minutes` | `720` | po ilu minutach link wygasa (`0` = do rozłączenia / nowego linku / `/kt_unlink`) |
+| `rate_per_second`, `burst` | `4`, `8` | limit zapytań HTTP na adres |
+| `grant.enabled` | `false` | włącza nadawanie przedmiotów (musi być dokładnie `true`) |
+| `grant.who` | `"admins"` | `"admins"` (`IsPlayerAdmin`) albo `"everyone"` — tryb self-service na serwerze prywatnym lub testowym |
+| `grant.max_amount` | `100` | maksimum na jedno żądanie (serwer: 5000 na wywołanie) |
+| `grant.per_minute` | `10` | żądań na gracza na minutę |
+| `grant.items_per_minute` | `500` | sztuk na gracza na minutę |
+| `grant.allow_quality` | `true` | gracz może wybrać jakość I–IV |
+| `grant.allow_health` | `true` | gracz może wybrać stan 0–100 |
+| `grant.categories` | brak | lista dozwolonych kategorii `GetItemInfo` (np. `{ "Food", "CraftingMaterial" }`) |
+| `grant.deny_categories` | `{ "Money" }` | zakazane kategorie |
+| `grant.deny_items` | `{}` | zakazane GUID-y klas |
+| `grant.allow_unverified` | `false` | `true` = także GUID-y nieznane katalogowi (niezalecane); taki przedmiot nie ma kategorii, więc przy regułach kategorii dostaje `category_unknown` |
+| `grant.allow_without_uid` | `false` | `true` = także gracze bez `GetPlayerUid` (wejście bez launchera); tożsamość wtedy tylko po nicku |
+| `grant.notify_player` | `true` | linia czatu dla gracza po każdym nadaniu |
+| `grant.audit_log` | `true` | linia w logu serwera po każdym nadaniu |
+| `grant.cache_minutes` | `15` | jak długo pamiętany jest wynik `request_id` (ochrona przed duplikatem; minimum 5; przeżywa `/reload`) |
 
-Nieznany klucz oraz wartość złego typu (np. `per_minute = "10"`, `enabled = "true"`) są zgłaszane
-w logu i zastępowane wartością domyślną. `enabled` musi być dokładnie `true`.
+## Uprawnienia i linkowanie
 
-## Przebieg „Add to inventory” (gracz)
+- Gracz kopiuje z panelu „Multiplayer (KCD:MP)” trenera komendę `/kt_link KOD` i wpisuje ją w czacie.
+  **Serwer sam ustala pid** gracza, który wpisał komendę. Treść żądania nie zawiera pid, więc trener
+  nie może wskazać innego gracza.
+- Link jest ważny dla tej samej osoby (pid + nick + `GetPlayerUid`). Wygasa po `link_ttl_minutes`
+  (odpowiedź `link_expired`), znika przy rozłączeniu, ponownym połączeniu na tym pid i po
+  `/kt_unlink` (gracz sam unieważnia swój kod).
+- Kto może nadawać przedmioty, decyduje wyłącznie operator (`grant.who`). Trener nie wymusza rangi
+  admina.
 
-1. W panelu „Multiplayer (KCD:MP)” trenera skopiuj `/kt_link KOD` i wpisz w czacie gry.
-2. W Item Browser wybierz przedmiot, ilość, opcjonalnie jakość i stan, potem kliknij „Add to
-   inventory” i potwierdź w oknie dialogowym.
-3. Trener wysyła `POST /kt/v1/grant` z losowym `request_id`. Companion po kolei:
-   - sprawdza link (pid, nick, uid), politykę i katalog;
-   - wywołuje `GivePlayerItem(pid, class, amount, health, quality)`;
-   - liczy ten przedmiot w `GetPlayerInventory` przed i po nadaniu;
-   - odpowiada `granted` (rejestr serwera urósł o tę ilość) albo `unconfirmed` (zlecone, ale rejestr
-     tego nie pokazuje; czat gracza: „NOT confirmed”). Wyjątek w `GivePlayerItem` daje `give_error`
-     (status `unknown`), zapamiętany, więc nigdy niepowtarzany.
-4. Panel pokazuje wynik albo dokładny powód odmowy (`not_admin`, `bad_amount`, `unknown_item`,
-   `category_denied`, `category_unknown`, `no_uid`, `quota`, `not_in_world`, `disconnected`,
-   `grant_disabled`…).
+## Przebieg nadania
 
-### Ochrona przed podwójnym wykonaniem
+1. Trener wysyła `POST /kt/v1/grant` z losowym `request_id` (128 bitów).
+2. Companion sprawdza: link, `request_id` w pamięci (powtórzenie → ten sam wynik, bez drugiego
+   nadania), politykę operatora, katalog (`GetItemInfo`), obecność postaci w świecie, limity.
+3. Liczy sztuki tej klasy w `GetPlayerInventory` przed nadaniem, wywołuje
+   `GivePlayerItem(pid, klasa, ilość, stan, jakość)` i liczy po nadaniu.
+4. Odpowiada:
+   - `granted` — rejestr serwera urósł o dokładnie zleconą ilość (np. Jaspis `0 -> 5`);
+   - `unconfirmed` — zlecone, ale rejestr tego nie pokazuje (czat: „NOT confirmed”);
+   - odmowa z kodem (`not_admin`, `bad_amount`, `bad_item`, `unknown_item`, `category_denied`,
+     `category_unknown`, `item_denied`, `no_uid`, `quota`, `not_in_world`, `disconnected`,
+     `grant_disabled`, `server_api_missing`);
+   - `give_error` (status `unknown`) — `GivePlayerItem` zgłosiło błąd; wynik zapamiętany, nigdy
+     niepowtarzany.
+5. Trener ponawia zgubione odpowiedzi wyłącznie z tym samym `request_id` (do 6 prób). Brak
+   odpowiedzi nigdy nie jest pokazywany jako dodanie przedmiotu.
 
-- Każde żądanie ma `request_id`. Ten sam `request_id` od tego samego gracza (uid, a bez uid nick)
-  dostaje **ten sam** wynik ponownie (`replayed: true`), bez drugiego nadania. Działa też po
-  rozłączeniu i ponownym `/kt_link`.
-- Trener ponawia zgubione odpowiedzi wyłącznie z tym samym `request_id` (do 6 prób).
-- Odmowy przejściowe (`not_in_world`, `quota`, `disconnected`) nie są zapamiętywane, więc to samo
-  żądanie może się udać później. Nadanie zapamiętywane jest zawsze, nawet gdy budowanie odpowiedzi
-  się nie powiedzie.
-- Jedno żądanie naraz na trenera, minimum 1,5 s odstępu. Po stronie serwera działa limit na adres
-  oraz limity na gracza.
+**Add Multiple i limity:** partia to osobne nadania po kolei. Po przekroczeniu `per_minute` trener
+czeka na serwer (do ok. 80 s na pozycję), więc przy domyślnych `10` na minutę duża partia trwa kilka
+minut; można ją przerwać („Cancel remaining”). Partia zatrzymuje się sama przy braku połączenia,
+wyniku nieznanym, braku lub wygaśnięciu linku i przy wyłączonym nadawaniu.
 
-## Protokół (dla integratorów)
+## Logowanie
 
-- `GET /kt/v1/capabilities` (nagłówek `X-KT-Link`) →
-  `{"v":1,"companion":"kt_vitals","version":"1.0.0","grant":{"enabled":..,"code":..,"message":..,"who":..,"admin":..,"max_amount":..,"per_minute":..,"items_per_minute":..,"quality":..,"health":..,"unverified":..,"categories":[..]}}`
-- `POST /kt/v1/grant` (nagłówek `X-KT-Link`, treść ≤ 4096 B) →
-  `{"v":1,"request_id":"<16-32 hex>","item":"<GUID klasy>","amount":N,"quality":1..4|null,"health":0..100|null}`
-- Odpowiedź:
-  `{"v":1,"ok":..,"status":"granted"|"unconfirmed"|"refused"|"unknown","code":..,"message":..,"request_id":..,"item":..,"class":..,"name":..,"display":..,"category":..,"amount":..,"quality":..,"health":..,"character":..,"confirmed":..,"before":..,"after":..,"replayed":..}`
-- **Kody HTTP:** 200 nadane lub `unconfirmed`; 400 zła treść lub wartości (nagłówek > 2048 B: 400 i zamknięcie
-  połączenia; klient, który wysłał więcej, może zobaczyć reset TCP); 403 `not_linked` / `not_admin` / `no_uid` / `*_denied` / `category_unknown`;
-  404 przedmiot nieznany katalogowi; 409 `not_in_world`; 410 `disconnected`; 413 treść za duża;
-  429 limity; 500 `give_error`; 503 `grant_disabled` / `server_api_missing`.
+- **Log serwera:**
+  - start: `[kt_grant] 1.1.0: grants ON/OFF ...`, `[kt_vitals] listening on TCP ...`;
+  - każde nadanie (`audit_log`): `[kt_grant] <postać> (pid N) <- 5x bsmt_jaspis <GUID> q=nil h=100 confirmed=true`;
+  - błędy konfiguracji i błędy API (`GivePlayerItem raised: ...`).
+- Kody linków nie trafiają do logu serwera ani do logu trenera. Log trenera nie zawiera adresu
+  serwera ani nicku.
+
+## Odinstalowanie i rollback
+
+**Szybkie wyłączenie samego nadawania** (bez zmian w trybie gry): w `kt_settings.lua` ustaw
+`grant = { enabled = false }`, potem `/reload`. Log pokaże `grants OFF`.
+
+**Pełne usunięcie:**
+1. Przywróć kopię zapasową trybu gry (`twoj_tryb.lua.bak` → `twoj_tryb.lua`) albo usuń z niego
+   5 wklejonych linii.
+2. Usuń `kt_vitals.lua`, `kt_grant.lua`, `kt_settings.lua` z folderu trybu gry.
+3. Zrestartuj serwer (pełny restart zamyka też nasłuch TCP; samo `/reload` z usuniętym
+   `KtVitalsExit` mógłby zostawić port otwarty do restartu).
+4. Zamknij przekierowanie portu TCP, jeśli było otwarte.
+
+**Powrót do poprzedniej wersji pakietu:** podmień trzy pliki Lua na te z poprzedniego ZIP-a
+i zrestartuj serwer. Pakiet nie zapisuje nic na dysku ani w bazie danych serwera, więc nie ma
+danych do migracji. Pamięć `request_id` żyje tylko w pamięci procesu.
+
+## Test akceptacyjny: Jaspis ×5
+
+1. Operator: `grant = { enabled = true, who = "everyone" }` (albo `admins` i nadana ranga), `/reload`.
+2. Gracz: `/kt_link KOD`, potem w trenerze Item Browser → wyszukaj „Jaspis” → „Open in Item Giver”.
+   Sprawdź: ID `e0db7ff2-cde0-455f-9af8-ce4f39055196`, kategoria „Crafting material”, waga 0,55.
+3. Amount 5, zaznacz „Health / condition” = 100, jakość „item's own” → „Add to Inventory” → „Add”.
+4. Oczekiwane:
+   - trener: `Added 5x Jasper to <postać> - confirmed by the server's inventory records (a -> a+5); weight +5 x 0.55 = 2.75`;
+   - czat: `[kt] added 5x Jasper`;
+   - log serwera: `[kt_grant] <postać> (pid N) <- 5x bsmt_jaspis e0db7ff2-... q=nil h=100 confirmed=true`;
+   - w grze: Jaspis 5 sztuk, stan 100%, ciężar postaci +2,75.
 
 ## Bezpieczeństwo
 
-- Kod linku (50 bitów, nowy przy każdym uruchomieniu trenera) wiąże żądania z **jednym** graczem.
-  `/kt_link` nie jest komendą `secret`, bo SDK zabrania przechowywania jej argumentu.
-- Gracz może dodać przedmiot tylko **sobie**, tylko gdy operator na to pozwolił i tylko w ramach
-  limitów. Każde nadanie trafia do logu serwera (`audit_log`).
-- `KtVitalsOnConnect` i `KtVitalsOnDisconnect` kasują link danego pid. Bez nich nowy gracz z tym
-  samym pid i tym samym nickiem (bez uid) mógłby przejąć link. Domyślne `allow_without_uid = false`
-  zamyka tę lukę także po stronie nadawania.
 - Endpoint to zwykły HTTP. Jeśli nadawanie jest włączone, wystaw port tylko tam, gdzie to konieczne.
+- Kod linku (50 bitów, nowy przy każdym uruchomieniu trenera) wiąże żądania z jednym graczem.
+  `/kt_link` nie jest komendą `secret`, bo SDK zabrania przechowywania jej argumentu, a companion musi
+  go przechować.
 
 ## Testy
 
-- `lua tests/lua/test_kt_vitals.lua` i `lua tests/lua/test_kt_grant.lua` z katalogu głównego
-  repozytorium. To testy na **mockowanym** API serwera (Lua 5.4).
-- Test na prawdziwym serwerze z graczem opisuje `docs/MANUAL_SMOKE_TEST_STAGE5_GRANT.md` w repozytorium
-  trenera.
+`lua tests/lua/test_kt_vitals.lua` i `lua tests/lua/test_kt_grant.lua` z katalogu głównego
+repozytorium trenera (Lua 5.4). To testy na **mockowanym** API serwera, a nie testy na prawdziwym
+serwerze.
