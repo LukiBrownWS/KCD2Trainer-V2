@@ -1,7 +1,9 @@
 #include "render/dx12_renderer.hpp"
 
 #include "render/dx12_hook.hpp"
+#include "render/item_browser_panel.hpp"
 #include "render/mp_panel.hpp"
+#include "render/ui_font.hpp"
 #include "render/player_state_panel.hpp"
 #include "render/proof_of_life.hpp"
 #include "render/win32_input.hpp"
@@ -651,6 +653,7 @@ bool Dx12Renderer::ensure_imgui_context_and_win32_backend(HWND hwnd, std::string
         // positions are ever wanted.
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
+        kt::render::add_ui_font(io);  // Stage 3: Polish/Czech item names need Latin Extended-A glyphs
         imgui_context_initialized_ = true;
     }
 
@@ -796,6 +799,16 @@ void Dx12Renderer::set_player_state_source(const IDataSource* source) {
 const IDataSource* Dx12Renderer::player_state_source_for_test() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     return player_state_source_;
+}
+
+void Dx12Renderer::set_item_browser(kt::render::ItemBrowserPanel* panel) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    item_browser_ = panel;
+}
+
+kt::render::ItemBrowserPanel* Dx12Renderer::item_browser_for_test() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return item_browser_;
 }
 
 void Dx12Renderer::set_multiplayer_source(const MultiplayerDataSource* source) {
@@ -1068,6 +1081,8 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
                                      : PlayerState{false, 0.0, 0.0, "player-state source not wired up"};
             kt::render::draw_player_state_panel(player_state);
         }
+        // Stage 3: the Item Browser (local game data only - same in SP and KCD:MP sessions).
+        if (item_browser_) item_browser_->draw();
     }
     ImGui::Render();
     // Finding C2: publish this frame's want-capture flags for the window thread's should_swallow()

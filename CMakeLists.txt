@@ -42,6 +42,17 @@ set(KT_V2_PORTABLE_SOURCES
   src/data/mp_status.cpp
   src/data/mp_poller.cpp
   src/render/mp_panel_model.cpp
+  src/pak/zip_archive.cpp
+  src/pak/inflate_stb.cpp
+  src/items/item_xml.cpp
+  src/items/item_model.cpp
+  src/items/item_database.cpp
+  src/items/item_search.cpp
+  src/items/item_details.cpp
+  src/items/item_templates.cpp
+  src/items/item_repository.cpp
+  src/items/item_sources.cpp
+  src/items/item_browser_model.cpp
 )
 if(WIN32)
   list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp src/loader/loader_paths.cpp
@@ -50,6 +61,8 @@ if(WIN32)
 endif()
 add_library(kt_v2_portable STATIC ${KT_V2_PORTABLE_SOURCES})
 target_include_directories(kt_v2_portable PUBLIC src)
+# stb_image.h (MIT / public domain, third_party/stb): only its zlib decoder, for .pak entries.
+target_include_directories(kt_v2_portable PRIVATE ${KT_ROOT}/third_party/stb)
 if(WIN32)
   # psapi (GameEngine::attach()'s GetModuleInformation): a stock Windows system DLL, same standing
   # as d3d12/dxgi/dwmapi below - not a MinGW runtime dependency, so check_distribution.sh's denylist
@@ -84,7 +97,7 @@ endif()
 if(WIN32)
   set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp src/render/dx12_renderer.cpp src/render/win32_input.cpp
     src/render/liveness_diagnostic.cpp src/render/proof_of_life.cpp src/render/player_state_panel.cpp
-    src/render/mp_panel.cpp)
+    src/render/mp_panel.cpp src/render/item_browser_panel.cpp src/render/ui_font.cpp)
   add_library(kt_v2_render STATIC ${KT_V2_RENDER_SOURCES})
   target_include_directories(kt_v2_render PUBLIC src)
   target_compile_definitions(kt_v2_render PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

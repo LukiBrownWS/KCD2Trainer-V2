@@ -294,6 +294,25 @@ się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie u�
 - Zaparkowane: M4, M5.
 - Wynik zawężonej ponownej recenzji: patrz `WORKLOG.md`.
 
+## Stage 3 — Item Browser — status: ZAIMPLEMENTOWANY, przetestowany automatycznie i na prawdziwych plikach gry, NIE potwierdzony w grze (2026-12-22)
+
+- **Źródła:** `Tables.pak` (`item.xml` + `item__*.xml`, wersja ItemClasses 8), `English_xml.pak` /
+  `Polish_xml.pak`, mody serwerów KCD:MP z `%LOCALAPPDATA%\KcdMp\servermods`.
+- **Odczyt na tym komputerze (live test, 2026-12-22):**
+  - 6541 przedmiotów z 29 plików tabel;
+  - 1045 rekordów z 13 modów serwera, w tym 108 nadpisujących rekordy bazowe;
+  - 0 pominiętych, 8 z problemami danych;
+  - 6249 z nazwą EN/PL.
+- **Funkcje:**
+  - kategorie (8 grup, 23 kategorie szczegółowe);
+  - wyszukiwanie EN/PL, nazwa wewnętrzna lub ID;
+  - filtry i sortowanie, szczegóły;
+  - kopiowanie ID/XML/JSON;
+  - eksport JSON/XML do `%LOCALAPPDATA%\KCD2Trainer-V2\exports`.
+- **Feature Registry:** `items.browser` (Both, Tested); `mp.item_catalog` → Tested.
+- **Nie potwierdzone w grze:** okno, czcionka, schowek, eksport. Procedura:
+  `docs/MANUAL_SMOKE_TEST_STAGE3.md`. Ograniczenia: `KNOWN_ISSUES.md`.
+
 ## Infrastruktura testowa (stan na 2026-12-22, po Stage 2B MP)
 
 - 251 testów natywnych i 36 sprawdzeń Lua (`tests/lua/test_kt_vitals.lua`, wymaga Lua 5.4;

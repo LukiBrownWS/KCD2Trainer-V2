@@ -290,3 +290,49 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   `KcdMp_client.dll` załaduje się dopiero PO instalacji hooka w sesji uznanej za SP, nie zostanie
   wykryty. W obserwowanych sesjach KCD:MP ładuje się przed naszym DLL (`client.log`: „hook watch:
   + KCD2Trainer-V2.dll”). Okresowego sprawdzania nie dodano, bo brak dowodu potrzeby.
+
+## Stage 3 (Item Browser) — ograniczenia (2026-12-22)
+
+- **Tylko przeglądanie.** Nie ma dodawania przedmiotów do ekwipunku. Wymagałoby to Lua albo
+  pamięci gry; w MP to zakaz (guard KCD:MP, przedmioty są autorytatywne po stronie serwera). W SP
+  będzie to osobny etap.
+- **Nadpisania przez mody serwera** stosują semantykę „table patch” KCD2 (późniejszy rekord
+  z tym samym `Id` wygrywa). Na danych użytkownika to 108 rekordów. **Nie potwierdzono w grze**,
+  że KCD:MP ładuje mody w tej kolejności i z tą semantyką. Panel oznacza je jako „mod*” i pokazuje,
+  co nadpisały.
+- **Wybór serwera:** gdy w `servermods\` jest kilka folderów serwerów, wczytywany jest najnowszy
+  (data modyfikacji). Panel mówi o tym w „Data notes”.
+- **Mody w `Content\Mods\`** gry nie są wczytywane. Jest tam tylko `bspextra` (artefakt BSP),
+  świadomie pominięty.
+- **213 elementów ubioru bez `UiSound`** (176 z gry, 39 z modów) zostaje „Wearable
+  (unclassified)”. Mamy tylko heurystykę po nazwie modelu, więc ich nie zgadujemy.
+- **Braki w samych danych gry:**
+  - 8 rekordów ma `UIName` bez wpisu lokalizacji;
+  - kilka kluczy w Tables.pak kończy się znakiem nowej linii;
+  - 284 rekordy w ogóle nie mają `UIName` (głównie narzędzia NPC i aliasy).
+
+  Pokazujemy je pod nazwą wewnętrzną z adnotacją.
+- **Elementy podrzędne dokumentów** (`DocumentContent`, `Image`, `Phase`: 577) nie wchodzą do
+  definicji XML/JSON rekordu; eksportowany jest tylko element rekordu z atrybutami.
+- **Ikony przedmiotów** nie są wyświetlane (wymagałoby dekodowania DDS z innych paków).
+- **Czcionka UI:** jeśli brakuje `C:\Windows\Fonts\segoeui.ttf`, zostaje czcionka ImGui bez polskich
+  liter (zalogowane).
+- **Z niezależnej recenzji Stage 3:**
+  - **Naprawione:**
+    - I1: bariera wyjątków w wątku przedmiotów, nierzucająca iteracja katalogów, limity pamięci
+      dla modów serwera (16 MiB na plik, 256 MiB łącznie);
+    - M1–M5;
+    - M7–M13.
+  - **Świadomie bez zmian:**
+    - M6: w grze bazowej obowiązuje „pierwszy wygrywa”, a mody nadpisują. Prawdziwe Tables.pak ma
+      0 duplikatów `Id` (live test), więc różnica nie ma wpływu na dane.
+    - Wiersze szczegółów są budowane co klatkę. To około 30 krótkich napisów dla jednego
+      zaznaczonego rekordu, więc nie cache'ujemy ich bez dowodu problemu.
+  - **Ryzyko utajone przy unload:** wątek przedmiotów jest czekany najwyżej 5 s. Ładowanie można
+    przerwać między modami, ale nie w trakcie dekompresji jednego paka. Dotyczy wyłącznie jawnego
+    `FreeLibrary`, którego projekt nie wywołuje.
+- **Ponowna recenzja Stage 3: zatwierdzona.**
+  - Poprawione dwa nowe Minor: wyjątek przy eksporcie nie przełącza już przeglądarki na Failed,
+    a lokalizacja i tabele typów modów wchodzą do budżetu pamięci.
+  - Zostaje teoretyczny Minor: handlery `catch` w wątku przedmiotów alokują napis z `e.what()`.
+    Drugi `bad_alloc` w handlerze wywołałby `terminate`.

@@ -376,3 +376,52 @@ SHA256 finalnego builda:
 KCD2Trainer-V2.exe: ef9e2884ac302869e4acb4f2ffa4d8f980ed2109e74ff98c49ba2dc65362c1ee
 KCD2Trainer-V2.dll: ea53f6cf22e43f8e13fbfe13ded2d42ab7a22bcccb0b13f6668048e10c4a7629
 ```
+
+## 2026-12-22 — Stage 3: Item Browser (+ przedmioty z modów serwera KCD:MP)
+
+**Audyt źródeł:**
+- V1 (tylko odczyt): `StaticTablesProvider` / `zip_reader` / `item_tables_xml` czyta te same pliki.
+- Tables.pak gry 1.5.6: `Libs/Tables/item/item.xml` + `item__*.xml` (ItemClasses 8) oraz tabele
+  typów.
+- Lokalizacja: `English_xml.pak` / `Polish_xml.pak` → `text_ui_items.xml`.
+- BSP_KCD2: wyłącznie statyczny odczyt napisów UI jako referencja funkcjonalna (spawner,
+  wyszukiwanie po nazwie i nazwie wewnętrznej, kategorie); bez uruchamiania i bez kopiowania.
+- SDK KCD:MP: brak API przedmiotów dla klienta.
+- Na prośbę użytkownika dodano mody serwera z `%LOCALAPPDATA%\KcdMp\servermods`: 13 z 20 modów ma
+  tabele przedmiotów; 1045 rekordów, w tym 108 nadpisujących `Id` z gry bazowej.
+
+**Ustalenia z danych:**
+- `ointment_item_type` to bandaże, zestawy naprawcze i perfumy, a nie mikstury.
+- Mikstury to `Food Type=1`.
+- Zbroję od ubrań rozróżnia `UiSound`.
+- `MissileWeaponClass` ma własne id.
+- 577 elementów podrzędnych dokumentów nie jest rekordami.
+- 8 rekordów gry nie ma lokalizacji; kilka kluczy w Tables.pak kończy się znakiem nowej linii.
+
+**Zaimplementowane (TDD):**
+- `pak/zip_archive` + `inflate_stb` (stb_image v2.34, MIT/PD, kopia z V1);
+- `items/item_xml`, `item_model`, `item_database`, `item_search`, `item_details`,
+  `item_templates`, `item_repository`, `item_sources`, `item_browser_model`;
+- `render/item_browser_panel`, `render/ui_font`;
+- `trainer_entry`: wątek przedmiotów (ładowanie + eksport);
+- rejestr: `items.browser`; `mp.item_catalog` → Tested;
+- `.gitignore`: `.claude/settings.local.json` (lokalny plik uprawnień, nie dla repozytorium);
+- D8, `MANUAL_SMOKE_TEST_STAGE3.md`.
+
+**Niezależna recenzja (zlecona przez kontrolera):** 0 Critical, 1 Important, 13 Minor.
+- I1 (wyjątek w wątku zabiłby grę; niezaufane mody bez limitów) naprawione.
+- Minor naprawione oprócz M6 (rozstrzygnięte danymi: 0 duplikatów).
+- Ponowna recenzja: zatwierdzone; 2 nowe Minor naprawione, 1 teoretyczny opisany.
+
+**Weryfikacja:**
+- czysty build: 301 testów natywnych / 0 błędów, 36 Lua / 0 błędów, `check_distribution: OK`;
+- live test na prawdziwych danych tego komputera: 6541 przedmiotów z 29 plików tabel
+  (1045 z 13 modów, 108 nadpisań), 0 pominiętych, 6249 z nazwą EN/PL.
+
+**NIE potwierdzone w grze** (okno, czcionka, schowek, eksport).
+
+SHA256:
+```
+KCD2Trainer-V2.exe: 5dbee596ad56609c3876d7beb2145c49d67d669bf5bc12ed92368b328d188dfc
+KCD2Trainer-V2.dll: 8935512304b77d99625ef16cfc0a5c0052fad1f749f4d253e1e06e3e41c20009
+```

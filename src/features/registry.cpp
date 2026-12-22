@@ -154,8 +154,9 @@ constexpr std::array<New, 17> kNew = {{
      "planned native MP feature: browse the local player's own inventory via the native multiplayer "
      "data source; not yet implemented"},
     {"mp.item_catalog", Category::Items, Profile::Multiplayer,
-     "already works in KCD2Trainer-SP v1 via StaticTablesProvider (Tables.pak reading, no Lua bridge "
-     "round trip needed); native V2 port of that reader not yet built"},
+     "Stage 3: served by items.browser - the item tables read straight from Tables.pak and the "
+     "KCD:MP server mods on disk (no Lua, no game memory); unit-tested and checked against the real "
+     "local game data, not yet confirmed in a game session"},
     {"mp.session_info", Category::System, Profile::Multiplayer,
      "Stage 2B MP: server name/level/game mode/version/players/uptime from KCD:MP's documented "
      "http_status JSON endpoint (TCP, same port as the game); unit-tested and checked against a real "
@@ -191,7 +192,8 @@ FeatureRegistry build_default_registry() {
         registry.add({n.id, n.category, n.profile,
                       n.id == std::string_view("visuals.player_esp") ? FeatureStatus::Unavailable
                       : (n.id == std::string_view("mp.session_info") ||
-                         n.id == std::string_view("mp.own_character_info"))
+                         n.id == std::string_view("mp.own_character_info") ||
+                         n.id == std::string_view("mp.item_catalog"))
                           ? FeatureStatus::Tested
                           : FeatureStatus::NotImplemented,
                       n.reason});
@@ -209,6 +211,12 @@ FeatureRegistry build_default_registry() {
                   "real-time read-only health/stamina panel via player.soul:GetState() through the main-"
                   "thread CharacterManager::Update tick hook and the kt_out Lua reply channel; unit-"
                   "tested, not yet confirmed by a real-game session"});
+    // Stage 3 (2026-12-22): the Item Browser. Local files only (Tables.pak, localization paks, KCD:MP
+    // server mods), so it works the same in Single Player and in a KCD:MP session and needs no
+    // GameEngine attach. Tested (unit + live read of this machine's game data), not RealGameVerified.
+    registry.add({"items.browser", Category::Items, Profile::Both, FeatureStatus::Tested,
+                  "read-only item browser over the game's own item tables (Tables.pak + localization) and "
+                  "the KCD:MP server mods: categories, search, details, copy and export of definitions"});
     return registry;
 }
 

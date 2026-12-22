@@ -183,6 +183,30 @@ player_state_poll.*    Wzorzec throttlowanego pollera: IScriptChannel& + throttl
 - **Lokalny serwer testowy:** kopia `KcdMp.Server` z backupu w scratchpadzie z `[master] url = ""`
   (prywatny, nigdzie nie ogłaszany), nigdy oryginał. Serwer 0.52 nie przyjmie klienta 0.53.
 
+## Item system (Stage 3, 2026-12-22, DECISIONS.md D8)
+
+- **Przepływ danych:**
+  1. `pak/zip_archive` czyta `.pak` przez `IByteSource`: plik z pełnym współdzieleniem albo pamięć
+     w testach; inflate przez `third_party/stb`.
+  2. `items/item_repository` na własnym wątku (`items_worker` w `trainer_entry.cpp`) wywołuje
+     `discover_item_sources()` (`items/item_sources`), wczytuje Tables.pak, lokalizację i mody
+     serwerów KCD:MP, a potem buduje `ItemDatabase` i `ItemSearchIndex`.
+  3. Publikuje `shared_ptr<const LoadedItems>`.
+  4. `items/item_browser_model` (UI bez ImGui) przelicza wyniki tylko przy zmianie zapytania lub
+     migawki.
+  5. `render/item_browser_panel` rysuje.
+- **Eksport:** UI tylko kolejkuje (`ItemRepository::request_export`), zapis robi worker.
+- **Nowe pole lub kategoria:** klasyfikacja w `item_database.cpp::classify()`, tylko z wartości
+  w danych. Wiersze szczegółów w `item_details.cpp`, nazwy atrybutów z rzeczywistych tabel (audyt
+  w WORKLOG).
+- **Testy:**
+  - `tests/native/zip_builder.hpp` buduje paki w pamięci;
+  - `test_item_repository.cpp` używa fałszywego dysku (`PakOpener`);
+  - live test na prawdziwych danych: `KT_LIVE_GAME_EXE_DIR=<folder KingdomCome.exe>`,
+    `KT_LIVE_KCDMP_DIR=<%LOCALAPPDATA%\KcdMp>`.
+- **Mody KCD:MP:** pak moda może mieć ścieżkę `Libs/Tables/Item/` (wielka litera), więc nazwy
+  zawsze normalizujemy (`lower_name`). Rekord moda z tym samym `Id` nadpisuje rekord bazowy.
+
 ## Zasady przepływu danych między modułami
 
 - `src/engine/kcd2_layout.hpp` jest jedynym miejscem z magicznymi OFFSETAMI SILNIKA GRY (gEnv,

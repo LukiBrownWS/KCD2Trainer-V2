@@ -6,6 +6,7 @@
 // correctness of the real D3D12/ImGui calls (reinit_gpu_resources/draw_frame's actual bodies) is
 // not exercised here - see Task 10's real-game run for that.
 #include "render/dx12_renderer.hpp"
+#include "render/item_browser_panel.hpp"
 #include "test.hpp"
 
 #include <atomic>
@@ -882,4 +883,15 @@ TEST(dx12_renderer_set_multiplayer_source_stores_what_it_is_given) {
     CHECK(r.multiplayer_source_for_test() == &source);
     r.set_multiplayer_source(nullptr);
     CHECK(r.multiplayer_source_for_test() == nullptr);
+}
+
+TEST(dx12_renderer_set_item_browser_stores_what_it_is_given) {
+    Dx12Renderer r;
+    CHECK(r.item_browser_for_test() == nullptr);
+    kt::items::ItemRepository repo;
+    kt::render::ItemBrowserPanel panel(repo);
+    r.set_item_browser(&panel);
+    CHECK(r.item_browser_for_test() == &panel);
+    r.set_item_browser(nullptr);
+    CHECK(r.item_browser_for_test() == nullptr);
 }

@@ -5,7 +5,7 @@ using namespace kt;
 
 TEST(default_registry_has_88_ported_entries_plus_17_new_ones_plus_the_stage_2b_slice) {
     FeatureRegistry reg = build_default_registry();
-    CHECK_EQ(reg.all().size(), std::size_t(88 + 17 + 1));
+    CHECK_EQ(reg.all().size(), std::size_t(88 + 17 + 1 + 1));  // + items.browser (Stage 3)
 }
 
 TEST(adding_a_duplicate_id_is_rejected) {
@@ -19,7 +19,8 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     FeatureRegistry reg = build_default_registry();
     CHECK_EQ(reg.count(FeatureStatus::Implemented), std::size_t(0));
     // player.state_panel (SP) + mp.session_info + mp.own_character_info (Stage 2B MP)
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(3));
+    // + items.browser + mp.item_catalog (Stage 3)
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(5));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
@@ -54,4 +55,14 @@ TEST(stage_2b_mp_slices_are_tested_multiplayer_entries_naming_their_sources) {
     CHECK(own->reason.find("kt_vitals") != std::string::npos);
     // still nothing else in the MP group moved
     CHECK(reg.find("mp.own_inventory_browser")->status == FeatureStatus::NotImplemented);
+}
+
+TEST(stage_3_item_browser_is_tested_for_both_profiles) {
+    FeatureRegistry reg = build_default_registry();
+    const FeatureDescriptor* f = reg.find("items.browser");
+    CHECK(f != nullptr);
+    CHECK(f->status == FeatureStatus::Tested);
+    CHECK(f->profile == Profile::Both);
+    CHECK(f->category == Category::Items);
+    CHECK(reg.find("mp.item_catalog")->status == FeatureStatus::Tested);
 }

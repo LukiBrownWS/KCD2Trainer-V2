@@ -13,6 +13,8 @@
 #include "data/mp_poller.hpp"
 #include "data/mp_session.hpp"
 #include "engine/attach_retry.hpp"
+#include "items/item_repository.hpp"
+#include "items/item_sources.hpp"
 #include "net/winhttp_client.hpp"
 #include "dll/attach_summary.hpp"
 #include "engine/game_engine.hpp"
@@ -20,6 +22,7 @@
 #include "engine/tick_hook.hpp"
 #include "features/registry.hpp"
 #include "render/dx12_renderer.hpp"
+#include "render/item_browser_panel.hpp"
 #include "render/liveness_diagnostic.hpp"
 #include "render/renderer.hpp"
 
@@ -46,6 +49,11 @@ std::atomic<bool> g_stop{false};
 // unload has already removed hooks (review I5 TOCTOU).
 std::mutex g_hook_install_mutex;
 HANDLE g_mp_worker_done = nullptr;  // signalled when the MP worker's own code has finished
+// Stage 3: the Item Browser's data (local files only - no GameEngine attach, same in SP and MP).
+// Heap, never deleted (same lifetime reasoning as g_renderer).
+items::ItemRepository* g_items = nullptr;
+render::ItemBrowserPanel* g_item_browser = nullptr;
+HANDLE g_items_worker_done = nullptr;
 // A raw, heap-allocated pointer that is never deleted. Destroying it would run ~Dx12Renderer()'s GPU
 // and ImGui teardown, which deadlocks under the loader lock during an explicit FreeLibrary (Task 9).
 // On explicit unload, UnloadTrainerHooksOnly() removes the hooks and deliberately leaks this object.
@@ -81,6 +89,68 @@ DWORD WINAPI mp_worker(LPVOID) {
     // explicit FreeLibrary already holds).
     SetEvent(g_mp_worker_done);
     return 0;
+}
+
+// Stage 3: loads the item data (Tables.pak, localization, KCD:MP server mods) once, then writes
+// queued exports until g_stop. Its own thread: never the game's threads, never an ImGui callback.
+void items_worker_body();
+
+DWORD WINAPI items_worker(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    // Exception barrier (review I1): an exception escaping a thread function calls std::terminate,
+    // which would end the game. Item data includes untrusted server-mod files.
+    try {
+        items_worker_body();
+    } catch (const std::exception& e) {
+        g_items->fail(std::string("item loading stopped by an internal error: ") + e.what());
+        log::error(std::string("items: worker exception - ") + e.what());
+    } catch (...) {
+        g_items->fail("item loading stopped by an unknown internal error");
+        log::error("items: worker exception (unknown)");
+    }
+    SetEvent(g_items_worker_done);
+    return 0;
+}
+
+void items_worker_body() {
+    const items::ItemLoadPlan plan = items::discover_item_sources();
+    log::info("items: loading (Tables.pak" + std::string(plan.loc_en.path.empty() ? "" : ", English_xml.pak") +
+              (plan.loc_pl.path.empty() ? "" : ", Polish_xml.pak") + ", " + std::to_string(plan.mods.size()) +
+              " KCD:MP server mod folder(s))");
+    g_items->load(plan, items::file_pak_opener(), [] { return g_stop.load(); });
+    const items::RepoStatus st = g_items->status();
+    if (st.state == items::RepoState::Ready) {
+        const auto snap = g_items->snapshot();
+        log::info("items: " + st.message + "; " + std::to_string(snap ? snap->notes.size() : 0) + " data note(s)");
+    } else {
+        log::warn("items: item browser unavailable - " + st.message);
+    }
+    const items::ExportWriter writer = [](const std::string& name, const std::string& text, std::string& shown,
+                                          std::string& why) {
+        const std::wstring dir = paths::app_dir() + L"\\exports";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        const std::wstring path = dir + L"\\" + std::wstring(name.begin(), name.end());  // name is ASCII by construction
+        if (!paths::write_file_atomic(path, text)) {
+            why = "cannot write the file (Windows error " + std::to_string(GetLastError()) + ")";
+            return false;
+        }
+        shown = "%LOCALAPPDATA%\\KCD2Trainer-V2\\exports\\" + name;
+        return true;
+    };
+    while (!g_stop.load()) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        // per-export barrier: a failed export must not switch the loaded browser to Failed
+        try {
+            if (g_items->process_exports(writer, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+                                         t.wMilliseconds))
+                log::info("items: " + g_items->status().export_message);
+        } catch (const std::exception& e) {
+            g_items->report_export_error(std::string("export failed: internal error (") + e.what() + ")");
+            log::error(std::string("items: export exception - ") + e.what());
+        }
+        Sleep(200);
+    }
 }
 
 MpConfig load_mp_config() {
@@ -177,6 +247,19 @@ void InitializeTrainer(HMODULE module) {
         // was ever observed - turns a silently-stuck NotImplemented status into a named diagnosis
         // instead of leaving it unexplained.
         kt::render::start_liveness_diagnostic(std::chrono::seconds(10));
+    }
+
+    // Stage 3: the Item Browser - starts loading right away on its own thread; needs no engine attach.
+    g_items = new items::ItemRepository();
+    g_item_browser = new render::ItemBrowserPanel(*g_items);
+    g_items_worker_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (HANDLE t = g_items_worker_done ? CreateThread(nullptr, 0, items_worker, nullptr, 0, nullptr) : nullptr) {
+        CloseHandle(t);
+        if (g_renderer) g_renderer->set_item_browser(g_item_browser);
+    } else {
+        log::error("items: worker not started (" + std::to_string(GetLastError()) + ") - item browser unavailable");
+        if (g_items_worker_done) CloseHandle(g_items_worker_done);
+        g_items_worker_done = nullptr;
     }
 
     // Stage 2B MP: decide the session kind first and wire the renderer right away, so the panel
@@ -294,6 +377,9 @@ void UnloadTrainerHooksOnly() {
     // timeouts are per phase, so an in-flight call can outlast 5 s, and the init thread (attach
     // retry) is not joined either. Latent only - nothing calls FreeLibrary on this DLL today and
     // process exit skips this function (docs/KNOWN_ISSUES.md).
+    if (g_items_worker_done && WaitForSingleObject(g_items_worker_done, 5000) != WAIT_OBJECT_0) {
+        log::warn("items: worker did not stop within 5 s (still loading?); proceeding with the unload anyway");
+    }
     if (g_mp_worker_done && WaitForSingleObject(g_mp_worker_done, 5000) != WAIT_OBJECT_0) {
         log::warn("mp: worker did not stop within 5 s; proceeding with the unload anyway");
     }

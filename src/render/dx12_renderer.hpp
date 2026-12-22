@@ -63,6 +63,10 @@
 
 struct ImGui_ImplDX12_InitInfo;
 
+namespace kt::render {
+class ItemBrowserPanel;  // Stage 3 (render/item_browser_panel.hpp)
+}
+
 namespace kt {
 
 class Dx12Renderer : public IRenderer {
@@ -179,6 +183,9 @@ public:
     // Stage 2B MP: when set (only in a KCD:MP session), draw_frame() shows the Multiplayer panel
     // instead of the single-player Player State panel - SP values are never presented as MP ones.
     void set_multiplayer_source(const MultiplayerDataSource* source);
+    // Stage 3: the Item Browser window, drawn while the menu is open. Null = not shown.
+    void set_item_browser(kt::render::ItemBrowserPanel* panel);
+    kt::render::ItemBrowserPanel* item_browser_for_test() const;
     const MultiplayerDataSource* multiplayer_source_for_test() const;
 
 protected:
@@ -429,6 +436,7 @@ private:
     // the lock, rather than a special case for a field that happens to be effectively immutable.
     const IDataSource* player_state_source_ = nullptr;
     const MultiplayerDataSource* multiplayer_source_ = nullptr;  // Stage 2B MP, same guard
+    kt::render::ItemBrowserPanel* item_browser_ = nullptr;      // Stage 3, same guard
 
     RendererStatus status_ = RendererStatus::NotImplemented;
     std::string unavailable_reason_ = "native D3D12 Present-hook renderer not yet installed";

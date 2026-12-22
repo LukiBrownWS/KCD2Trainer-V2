@@ -108,3 +108,53 @@ już miał dla identycznego zagrożenia) — patrz `WORKLOG.md` po pełny opis r
 - Admin nie jest wymagany: `/kt_link` to zwykła komenda.
 - Nie jest to komenda `secret`, bo dokumentacja zabrania handlerowi `secret` przechowywać argument.
 - Attach silnika w MP to tylko odczytowa diagnostyka (potwierdza diagnozę czasu startu).
+
+## D8 — Item Browser na plikach gry z dysku, nie na pamięci gry ani Lua (Stage 3, 2026-12-22)
+
+**Decyzja:** dane przedmiotów pochodzą wyłącznie z lokalnych plików, tylko do odczytu:
+- `Data\Tables.pak` → `Libs/Tables/item/item.xml` i `item__*.xml` (rekordy) oraz tabele typów
+  (`weapon_class`, `food_type`, `ointment_item_type`…);
+- `Localization\English_xml.pak` / `Polish_xml.pak` → `text_ui_items.xml`;
+- mody serwerów KCD:MP: `%LOCALAPPDATA%\KcdMp\servermods\<serwer>\<NN_mod>\Data\**.pak` i ich
+  `Localization\*_xml.pak` (na prośbę użytkownika z 2026-12-22).
+
+**Dlaczego:**
+- Ten sam plik na dysku jest identyczny w SP i w sesji KCD:MP.
+- Nie wymaga attach silnika, Lua ani pamięci gry, więc niczego nie musi obchodzić w guardzie
+  KCD:MP.
+- V1 (`StaticTablesProvider`) czytał te same pliki tym samym sposobem.
+
+BSP_KCD2 czyta bazę przedmiotów z pamięci gry przez własne sygnatury. Nie kopiujemy tego: służył
+wyłącznie jako referencja funkcjonalna (statyczny odczyt napisów UI, bez uruchamiania).
+
+**Klasyfikacja (tylko z wartości w danych, bez zgadywania):**
+- rodzaj rekordu (`MeleeWeapon`, `Food`, …);
+- id typu rozwiązywane przez tabele gry: `food_type` 1 = „potion” → mikstura;
+  `ointment_item_type` = bandaż, zestaw naprawczy lub perfumy → „Kit / bandage / ointment”, nie
+  mikstura; `weapon_class` „shield” → tarcza;
+- dla elementów ubioru pole `UiSound`: `clothes`/`cap` = ubranie, `armor_*`/`helmet` = zbroja,
+  `jewel`/`spurs` = biżuteria/akcesorium, `horseshoe` lub plik `item__horse.xml` = sprzęt koński;
+- brak `UiSound` → „Wearable (unclassified)”;
+- nieznane id typu → etykieta „type N (not in <tabela>.xml)”.
+
+**Mody:** warstwa po grze bazowej, w kolejności folderów `NN_`.
+- Rekord moda z istniejącym `Id` **zastępuje** wcześniejszy (semantyka „table patch” KCD2).
+  Rekord zapamiętuje, co nadpisał.
+- Duplikaty w obrębie gry bazowej: wygrywa pierwszy (jak V1).
+- Semantyka nadpisania nie jest potwierdzona w grze; patrz `KNOWN_ISSUES.md`.
+
+**Architektura (moduły rozwijalne niezależnie):**
+- `pak/zip_archive`: odczyt pak;
+- `items/item_xml`;
+- `item_database` (ItemDatabase + ItemTypeTables);
+- `item_repository` (ItemRepository: ładowanie na własnym wątku, migawki, kolejka eksportu);
+- `item_search` (ItemSearch);
+- `item_details` (ItemDetails);
+- `item_templates` (ItemTemplates: definicje XML/JSON, eksport);
+- `item_browser_model` (stan UI bez ImGui);
+- `render/item_browser_panel` (ImGui).
+
+Żaden odczyt ani zapis pliku nie odbywa się w callbacku ImGui.
+
+**Czcionka:** domyślna czcionka ImGui nie ma polskich liter. Dodano Segoe UI z zakresem Latin
+Extended-A (`render/ui_font.*`) wywoływaną raz po `CreateContext`. Reszta renderera bez zmian.
