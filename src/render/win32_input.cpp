@@ -4,7 +4,6 @@
 
 #include <atomic>
 #include <string>
-#include <thread>
 
 #include <imgui.h>
 #include <imgui_impl_win32.h>
@@ -40,6 +39,23 @@ InputMessageQueue g_input_queue;
 // MouseCaptureDiagnostics for the single-thread assumption) - module-level, same pattern as
 // g_input_queue above.
 MouseCaptureDiagnostics g_mouse_diagnostics;
+
+// Fix-loop round 2 (Important finding): what subclass_wndproc() itself last observed MenuToggle's
+// open state to be, used ONLY to drive the diagnostics summary-log/reset decision below - a
+// separate comparison from the was_open/is_open_now pair process_message_and_detect_transition()
+// returns on each call (that pair still drives the foreground-steal switch, completely unchanged).
+// Needed because the close transition typically now happens on the focus-trap thread's own
+// focus_trap_wndproc() (the normal case once the foreground steal in this file actually works) -
+// subclass_wndproc()'s own fresh was_open/is_open_now reads on its NEXT call already both show
+// false by then, so there is no edge left in that pair for subclass_wndproc() to detect. Comparing
+// against this remembered value instead still reliably catches the edge, on whatever the next mouse
+// message happens to be (subclass_wndproc() fires on every mouse message, so this fires promptly).
+//
+// Plain bool, NOT atomic: read and written exclusively by subclass_wndproc(), on the game window's
+// own thread, the same single-thread assumption g_mouse_diagnostics itself already documents above.
+// g_mouse_diagnostics must never be read from the focus-trap thread under any circumstance - this
+// flag exists specifically so that rule never has to be broken.
+bool g_diagnostics_last_seen_menu_open = false;
 
 bool is_mouse_message(UINT msg) {
     switch (msg) {
@@ -138,8 +154,10 @@ ForegroundStealAction foreground_action_on_menu_transition(bool was_open, bool i
     if (!was_open && is_open_now) {
         // Consulted exactly here - never on the close branch below, never when nothing changed.
         // nullptr (no renderer wired up) is treated as "cannot determine, assume the worst" - see
-        // IsExclusiveFullscreenFn's own doc comment in win32_input.hpp for why that default is the
-        // opposite of Dx12Renderer::is_exclusive_fullscreen()'s own "nothing bound yet" default.
+        // IsExclusiveFullscreenFn's own doc comment in win32_input.hpp: this is the SAME direction
+        // as Dx12Renderer::is_exclusive_fullscreen()'s own "nothing bound yet" default (fix-loop
+        // round 1 aligned both to default toward caution, not two opposite defaults as an earlier
+        // version of this comment claimed).
         const bool fullscreen_exclusive = is_exclusive_fullscreen ? is_exclusive_fullscreen() : true;
         return should_steal_foreground_on_open(fullscreen_exclusive) ? ForegroundStealAction::kSteal
                                                                        : ForegroundStealAction::kSkipExclusiveFullscreen;
@@ -155,6 +173,13 @@ ForegroundStealAction foreground_action_on_menu_transition(bool was_open, bool i
 // V1 focus-steal port, Important review finding (fix-loop round 1): see this function's own doc
 // comment in win32_input.hpp.
 bool should_suppress_activation_on_click(bool menu_open) { return menu_open; }
+
+// Fix-loop round 2 (Important finding): see this function's own doc comment in win32_input.hpp.
+DiagnosticsAction diagnostics_action_for_transition(bool last_seen_menu_open, bool menu_open_now) {
+    if (last_seen_menu_open && !menu_open_now) return DiagnosticsAction::kLogSummaryAndReset;
+    if (!last_seen_menu_open && menu_open_now) return DiagnosticsAction::kResetForNewSession;
+    return DiagnosticsAction::kNone;
+}
 
 // See this function's own doc comment in win32_input.hpp: evidence-based removal of
 // want_capture_mouse from this decision (real-game trainer.log counters showed 339/134 legacy
@@ -257,17 +282,33 @@ IsExclusiveFullscreenFn g_is_exclusive_fullscreen = nullptr;
 // window its own dedicated thread (thread_main()) already pumps with PeekMessageW/DispatchMessageW
 // every iteration - V2's trap window had no equivalent loop until this fix.
 std::atomic<HWND> g_focus_trap_hwnd{nullptr};
-std::thread g_focus_trap_thread;
+// Fix-loop round 2 (Critical finding, empirically reproduced by the independent reviewer against
+// this project's own `-static -static-libgcc -static-libstdc++` link flags): round 1 stored this
+// worker thread in a module-level `std::thread` object. That object stays joinable for the entire
+// session - it is only ever `.join()`ed/`.detach()`ed inside destroy_focus_trap_window(), which may
+// not even run before process exit (src/dll/entry.cpp's DLL_PROCESS_DETACH deliberately skips all
+// teardown when `lpReserved != nullptr`, i.e. the process is actually terminating - existing,
+// intentional behavior, not something this port may change). `std::thread`'s destructor calls
+// std::terminate() on a still-joinable thread, so a static `std::thread` global guarantees
+// std::terminate() at every single process exit while this DLL is loaded - reproduced standalone by
+// the reviewer: a DLL with a joinable global std::thread followed by ExitProcess(0) terminates
+// instead of exiting cleanly.
+//
+// Fix: a raw Win32 HANDLE from CreateThread() instead. A HANDLE is just an integer-like value with
+// no destructor - at process termination (the lpReserved != nullptr path above) it is simply never
+// closed, and the OS reclaims it along with everything else; no crash, no leak that matters at
+// process-exit. This also removes round 1's portability hedge around std::thread::native_handle():
+// a HANDLE returned by CreateThread() is always a genuine waitable Win32 object, so destroy_focus_
+// trap_window() can WaitForSingleObject() on it directly (see that function below) instead of
+// polling an exited-flag.
+HANDLE g_focus_trap_thread_handle = nullptr;
+// Win32 thread id, captured directly from CreateThread()'s own out-parameter - needed by destroy_
+// focus_trap_window() to PostThreadMessageW(WM_QUIT) the thread's own message loop. Plain (not
+// atomic): only ever touched from the ensure_focus_trap_window()/destroy_focus_trap_window() call
+// path, which - like g_hwnd/g_toggle above - is only ever driven by install_win32_input()/
+// remove_win32_input()'s own single-controlling-thread assumption (this file's own header comment).
+DWORD g_focus_trap_thread_id = 0;
 std::atomic<bool> g_focus_trap_stop_requested{false};
-// Win32 thread id of the worker thread, published by focus_trap_thread_main() itself before it
-// does anything else - destroy_focus_trap_window() needs this to PostThreadMessageW(WM_QUIT) the
-// thread's own message loop. Not derived from std::thread::native_handle(): that handle's exact
-// type is a libstdc++/MinGW threading-model implementation detail (it is not guaranteed to be a
-// waitable Win32 HANDLE under every configuration), so this avoids depending on it.
-std::atomic<DWORD> g_focus_trap_thread_id{0};
-// Set by focus_trap_thread_main() as the very last thing it does, right before returning - lets
-// destroy_focus_trap_window() bound its own wait without assuming anything about native_handle().
-std::atomic<bool> g_focus_trap_thread_exited{false};
 // Signaled by the worker thread once CreateWindowExW() has returned (success OR failure) - lets
 // ensure_focus_trap_window() wait, bounded, until the window actually exists (or definitely
 // doesn't) before returning, so install_win32_input() never races the window's own creation. A
@@ -454,9 +495,11 @@ LRESULT CALLBACK focus_trap_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 // window - fix-loop round 1, Minor finding: this is also what fixes "destroyed from the wrong
 // thread", since before this fix remove_win32_input_impl() called DestroyWindow() directly from
 // whatever thread called it).
-void focus_trap_thread_main() {
-    g_focus_trap_thread_id.store(GetCurrentThreadId(), std::memory_order_release);
-
+//
+// Fix-loop round 2 (Critical finding): started via CreateThread() now, not std::thread - see
+// g_focus_trap_thread_handle's own comment above. `LPTHREAD_START_ROUTINE`-compatible signature
+// (DWORD WINAPI, one void* parameter, unused here) is CreateThread()'s own requirement.
+DWORD WINAPI focus_trap_thread_proc(LPVOID) {
     if (!g_focus_trap_class_registered) {
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
@@ -470,8 +513,7 @@ void focus_trap_thread_main() {
                            "V1 foreground-steal port will not be able to steal OS activation away "
                            "from the game window; falling back to message-level swallowing only");
             if (g_focus_trap_ready_event) SetEvent(g_focus_trap_ready_event);
-            g_focus_trap_thread_exited.store(true, std::memory_order_release);
-            return;
+            return 0;
         }
     }
 
@@ -485,8 +527,7 @@ void focus_trap_thread_main() {
         kt::log::error("win32_input: CreateWindowExW failed for the focus-trap window - the V1 "
                        "foreground-steal port will not be able to steal OS activation away from the "
                        "game window; falling back to message-level swallowing only");
-        g_focus_trap_thread_exited.store(true, std::memory_order_release);
-        return;
+        return 0;
     }
 
     MSG msg;
@@ -500,7 +541,8 @@ void focus_trap_thread_main() {
 
     const HWND to_destroy = g_focus_trap_hwnd.exchange(nullptr, std::memory_order_acq_rel);
     if (to_destroy) DestroyWindow(to_destroy);
-    g_focus_trap_thread_exited.store(true, std::memory_order_release);
+    return 0;  // the thread itself now exits - destroy_focus_trap_window() WaitForSingleObject()s
+               // the real Win32 HANDLE this returns into, no exited-flag polling needed any more.
 }
 
 // Idempotent: a no-op (returns true) if the focus-trap window's worker thread is already running -
@@ -508,7 +550,7 @@ void focus_trap_thread_main() {
 // thread/RegisterClassExW/CreateWindowExW calls) - same pre-existing boundary as install_win32_
 // input/remove_win32_input themselves (see this file's own header comment in win32_input.hpp).
 bool ensure_focus_trap_window() {
-    if (g_focus_trap_thread.joinable()) return g_focus_trap_hwnd.load(std::memory_order_acquire) != nullptr;
+    if (g_focus_trap_thread_handle) return g_focus_trap_hwnd.load(std::memory_order_acquire) != nullptr;
 
     g_focus_trap_stop_requested.store(false, std::memory_order_release);
     if (!g_focus_trap_ready_event) {
@@ -517,7 +559,15 @@ bool ensure_focus_trap_window() {
         ResetEvent(g_focus_trap_ready_event);
     }
 
-    g_focus_trap_thread = std::thread(&focus_trap_thread_main);
+    DWORD thread_id = 0;
+    g_focus_trap_thread_handle = CreateThread(nullptr, 0, &focus_trap_thread_proc, nullptr, 0, &thread_id);
+    if (!g_focus_trap_thread_handle) {
+        kt::log::error("win32_input: CreateThread failed for the focus-trap worker thread - the V1 "
+                       "foreground-steal port will not be able to steal OS activation away from the "
+                       "game window; falling back to message-level swallowing only");
+        return false;
+    }
+    g_focus_trap_thread_id = thread_id;
 
     // Bounded wait (same 2000ms convention as dx12_renderer.cpp's wait_for_gpu_idle()/wait_for_
     // quiescence()) for the worker thread to have at least attempted creation before returning - so
@@ -530,43 +580,34 @@ bool ensure_focus_trap_window() {
 }
 
 // Counterpart to ensure_focus_trap_window() - stops the worker thread (which destroys the window
-// itself, on its own thread - see focus_trap_thread_main()) so repeated install/remove cycles (e.g.
+// itself, on its own thread - see focus_trap_thread_proc()) so repeated install/remove cycles (e.g.
 // a device-loss reinit onto a new hwnd) never leak it.
 //
-// Fix-loop round 1 (Minor finding, bundled with the Critical fix): the wait is bounded (same
-// 2000ms convention as elsewhere in this codebase, e.g. dx12_renderer.cpp's wait_for_quiescence()),
-// never blocking shutdown forever if the worker thread is somehow stuck - if it does not exit in
-// time, this logs a warning and detaches it rather than hanging. Polls g_focus_trap_thread_exited
-// (set by focus_trap_thread_main() itself just before it returns) rather than waiting on
-// std::thread::native_handle(): that handle's exact type is a libstdc++/MinGW threading-model
-// implementation detail, not guaranteed to be a waitable Win32 HANDLE under every configuration, so
-// this does not depend on it.
+// Fix-loop round 2 (Critical finding): WaitForSingleObject()s g_focus_trap_thread_handle directly,
+// bounded (same 2000ms convention as elsewhere in this codebase), rather than round 1's poll loop
+// against an exited-flag - a HANDLE from CreateThread() is always a genuine waitable Win32 object,
+// so the poll loop (and the portability concern it existed to work around) is no longer needed.
+// CloseHandle() is called unconditionally afterward regardless of whether the wait timed out:
+// closing a thread handle never terminates the thread itself, it only releases this module's own
+// reference to it - if the thread really is stuck, this still does not block shutdown, it just
+// stops waiting and logs that fact.
 void destroy_focus_trap_window() {
-    if (!g_focus_trap_thread.joinable()) return;
+    if (!g_focus_trap_thread_handle) return;
 
     g_focus_trap_stop_requested.store(true, std::memory_order_release);
-    const DWORD thread_id = g_focus_trap_thread_id.load(std::memory_order_acquire);
     // PostThreadMessageW is safe here even though it targets a queue this module did not itself
     // create: CreateWindowExW (already called by the time this can run - see ensure_focus_trap_
     // window()'s own bounded wait on g_focus_trap_ready_event) implicitly creates the calling
     // thread's message queue, so the queue this targets is guaranteed to already exist.
-    if (thread_id) PostThreadMessageW(thread_id, WM_QUIT, 0, 0);
+    if (g_focus_trap_thread_id) PostThreadMessageW(g_focus_trap_thread_id, WM_QUIT, 0, 0);
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
-    while (!g_focus_trap_thread_exited.load(std::memory_order_acquire) &&
-           std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-
-    if (g_focus_trap_thread_exited.load(std::memory_order_acquire)) {
-        g_focus_trap_thread.join();
-    } else {
+    if (WaitForSingleObject(g_focus_trap_thread_handle, 2000) != WAIT_OBJECT_0) {
         kt::log::warn("win32_input: focus-trap worker thread did not exit within 2s of being asked "
-                       "to stop - detaching it rather than blocking shutdown");
-        g_focus_trap_thread.detach();
+                       "to stop - abandoning the handle rather than blocking shutdown");
     }
-    g_focus_trap_thread_id.store(0, std::memory_order_release);
-    g_focus_trap_thread_exited.store(false, std::memory_order_release);
+    CloseHandle(g_focus_trap_thread_handle);
+    g_focus_trap_thread_handle = nullptr;
+    g_focus_trap_thread_id = 0;
 }
 
 LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
@@ -664,21 +705,34 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
     execute_foreground_action(foreground_action_on_menu_transition(was_open, is_open_now, g_is_exclusive_fullscreen),
                                hwnd);
 
-    if (was_open && !is_open_now) {
-        // Menu just closed: log one self-explanatory summary line, then reset for the next session.
-        kt::log::info(
-            "win32_input: menu session ended - raw mouse: " +
-            std::to_string(g_mouse_diagnostics.raw_mouse_received()) + " received, " +
-            std::to_string(g_mouse_diagnostics.raw_mouse_swallowed()) + " swallowed, " +
-            std::to_string(g_mouse_diagnostics.raw_mouse_button_up_passthrough()) +
-            " button-up-passthrough; legacy mouse: " +
-            std::to_string(g_mouse_diagnostics.legacy_mouse_received()) + " received, " +
-            std::to_string(g_mouse_diagnostics.legacy_mouse_swallowed()) + " swallowed");
-        g_mouse_diagnostics.reset();
-    } else if (!was_open && is_open_now) {
-        // Menu just opened: start a clean count for this session (no log - nothing to report yet).
-        g_mouse_diagnostics.reset();
+    // Fix-loop round 2 (Important finding): deliberately NOT was_open/is_open_now here any more -
+    // see g_diagnostics_last_seen_menu_open's own comment above and diagnostics_action_for_
+    // transition()'s doc comment in win32_input.hpp for why. g_mouse_diagnostics and this comparison
+    // both stay exclusively game-thread-only (subclass_wndproc() never reads either from the
+    // focus-trap thread).
+    switch (diagnostics_action_for_transition(g_diagnostics_last_seen_menu_open, is_open_now)) {
+        case DiagnosticsAction::kLogSummaryAndReset:
+            // Menu session ended (as last observed by this function): log one self-explanatory
+            // summary line, then reset for the next session.
+            kt::log::info(
+                "win32_input: menu session ended - raw mouse: " +
+                std::to_string(g_mouse_diagnostics.raw_mouse_received()) + " received, " +
+                std::to_string(g_mouse_diagnostics.raw_mouse_swallowed()) + " swallowed, " +
+                std::to_string(g_mouse_diagnostics.raw_mouse_button_up_passthrough()) +
+                " button-up-passthrough; legacy mouse: " +
+                std::to_string(g_mouse_diagnostics.legacy_mouse_received()) + " received, " +
+                std::to_string(g_mouse_diagnostics.legacy_mouse_swallowed()) + " swallowed");
+            g_mouse_diagnostics.reset();
+            break;
+        case DiagnosticsAction::kResetForNewSession:
+            // Menu session started (as last observed by this function): start a clean count - no
+            // log yet, nothing to report.
+            g_mouse_diagnostics.reset();
+            break;
+        case DiagnosticsAction::kNone:
+            break;
     }
+    g_diagnostics_last_seen_menu_open = is_open_now;
 
     return final_result;
 }
@@ -692,11 +746,21 @@ void remove_win32_input_impl() {
         return;
     }
     SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_original_wndproc));
+
+    // Fix-loop round 2 (Minor finding): stop/destroy the focus-trap worker thread BEFORE nulling
+    // out g_toggle/g_hwnd/g_is_exclusive_fullscreen below, not after. destroy_focus_trap_window()
+    // posts WM_QUIT and waits (bounded) for the worker thread to actually exit - while it is still
+    // winding down it can still run focus_trap_wndproc()/process_message_and_detect_transition(),
+    // which reads g_toggle. Nulling g_toggle first opened a narrow TOCTOU window where the trap
+    // thread could observe g_toggle as null between its own check and use while still live during
+    // teardown; destroying it first means it has already stopped reading module state by the time
+    // any of these are cleared.
+    destroy_focus_trap_window();  // V1 focus-steal port: counterpart to ensure_focus_trap_window()
+
     g_hwnd = nullptr;
     g_original_wndproc = nullptr;
     g_toggle = nullptr;
     g_is_exclusive_fullscreen = nullptr;
-    destroy_focus_trap_window();  // V1 focus-steal port: counterpart to ensure_focus_trap_window()
 }
 
 }  // namespace

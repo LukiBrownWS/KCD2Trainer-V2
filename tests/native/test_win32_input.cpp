@@ -769,8 +769,9 @@ TEST(foreground_action_is_none_when_there_is_no_open_close_transition) {
 
 TEST(foreground_action_treats_a_missing_fullscreen_callback_as_the_conservative_unsafe_case) {
     // nullptr (no renderer wired one up) must default to NOT stealing - see IsExclusiveFullscreenFn's
-    // own doc comment in win32_input.hpp for why this is the opposite default from Dx12Renderer::
-    // is_exclusive_fullscreen()'s own "nothing bound yet" case.
+    // own doc comment in win32_input.hpp: this is now the SAME conservative direction as
+    // Dx12Renderer::is_exclusive_fullscreen()'s own "nothing bound yet" case (fix-loop round 1
+    // aligned both), not an opposite default.
     CHECK(foreground_action_on_menu_transition(/*was_open=*/false, /*is_open_now=*/true,
                                                 /*is_exclusive_fullscreen=*/nullptr) ==
           ForegroundStealAction::kSkipExclusiveFullscreen);
@@ -816,6 +817,28 @@ TEST(foreground_action_follows_real_menu_toggle_open_then_close_transitions) {
 TEST(should_suppress_activation_on_click_is_true_only_while_the_menu_is_open) {
     CHECK(should_suppress_activation_on_click(/*menu_open=*/true));
     CHECK(!should_suppress_activation_on_click(/*menu_open=*/false));
+}
+
+// Fix-loop round 2 (Important finding): diagnostics_action_for_transition() is the pure decision
+// that replaced reusing ForegroundStealAction's own was_open/is_open_now pair for the
+// MouseCaptureDiagnostics summary log/reset - see its own doc comment in win32_input.hpp for why
+// that reuse broke once the foreground-steal switch actually works (the close transition then
+// typically happens on the focus-trap thread, not on the call that would have reused that pair).
+TEST(diagnostics_action_is_log_and_reset_only_on_a_last_seen_open_to_now_closed_transition) {
+    CHECK(diagnostics_action_for_transition(/*last_seen_menu_open=*/true, /*menu_open_now=*/false) ==
+          DiagnosticsAction::kLogSummaryAndReset);
+}
+
+TEST(diagnostics_action_is_reset_only_on_a_last_seen_closed_to_now_open_transition) {
+    CHECK(diagnostics_action_for_transition(/*last_seen_menu_open=*/false, /*menu_open_now=*/true) ==
+          DiagnosticsAction::kResetForNewSession);
+}
+
+TEST(diagnostics_action_is_none_when_last_seen_state_matches_the_current_state) {
+    CHECK(diagnostics_action_for_transition(/*last_seen_menu_open=*/true, /*menu_open_now=*/true) ==
+          DiagnosticsAction::kNone);
+    CHECK(diagnostics_action_for_transition(/*last_seen_menu_open=*/false, /*menu_open_now=*/false) ==
+          DiagnosticsAction::kNone);
 }
 
 TEST(input_message_queue_rate_limits_overflow_log_events_by_elapsed_time_not_count) {

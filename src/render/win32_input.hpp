@@ -317,6 +317,32 @@ ForegroundStealAction foreground_action_on_menu_transition(bool was_open, bool i
 // swallow() (which has no concept for this message type) and before anything else.
 bool should_suppress_activation_on_click(bool menu_open);
 
+// Fix-loop round 2 (Important finding): what subclass_wndproc() should do about the
+// MouseCaptureDiagnostics (Task 3) end-of-session summary log/reset, decided from a comparison that
+// is DELIBERATELY SEPARATE from the was_open/is_open_now pair ForegroundStealAction above is driven
+// by. Before this fix, both decisions reused the very same was_open/is_open_now pair - which worked
+// fine for the foreground-steal switch (it only needs to notice a transition on the one call that
+// actually caused it), but broke the diagnostics summary log in the normal case: once the foreground
+// steal above actually works, the CLOSE transition typically happens on the focus-trap window's own
+// thread (focus_trap_wndproc(), not subclass_wndproc()) - so by the time subclass_wndproc() runs
+// again (on the next mouse message), its own fresh was_open/is_open_now reads already both show
+// false, and the edge is gone before this function ever sees it.
+//
+// Comparing the CURRENT open state against what subclass_wndproc() itself last observed (a
+// persistent, game-thread-only plain bool subclass_wndproc() owns - see win32_input.cpp) instead
+// fixes this: subclass_wndproc() runs on every mouse message regardless of which window currently
+// holds OS foreground, so it reliably notices the edge on whatever the next mouse message happens to
+// be, however the close itself actually happened. Pure logic over two bools, host-testable without a
+// real window or a real diagnostics object, same pattern as should_swallow()/should_suppress_
+// activation_on_click() above.
+enum class DiagnosticsAction {
+    kNone,                 // no change in what was last observed - do nothing
+    kLogSummaryAndReset,    // was open, now closed - log the end-of-session summary, then reset counts
+    kResetForNewSession,    // was closed, now open - just reset counts for the new session (nothing to report yet)
+};
+
+DiagnosticsAction diagnostics_action_for_transition(bool last_seen_menu_open, bool menu_open_now);
+
 // Task 3 (Stage 2A diagnostic/repair round): pure bookkeeping (no logging, no Win32 calls) that
 // counts what subclass_wndproc() observed during one "menu open" session, so a real-game test can
 // show concretely whether raw input / legacy mouse messages reached this hook at all while the
