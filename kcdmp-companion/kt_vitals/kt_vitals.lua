@@ -15,13 +15,15 @@
 -- The link ends when the player disconnects (call KtVitalsOnDisconnect) or relinks; it is also
 -- refused if the pid now belongs to someone else (pid reuse: different name or GetPlayerUid).
 --
--- Read-only: this file never changes any player's state.
+-- This file itself never changes any player's state. Optional modules register further routes on
+-- the same listener and link (kt_grant.lua: POST /kt/v1/grant - off unless the operator enables it).
 
-local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals" }
+local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", VERSION = "2.0.0" }
 
 local CODE_LEN = 10
 local CODE_CHARS = "^[0-9A-HJKMNP-TV-Z]+$"  -- Crockford base32 upper-case, as the trainer makes them
 local MAX_HEAD = 2048
+M.MAX_BODY = 4096
 
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
@@ -52,6 +54,10 @@ function M.new(api, opts)
     return api.IsPlayerConnected(link.pid) and api.GetPlayerName(link.pid) == link.name and
            uid_of(link.pid) == link.uid
   end
+
+  -- A player (re)connected on this pid: a link left from a previous holder of the pid must not carry
+  -- over (call from OnPlayerConnect; KtVitalsOnConnect).
+  function self.on_connect(pid) self.unlink(pid) end
 
   function self.unlink(pid)
     local code = self.by_pid[pid]
@@ -113,22 +119,50 @@ function M.new(api, opts)
     if not ok or type(body) ~= "string" then return 500, '{"v":1,"error":"internal"}' end
     return status, body
   end
+  self.reply = reply
+
+  -- The linked player's identity, for modules keying their own records by player (not by pid,
+  -- which the server reuses): uid when the player's game sent one, else the name.
+  function self.identity(link)
+    if link.uid and link.uid ~= "" then return "uid:" .. link.uid end
+    return "name:" .. tostring(link.name)
+  end
+
+  -- Extra routes ("POST /kt/v1/grant" -> fn(ctx)); fn returns status, value (a table, JSON-encoded).
+  -- Every route requires a valid link: ctx = { link, pid, body, now, remote, head }.
+  self.routes = {}
+  function self.add_route(method, path, fn) self.routes[method .. " " .. path] = fn end
+
+  local function header(head, wanted)
+    for line in head:gmatch("[^\r\n]+") do
+      local name, value = line:match("^([%w%-]+):%s*(.-)%s*$")
+      if name and name:lower() == wanted then return value end
+    end
+  end
 
   -- head: the request line and headers (up to the blank line). remote: the peer's address text.
-  -- Returns status code, JSON body.
-  function self.handle(head, remote, now)
+  -- body: the request body ("" when none). Returns status code, JSON body.
+  function self.handle(head, remote, now, body)
     if not allow(remote or "?", now or 0) then return reply(429, { v = M.PROTOCOL, error = "rate_limited" }) end
     local method, path = head:match("^(%u+) (%S+) HTTP/1%.[01]\r?\n")
     if not method then return reply(400, { v = M.PROTOCOL, error = "bad_request" }) end
-    if method ~= "GET" or path ~= M.PATH then return reply(404, { v = M.PROTOCOL, error = "not_found" }) end
-    local code
-    for line in head:gmatch("[^\r\n]+") do
-      local name, value = line:match("^([%w%-]+):%s*(.-)%s*$")
-      if name and name:lower() == "x-kt-link" then code = value end
+    local route = self.routes[method .. " " .. path]
+    if not route and (method ~= "GET" or path ~= M.PATH) then
+      return reply(404, { v = M.PROTOCOL, error = "not_found" })
     end
+    local code = header(head, "x-kt-link")
     local link = code and self.links[code]
     if not link or not still_valid(link) then
       return reply(403, { v = M.PROTOCOL, error = "not_linked" })
+    end
+    if route then
+      local ok, status, value = pcall(route, { link = link, pid = link.pid, body = body or "", now = now or 0,
+                                               remote = remote, head = head })
+      if not ok then
+        api.Log("[kt_vitals] route " .. method .. " " .. path .. " failed: " .. tostring(status))
+        return reply(500, { v = M.PROTOCOL, error = "internal" })
+      end
+      return reply(status, value)
     end
     local pid = link.pid
     if not api.IsPlayerInWorld(pid) then
@@ -145,7 +179,8 @@ function M.new(api, opts)
 end
 
 local REASONS = { [200] = "OK", [400] = "Bad Request", [403] = "Forbidden", [404] = "Not Found",
-                  [429] = "Too Many Requests", [500] = "Internal Server Error" }
+                  [409] = "Conflict", [410] = "Gone", [413] = "Payload Too Large", [429] = "Too Many Requests",
+                  [500] = "Internal Server Error", [503] = "Service Unavailable" }
 
 function M.http_response(status, body)
   return "HTTP/1.1 " .. status .. " " .. (REASONS[status] or "Error") .. "\r\n" ..
@@ -186,22 +221,44 @@ function M.serve(instance, api, opts)
     end
   end
 
-  -- true when this client is finished (answered, timed out, oversized)
+  local function respond(c, status, body)
+    local w = StreamWriter(c.stream)
+    w:Write(M.http_response(status, body))
+    w:Flush()
+  end
+
+  -- true when this client is finished (answered, timed out, oversized). Reads only the bytes
+  -- already Available: the head first, then a body of exactly Content-Length bytes (at most MAX_BODY).
   local function process(c, now)
-    while c.tcp.Available > 0 and c.len < MAX_HEAD do
+    while c.tcp.Available > 0 and c.len < c.limit do
       c.buf[#c.buf + 1] = string.char(c.stream:ReadByte())
       c.len = c.len + 1
     end
-    local head = table.concat(c.buf)
-    local stop = head:find("\r\n\r\n", 1, true)
-    if stop then
-      local status, body = instance.handle(head:sub(1, stop + 3), c.remote, now)
-      local w = StreamWriter(c.stream)
-      w:Write(M.http_response(status, body))
-      w:Flush()
+    local data = table.concat(c.buf)
+    local stop = data:find("\r\n\r\n", 1, true)
+    if stop and stop + 3 > MAX_HEAD then
+      respond(c, 400, '{"v":1,"error":"bad_request"}')  -- head larger than MAX_HEAD
       return true
     end
-    return c.len >= MAX_HEAD or now - c.at > TIMEOUT_MS or now < c.at
+    if stop then
+      local head = data:sub(1, stop + 3)
+      local want = tonumber(head:lower():match("\r\ncontent%-length:%s*(%d+)") or "0") or 0
+      if want > M.MAX_BODY then
+        respond(c, 413, '{"v":1,"error":"body_too_large"}')
+        return true
+      end
+      c.limit = stop + 3 + want
+      if #data >= c.limit then
+        local status, body = instance.handle(head, c.remote, now, data:sub(stop + 4, stop + 3 + want))
+        respond(c, status, body)
+        return true
+      end
+    end
+    if not stop and c.len >= MAX_HEAD then
+      respond(c, 400, '{"v":1,"error":"bad_request"}')  -- no end of head within MAX_HEAD bytes
+      return true
+    end
+    return now - c.at > TIMEOUT_MS or now < c.at
   end
 
   local function step()
@@ -216,7 +273,8 @@ function M.serve(instance, api, opts)
       pcall(function() remote = tostring(tcp.Client.RemoteEndPoint.Address) end)
       local got, stream = pcall(function() return tcp:GetStream() end)
       if got then
-        clients[#clients + 1] = { tcp = tcp, stream = stream, buf = {}, len = 0, at = now, remote = remote }
+        clients[#clients + 1] = { tcp = tcp, stream = stream, buf = {}, len = 0, at = now, remote = remote,
+                                  limit = MAX_HEAD }  -- raised to head + Content-Length once the head is read
       else
         pcall(function() tcp:Close() end)
       end
@@ -256,15 +314,29 @@ function KtVitalsExit()
 end
 
 function KtVitalsInit(opts)
+  opts = opts or {}
   local api = {
     RegisterCommand = RegisterCommand, SendClientMessage = SendClientMessage, GetPlayerName = GetPlayerName,
     GetPlayerUid = GetPlayerUid, IsPlayerConnected = IsPlayerConnected, IsPlayerInWorld = IsPlayerInWorld,
     IsPlayerDead = IsPlayerDead, GetPlayerHealth = GetPlayerHealth, GetPlayerMaxHealth = GetPlayerMaxHealth,
     GetPlayerStamina = GetPlayerStamina, GetPlayerMaxStamina = GetPlayerMaxStamina,
     GetServerTime = GetServerTime, SetTimer = SetTimer, JsonEncode = JsonEncode, Log = Log,
+    -- used only by kt_grant.lua (checked there one by one: a missing one disables grants, says which)
+    GivePlayerItem = GivePlayerItem, GetPlayerInventory = GetPlayerInventory, GetItemInfo = GetItemInfo,
+    IsPlayerAdmin = IsPlayerAdmin, JsonDecode = JsonDecode,
   }
   KtVitalsExit()  -- a listener left over from before a reload in this same Lua state
   active = M.new(api, opts)
+  if opts.grant then
+    local ok, grant = pcall(require, "kt_grant")
+    if ok and type(grant) == "table" then
+      KT_GRANT_MEMORY = KT_GRANT_MEMORY or {}  -- request_id results survive a /reload of the mode
+      local attached, why = pcall(grant.attach, active, api, opts.grant, KT_GRANT_MEMORY)
+      if not attached then api.Log("[kt_vitals] kt_grant failed to start: " .. tostring(why)) end
+    else
+      api.Log("[kt_vitals] grant settings given but kt_grant.lua could not be loaded: " .. tostring(grant))
+    end
+  end
   -- Not `secret = true` on purpose: the SDK says a secret command's handler "must not log or
   -- store" its argument, and the companion has to store the code to answer the trainer.
   local ok, why = api.RegisterCommand("kt_link", function(pid, args) active.link(pid, args) end, {
@@ -280,6 +352,10 @@ function KtVitalsInit(opts)
     api.Log("[kt_vitals] NOT serving: " .. tostring(err))
   end
   return active
+end
+
+function KtVitalsOnConnect(pid)
+  if active then active.on_connect(pid) end
 end
 
 function KtVitalsOnDisconnect(pid)

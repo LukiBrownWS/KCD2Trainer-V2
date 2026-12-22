@@ -425,3 +425,47 @@ SHA256:
 KCD2Trainer-V2.exe: 5dbee596ad56609c3876d7beb2145c49d67d669bf5bc12ed92368b328d188dfc
 KCD2Trainer-V2.dll: 8935512304b77d99625ef16cfc0a5c0052fad1f749f4d253e1e06e3e41c20009
 ```
+
+## 2026-12-22 — Stage 5 (runda 1): Item Grant w KCD:MP przez kt_grant + GivePlayerItem
+
+**Audyt:**
+- V1 (tylko odczyt) w MP kopiował `/give`, a w SP używał `items.spawn` / `CreateItem` przez Lua.
+- BSP (tylko napisy i log): natywne dodawanie w pamięci klienta; nie przenosimy.
+- SDK 0.52 i aktualna dokumentacja online mają identyczne sygnatury `GivePlayerItem`,
+  `GetPlayerInventory`, `GetItemInfo`, `IsPlayerAdmin`, `GetPlayerUid`.
+- Log klienta pokazuje klienta 0.53.0 (protokół v138). Wersji serwera 0.54.0 nie da się z niego
+  odczytać, więc przyjmujemy ją ze słów użytkownika.
+
+**Zaimplementowane (TDD):**
+- `kt_grant.lua` i router w `kt_vitals.lua`;
+- `IHttpClient::post` / WinHTTP POST;
+- `data/mp_item_grant.*`;
+- `random_request_id`;
+- sekcja „Add to inventory” w Item Browser;
+- wpis rejestru `mp.item_grant`;
+- pakiet `scripts/package_companion.sh`;
+- `--build-dir` w `test.sh` (gra trzymała `build\KCD2Trainer-V2.dll`).
+
+**Prawdziwy KcdMp.Server 0.52 (prywatna kopia, eksport tabel narzędziem `KcdMp.ExportTables` z plików
+gry):**
+- API obecne;
+- katalog 5604/5604 GUID-ów przeglądarki z identycznymi klasami;
+- `GivePlayerItem` dla niepołączonego pid zwraca `false`;
+- HTTP `not_linked`, 413, 400;
+- end-to-end C++ daje `Refused not_linked`;
+- instalacja z pakietu zgodna z README.
+
+**Recenzja:** 0 Critical, 2 Important (I-1 reguły kategorii przy `allow_unverified`, I-2 wynik
+niepotwierdzony ogłaszany jako „added”), 8 Minor. Wszystko naprawione; ponowna recenzja zatwierdziła.
+
+**Testy:** 323 natywne, 36 + 71 Lua, `check_distribution: OK`.
+
+**Uwaga operacyjna:** `rm -rf build` przy działającym loaderze użytkownika usunął stare pliki
+z `build\`. Nowe EXE, DLL i pakiet skopiowano z powrotem do `build\`.
+
+SHA256 (runda 1):
+```
+KCD2Trainer-V2.exe: 6f2d13557f7550aab67e7b7477c6fc6a9fba2d3d00272560df92f52fa3d218ed
+KCD2Trainer-V2.dll: 2a36e612a011e1c6865f51b3ab5a22fb0e5706be4f0bdf351c1222c621f762f0
+kcdmp-companion-kt_vitals-2.0.0.zip: a3c7981b25456ba6896ac8f16f3a0b2cd9317f9a1124a233d0ac799f4369474b
+```

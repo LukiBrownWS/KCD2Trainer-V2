@@ -19,6 +19,8 @@ bool is_valid_link_code(std::string_view code);
 #ifdef _WIN32
 // 10 bytes from BCryptGenRandom (system-preferred RNG). Empty if the RNG call fails.
 std::string random_link_code();
+// 16 bytes from BCryptGenRandom as 32 lower-case hex characters (item grant request ids). Empty on failure.
+std::string random_request_id();
 #endif
 
 }  // namespace kt

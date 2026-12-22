@@ -39,6 +39,17 @@ public:
                 if (n <= 0) break;
                 head.append(buf, n);
             }
+            // read a body of Content-Length bytes too (POST tests)
+            const auto cl = head.find("Content-Length: ");
+            const auto end = head.find("\r\n\r\n");
+            if (cl != std::string::npos && end != std::string::npos) {
+                const std::size_t want = std::stoul(head.substr(cl + 16));
+                while (head.size() < end + 4 + want) {
+                    const int n = recv(c, buf, sizeof(buf), 0);
+                    if (n <= 0) break;
+                    head.append(buf, n);
+                }
+            }
             request_ = head;
             if (!reply_.empty()) send(c, reply_.data(), static_cast<int>(reply_.size()), 0);
             else Sleep(1500);  // never answer: lets the client's timeout fire
@@ -112,6 +123,20 @@ TEST(winhttp_client_does_not_follow_redirects) {
     const auto r = client.get("127.0.0.1", server.port(), "/", {{"X-KT-Link", "01Z0ZABJPX"}}, 3000);
     CHECK(r.transport_ok);
     CHECK_EQ(r.status, 302);  // reported as-is, the link header is never carried to another host
+}
+
+TEST(winhttp_client_posts_a_json_body) {
+    OneShotServer server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+    kt::net::WinHttpClient client;
+    const std::string body = R"({"v":1,"item":"x"})";
+    const auto r = client.post("127.0.0.1", server.port(), "/kt/v1/grant", {{"X-KT-Link", "01Z0ZABJPX"}}, body, 3000);
+    CHECK(r.transport_ok);
+    CHECK_EQ(r.status, 200);
+    const std::string req = server.request();
+    CHECK(req.find("POST /kt/v1/grant HTTP/1.1") == 0);
+    CHECK(req.find("Content-Type: application/json") != std::string::npos);
+    CHECK(req.find("Content-Length: 18") != std::string::npos);
+    CHECK(req.size() >= body.size() && req.compare(req.size() - body.size(), body.size(), body) == 0);
 }
 
 TEST(winhttp_client_connection_refused) {

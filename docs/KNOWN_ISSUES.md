@@ -336,3 +336,24 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
     a lokalizacja i tabele typów modów wchodzą do budżetu pamięci.
   - Zostaje teoretyczny Minor: handlery `catch` w wątku przedmiotów alokują napis z `e.what()`.
     Drugi `bad_alloc` w handlerze wywołałby `terminate`.
+
+## Stage 5 (Item Grant w KCD:MP) — ograniczenia i stan weryfikacji (2026-12-22)
+
+- **Nie wykonano nadania prawdziwemu graczowi.**
+  - Lokalny serwer to 0.52.0, a klient 0.53.0 się z nim nie połączy.
+  - Serwer docelowy (0.54.0 według użytkownika) nie ma jeszcze companiona.
+  - Na prawdziwym procesie serwera sprawdzono tylko: obecność API, katalog 5604/5604, `GivePlayerItem`
+    dla niepołączonego pid → `false`, HTTP `not_linked` i 413, start z pakietu.
+- **0.54.0:** brak dowodu zgodności API. Kontrola przy starcie zgłosi `server_api_missing` z nazwą
+  funkcji.
+- **Przedmioty z modów serwera:** serwer zna je tylko wtedy, gdy jego eksport tabel obejmuje mody.
+  W przeciwnym razie odmówi z `unknown_item`, chyba że operator ustawi `allow_unverified`.
+- **Potwierdzenie liczy sztuki danej klasy** w `GetPlayerInventory` przed i po nadaniu. Równoległe
+  nadania tej samej klasy (np. przez tryb gry w tej samej chwili) mogą dać fałszywe „confirmed”.
+  Rzeczywiste ryzyko jest małe, bo serwer Lua jest jednowątkowy, a nadanie i odczyt dzieją się
+  w jednym wywołaniu.
+- **Tylko MP.** W SP „Add to inventory” nie jest podłączone w tej wersji (wymagałoby mostu Lua
+  `items.spawn` jak w V1).
+- **Build obok uruchomionej gry:** gra trzyma `build\KCD2Trainer-V2.dll`, więc buduj przez
+  `./scripts/test.sh --build-dir <inny>`. Zmienna `KT_BUILD_DIR` nie przechodzi, gdy shebang uruchamia
+  bash z innego środowiska MSYS.

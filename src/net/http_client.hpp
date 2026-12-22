@@ -30,6 +30,13 @@ public:
     // connect, send, receive, each read), so one call can take a multiple of it. Must never throw.
     virtual HttpResponse get(const std::string& host, std::uint16_t port, const std::string& path,
                              const std::vector<HttpHeader>& headers, int timeout_ms) = 0;
+    // Plain-HTTP POST of a JSON body (Content-Type: application/json). Same rules as get(). A client
+    // without POST support answers a transport error instead of pretending.
+    virtual HttpResponse post(const std::string& /*host*/, std::uint16_t /*port*/, const std::string& /*path*/,
+                              const std::vector<HttpHeader>& /*headers*/, const std::string& /*json_body*/,
+                              int /*timeout_ms*/) {
+        return HttpResponse{false, 0, "", "this HTTP client does not support POST"};
+    }
 };
 
 }  // namespace kt::net

@@ -1,0 +1,156 @@
+// Item grant in KCD:MP - the trainer side of "Add to inventory".
+// The trainer never creates items itself: it asks the server operator's kt_grant companion module
+// (kcdmp-companion/kt_vitals/kt_grant.lua, over the same /kt_link link as kt_vitals) to call the
+// server's own documented GivePlayerItem for the linked player. The server decides (operator
+// policy, catalogue check, quotas) and reports what its inventory records show afterwards.
+//
+//  ItemGrantRequest            what the player asked for (class GUID, amount, optional quality/condition)
+//  GrantResult / GrantState    one request's outcome, always with a reason
+//  ServerGrantAdapter          HTTP to the companion (POST /kt/v1/grant, GET /kt/v1/capabilities)
+//  MultiplayerItemGrantService one request at a time, bound to this session's server and link code;
+//                              validation, rate limit, same-request_id retries (the companion
+//                              replays a known request_id instead of giving twice)
+#pragma once
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "data/mp_poller.hpp"
+#include "data/mp_session.hpp"
+#include "net/http_client.hpp"
+
+namespace kt {
+
+constexpr int kGrantAbsoluteMaxAmount = 5000;  // GivePlayerItem: "One call makes up to 5000 of a class"
+constexpr int kGrantMaxAttempts = 6;           // sends of one request (first + retries of the same request_id)
+constexpr double kGrantMinInterval = 1.5;      // seconds between two requests from the UI
+
+struct ItemGrantRequest {
+    std::string item_id;    // the class GUID from the local item data (ItemRecord::id)
+    std::string item_name;  // for display only
+    int amount = 1;
+    std::optional<int> quality;  // 1..4 (I..IV); nullopt = the class's own
+    std::optional<int> health;   // condition 0..100; nullopt = new
+    std::string request_id;      // assigned by the service (16-32 hex), reused for every retry
+};
+
+enum class GrantState { Idle, Sending, Retrying, Granted, GrantedUnconfirmed, Refused, Unknown };
+const char* to_string(GrantState s);
+
+struct GrantResult {
+    GrantState state = GrantState::Idle;
+    std::string code;     // server/companion code (granted, not_admin, bad_amount, not_linked, ...) or a local one
+    std::string message;  // the server's own words, or the transport error
+    std::string request_id;
+    std::string item_id, item_name;
+    int amount = 0;
+    std::optional<int> quality, health;
+    std::string server_class, server_name, server_display, category, character;
+    bool confirmed = false;           // the server's inventory records grew by `amount`
+    bool matches_definition = false;  // server_class == item_id (case-insensitive)
+    bool replayed = false;            // the answer to a repeated request_id (given once)
+    long long before = -1, after = -1;
+    int attempts = 0;
+    bool character_mismatch = false;  // the server named another character than this session's -KcdMp_name
+};
+
+struct GrantCapabilities {
+    bool known = false;  // a capabilities reply was read
+    bool enabled = false;
+    std::string code, message, who, version;
+    bool admin = false, quality = false, health = false, unverified = false;
+    int max_amount = 0, per_minute = 0, items_per_minute = 0;
+    std::vector<std::string> categories;  // empty = every category
+};
+
+bool is_class_guid(std::string_view s);
+// "" when the request may be sent; otherwise the reason (absolute limits always; server limits once known).
+std::string validate_grant_request(const ItemGrantRequest& r, const GrantCapabilities& caps);
+std::string build_grant_body(const ItemGrantRequest& r);
+GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrantRequest& r);
+GrantCapabilities parse_capabilities(int http_status, const std::string& body, std::string& why);
+std::string describe_grant_result(const GrantResult& g);
+std::string grant_confirmation_text(const ItemGrantRequest& r, const std::string& character);
+
+class ServerGrantAdapter {
+public:
+    ServerGrantAdapter(net::IHttpClient& http, std::string host, std::uint16_t port, std::string link_code, int timeout_ms)
+        : http_(http), host_(std::move(host)), port_(port), code_(std::move(link_code)), timeout_ms_(timeout_ms) {}
+    net::HttpResponse send_grant(const ItemGrantRequest& r);
+    net::HttpResponse fetch_capabilities();
+
+private:
+    net::IHttpClient& http_;
+    std::string host_;
+    std::uint16_t port_;
+    std::string code_;
+    int timeout_ms_;
+};
+
+struct GrantServiceView {
+    bool available = false;
+    std::string unavailable_reason;
+    GrantCapabilities caps;
+    std::string caps_error;  // why the capabilities are unknown
+    bool busy = false;
+    GrantResult current;
+    std::vector<GrantResult> history;  // finished requests, newest first (at most 8)
+    std::string link_code;             // to show "/kt_link CODE" when the server says not linked
+    std::string character;             // this session's -KcdMp_name (may be empty)
+};
+
+// What the Item Browser talks to (UI thread). Implemented by MultiplayerItemGrantService.
+class IItemGrantService {
+public:
+    virtual ~IItemGrantService() = default;
+    virtual GrantServiceView view() const = 0;
+    // Validates and queues; "" = accepted, otherwise why not (nothing was sent).
+    virtual std::string submit(ItemGrantRequest r) = 0;
+    virtual void refresh_capabilities() = 0;
+};
+
+class MultiplayerItemGrantService final : public IItemGrantService {
+public:
+    using IdGen = std::function<std::string()>;
+    using LogFn = std::function<void(const std::string&)>;
+    using Clock = std::function<double()>;
+    // clock: seconds, monotonic (defaults to steady_clock); used by submit() for the rate limit.
+    MultiplayerItemGrantService(net::IHttpClient& http, SessionInfo session, MpConfig config, std::string link_code,
+                                IdGen ids, LogFn log = nullptr, Clock clock = nullptr);
+
+    GrantServiceView view() const override;
+    std::string submit(ItemGrantRequest r) override;
+    void refresh_capabilities() override;
+    void tick(double now);  // the MP worker thread: does the HTTP
+
+private:
+    void finish(GrantResult g, double now);
+
+    const SessionInfo session_;
+    const std::string code_;
+    std::string host_;
+    std::uint16_t port_ = 0;
+    std::string unavailable_;
+    ServerGrantAdapter adapter_;
+    IdGen ids_;
+    LogFn log_;
+    Clock clock_;
+
+    mutable std::mutex mutex_;
+    GrantCapabilities caps_;
+    std::string caps_error_;
+    double next_caps_ = 0.0;
+    bool caps_requested_ = true;
+    bool busy_ = false;
+    ItemGrantRequest pending_;
+    GrantResult current_;
+    double next_send_ = 0.0;
+    double last_done_ = -1e9;
+    bool unknown_seen_ = false;  // an attempt of the current request ended without a known outcome
+    std::vector<GrantResult> history_;
+};
+
+}  // namespace kt

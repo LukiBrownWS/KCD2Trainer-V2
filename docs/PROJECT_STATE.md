@@ -313,6 +313,27 @@ się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie u�
 - **Nie potwierdzone w grze:** okno, czcionka, schowek, eksport. Procedura:
   `docs/MANUAL_SMOKE_TEST_STAGE3.md`. Ograniczenia: `KNOWN_ISSUES.md`.
 
+## Stage 5 — Item Grant („Add to inventory”, KCD:MP) — status: ZAIMPLEMENTOWANY, przetestowany na mockach i częściowo na prawdziwym procesie serwera 0.52, NIE potwierdzony z graczem (2026-12-22)
+
+- **Trener:** sekcja „Add to inventory” w szczegółach Item Browser:
+  - ilość, jakość I–IV, stan 0–100;
+  - okno potwierdzenia;
+  - status z dokładnym powodem i historia.
+- **Logika:** `src/data/mp_item_grant.*` (walidacja, idempotentne ponowienia tym samym `request_id`,
+  limity).
+- **Serwer:** pakiet operatora `kcdmp-companion-kt_vitals-2.0.0.zip` (`scripts/package_companion.sh`):
+  `kt_vitals.lua` + `kt_grant.lua` (`GivePlayerItem` z polityką operatora, domyślnie wyłączone).
+- **Feature Registry:** `mp.item_grant` (Multiplayer, Tested).
+- **Prawdziwy proces KcdMp.Server 0.52.0 (bez gracza):**
+  - API obecne;
+  - katalog serwera rozpoznał 5604/5604 GUID-ów przeglądarki z identycznymi klasami;
+  - `GivePlayerItem` dla niepołączonego gracza zwraca `false`;
+  - HTTP `not_linked` i 413;
+  - usługa C++ end-to-end daje `Refused not_linked`;
+  - instalacja z pakietu zgodna z README.
+- **Nie sprawdzone:** serwer 0.54.0, nadanie prawdziwemu graczowi. Procedura:
+  `docs/MANUAL_SMOKE_TEST_STAGE5_GRANT.md`.
+
 ## Infrastruktura testowa (stan na 2026-12-22, po Stage 2B MP)
 
 - 251 testów natywnych i 36 sprawdzeń Lua (`tests/lua/test_kt_vitals.lua`, wymaga Lua 5.4;

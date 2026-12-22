@@ -38,6 +38,17 @@ WinHttpClient::~WinHttpClient() {
 
 HttpResponse WinHttpClient::get(const std::string& host, std::uint16_t port, const std::string& path,
                                 const std::vector<HttpHeader>& headers, int timeout_ms) {
+    return send(L"GET", host, port, path, headers, nullptr, timeout_ms);
+}
+
+HttpResponse WinHttpClient::post(const std::string& host, std::uint16_t port, const std::string& path,
+                                 const std::vector<HttpHeader>& headers, const std::string& json_body, int timeout_ms) {
+    return send(L"POST", host, port, path, headers, &json_body, timeout_ms);
+}
+
+HttpResponse WinHttpClient::send(const wchar_t* method, const std::string& host, std::uint16_t port,
+                                 const std::string& path, const std::vector<HttpHeader>& headers,
+                                 const std::string* body, int timeout_ms) {
     HttpResponse r;
     if (!session_) {
         r.error = "WinHttpOpen failed";
@@ -49,7 +60,7 @@ HttpResponse WinHttpClient::get(const std::string& host, std::uint16_t port, con
         r.error = win_error("WinHttpConnect");
         return r;
     }
-    Handle request{WinHttpOpenRequest(connect.h, L"GET", widen(path).c_str(), nullptr, WINHTTP_NO_REFERER,
+    Handle request{WinHttpOpenRequest(connect.h, method, widen(path).c_str(), nullptr, WINHTTP_NO_REFERER,
                                       WINHTTP_DEFAULT_ACCEPT_TYPES, 0)};
     if (!request.h) {
         r.error = win_error("WinHttpOpenRequest");
@@ -65,8 +76,15 @@ HttpResponse WinHttpClient::get(const std::string& host, std::uint16_t port, con
     }
     std::wstring head;
     for (const auto& h : headers) head += widen(h.name) + L": " + widen(h.value) + L"\r\n";
+    if (body) head += L"Content-Type: application/json\r\n";
+    if (body && body->size() > kMaxHttpBodyBytes) {
+        r.error = "request body too large";
+        return r;
+    }
+    void* data = body ? const_cast<char*>(body->data()) : WINHTTP_NO_REQUEST_DATA;
+    const DWORD data_len = body ? static_cast<DWORD>(body->size()) : 0;
     if (!WinHttpSendRequest(request.h, head.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : head.c_str(),
-                            head.empty() ? 0 : static_cast<DWORD>(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+                            head.empty() ? 0 : static_cast<DWORD>(-1L), data, data_len, data_len, 0)) {
         r.error = win_error("WinHttpSendRequest");
         return r;
     }
@@ -80,7 +98,7 @@ HttpResponse WinHttpClient::get(const std::string& host, std::uint16_t port, con
         r.error = win_error("WinHttpQueryHeaders");
         return r;
     }
-    std::string body;
+    std::string reply;
     for (;;) {
         DWORD available = 0;
         if (!WinHttpQueryDataAvailable(request.h, &available)) {
@@ -88,7 +106,7 @@ HttpResponse WinHttpClient::get(const std::string& host, std::uint16_t port, con
             return r;
         }
         if (available == 0) break;
-        if (body.size() + available > kMaxHttpBodyBytes) {
+        if (reply.size() + available > kMaxHttpBodyBytes) {
             r.error = "response body too large (limit " + std::to_string(kMaxHttpBodyBytes) + " bytes)";
             return r;
         }
@@ -98,11 +116,11 @@ HttpResponse WinHttpClient::get(const std::string& host, std::uint16_t port, con
             r.error = win_error("WinHttpReadData");
             return r;
         }
-        body.append(chunk.data(), read);
+        reply.append(chunk.data(), read);
     }
     r.transport_ok = true;
     r.status = static_cast<int>(status);
-    r.body = std::move(body);
+    r.body = std::move(reply);
     return r;
 }
 

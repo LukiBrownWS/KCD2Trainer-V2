@@ -168,6 +168,7 @@ void ItemBrowserPanel::draw_details() {
         copy_feedback_ = "JSON copied";
     }
     if (!copy_feedback_.empty()) ImGui::TextDisabled("%s", copy_feedback_.c_str());
+    draw_grant(*r);
     ImGui::Separator();
     if (ImGui::BeginTable("details", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -184,6 +185,105 @@ void ItemBrowserPanel::draw_details() {
     }
     if (ImGui::TreeNode("attrs", "All attributes (%zu)", r->attributes.size())) {
         for (const auto& a : r->attributes) ImGui::BulletText("%s = %s", a.name.c_str(), a.value.c_str());
+        ImGui::TreePop();
+    }
+}
+
+void ItemBrowserPanel::draw_grant(const ItemRecord& r) {
+    ImGui::SeparatorText("Add to inventory");
+    IItemGrantService* svc = grant_.load();
+    if (!svc) {
+        ImGui::TextWrapped("Available in KCD:MP sessions on a server whose operator runs the kt_vitals companion "
+                           "with kt_grant enabled. Single Player: not available in this build.");
+        return;
+    }
+    const GrantServiceView v = svc->view();
+    if (!v.available) {
+        ImGui::TextColored(kOrange, "Unavailable");
+        ImGui::TextWrapped("%s", v.unavailable_reason.c_str());
+        return;
+    }
+    // what the server allows (read from the companion, refreshed every 30 s)
+    if (!v.caps.known) {
+        ImGui::TextColored(kOrange, "Server rules unknown");
+        ImGui::TextWrapped("%s", v.caps_error.empty() ? "asking the server..." : v.caps_error.c_str());
+        if (v.caps_error.find("/kt_link") != std::string::npos)
+            ImGui::TextWrapped("Link command: /kt_link %s", v.link_code.c_str());
+    } else if (!v.caps.enabled) {
+        ImGui::TextColored(kOrange, "Refused by the server");
+        ImGui::TextWrapped("%s [%s]", v.caps.message.c_str(), v.caps.code.c_str());
+    } else {
+        ImGui::TextDisabled("Server allows: %s, up to %d per request%s%s", v.caps.who == "everyone" ? "every player" : "admins",
+                            v.caps.max_amount, v.caps.quality ? ", quality" : "", v.caps.health ? ", condition" : "");
+    }
+    if (ImGui::SmallButton("Refresh server rules")) svc->refresh_capabilities();
+
+    const int max_amount = v.caps.known && v.caps.max_amount > 0 ? v.caps.max_amount : kGrantAbsoluteMaxAmount;
+    ImGui::SetNextItemWidth(120);
+    ImGui::InputInt("Amount", &grant_amount_);
+    if (grant_amount_ < 1) grant_amount_ = 1;
+    if (grant_amount_ > max_amount) grant_amount_ = max_amount;
+    const bool quality_ok = !v.caps.known || v.caps.quality;
+    const bool health_ok = !v.caps.known || v.caps.health;
+    ImGui::BeginDisabled(!quality_ok);
+    ImGui::SetNextItemWidth(160);
+    const char* qualities[] = {"Quality: item's own", "Quality: I", "Quality: II", "Quality: III", "Quality: IV"};
+    ImGui::Combo("##grant_quality", &grant_quality_, qualities, 5);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!health_ok);
+    ImGui::Checkbox("Condition", &grant_set_health_);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!grant_set_health_);
+    ImGui::SetNextItemWidth(120);
+    ImGui::SliderInt("##grant_health", &grant_health_, 0, 100, "%d%%");
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    if (r.quest) ImGui::TextColored(kOrange, "Quest item: adding it may confuse the quest that tracks it.");
+    if (r.dev) ImGui::TextColored(kOrange, "Developer/test table item: the server may not know it.");
+
+    const bool blocked = v.busy || (v.caps.known && !v.caps.enabled);
+    ImGui::BeginDisabled(blocked);
+    if (ImGui::Button("Add to inventory")) {
+        ItemGrantRequest req;
+        req.item_id = r.id;
+        req.item_name = r.display_name(model_.query().language);
+        req.amount = grant_amount_;
+        if (quality_ok && grant_quality_ > 0) req.quality = grant_quality_;
+        if (health_ok && grant_set_health_) req.health = grant_health_;
+        grant_error_ = validate_grant_request(req, v.caps);
+        if (grant_error_.empty()) {
+            grant_pending_ = req;
+            ImGui::OpenPopup("Confirm: add to inventory");
+        }
+    }
+    ImGui::EndDisabled();
+    if (!grant_error_.empty()) ImGui::TextColored(kOrange, "%s", grant_error_.c_str());
+
+    if (ImGui::BeginPopupModal("Confirm: add to inventory", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(grant_confirmation_text(grant_pending_, v.character).c_str());
+        if (ImGui::Button("Add")) {
+            grant_error_ = svc->submit(grant_pending_);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    const GrantResult& g = v.current;
+    if (g.state != GrantState::Idle) {
+        const ImVec4 colour = (g.state == GrantState::Granted)                                          ? ImVec4(0.4f, 1.0f, 0.4f, 1.0f)
+                              : (g.state == GrantState::Refused || g.state == GrantState::GrantedUnconfirmed) ? kOrange
+                              : (g.state == GrantState::Unknown)                                         ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f)
+                                                                                                         : ImVec4(0.8f, 0.8f, 0.8f, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, colour);
+        ImGui::TextWrapped("%s", describe_grant_result(g).c_str());
+        ImGui::PopStyleColor();
+        if (g.code == "not_linked") ImGui::TextWrapped("Link command: /kt_link %s", v.link_code.c_str());
+    }
+    if (!v.history.empty() && ImGui::TreeNode("grant_history", "Recent grants (%zu)", v.history.size())) {
+        for (const auto& h : v.history) ImGui::BulletText("%s", describe_grant_result(h).c_str());
         ImGui::TreePop();
     }
 }

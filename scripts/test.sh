@@ -15,9 +15,22 @@ if [ -z "${TMP:-}" ] || [ -z "${TEMP:-}" ]; then
   export TEMP="${TEMP:-$fallback}"
 fi
 
-cmake -S . -B build -G Ninja
-ninja -C build -j1
-./build/kt_v2_native_tests.exe
+# --build-dir <dir> (or KT_BUILD_DIR): build somewhere else than build/ - needed while a running game
+# has the trainer DLL from build/ loaded (the linker cannot overwrite a DLL that is in use). The
+# argument form exists because an environment variable does not reach this script when the
+# shebang's bash comes from a different MSYS runtime than the caller's shell.
+BUILD_DIR="${KT_BUILD_DIR:-build}"
+if [ "${1:-}" = "--build-dir" ] && [ -n "${2:-}" ]; then BUILD_DIR="$2"; fi
+cmake -S . -B "$BUILD_DIR" -G Ninja
+# One retry: a freshly linked DLL is sometimes briefly locked by an on-access scanner ("cannot open
+# output file ...: Permission denied"). A real compile/link error fails the second run too.
+if ! ninja -C "$BUILD_DIR" -j1; then
+  echo "test.sh: build failed once - retrying (transient file lock?)"
+  sleep 2
+  ninja -C "$BUILD_DIR" -j1
+fi
+case "$BUILD_DIR" in /*|?:*) TESTS="$BUILD_DIR/kt_v2_native_tests.exe" ;; *) TESTS="./$BUILD_DIR/kt_v2_native_tests.exe" ;; esac
+"$TESTS"
 
 # Stage 2B MP: the kt_vitals server companion's pure-Lua tests (mocked KCD:MP API). Needs a Lua 5.4
 # interpreter: `lua` on PATH or KT_LUA=<path>. Missing interpreter = a loud FAIL, not a silent skip.
@@ -29,7 +42,8 @@ if [ -z "$LUA_BIN" ]; then
   echo "FAIL: no Lua interpreter for tests/lua (set KT_LUA)"; exit 1
 fi
 "$LUA_BIN" tests/lua/test_kt_vitals.lua
+"$LUA_BIN" tests/lua/test_kt_grant.lua
 
-./scripts/check_distribution.sh
+./scripts/check_distribution.sh "$BUILD_DIR"
 
 echo "ALL TEST SUITES PASSED"

@@ -53,3 +53,41 @@ TEST(live_poller_end_to_end_when_requested) {
     std::printf("  live e2e: session=%s vitals_reason=%s\n", s.server.gamemode.c_str(), s.vitals_reason.c_str());
 }
 #endif
+
+#ifdef _WIN32
+#include "data/mp_item_grant.hpp"
+
+// Opt-in end-to-end against a REAL KcdMp.Server running kt_vitals + kt_grant (grants enabled).
+// KT_LIVE_KCDMP_STATUS=host:port and KT_LIVE_KTVITALS_PORT=<port>. No player is linked, so the real
+// companion must refuse with not_linked - and the service must say so, and send nothing twice.
+TEST(live_item_grant_service_against_a_real_companion_when_requested) {
+    const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
+    const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
+    if (!target || !*target || !vport || !*vport) return;
+    std::wstring cmd = L"x.exe -KcdMp_connect ";
+    for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
+    kt::net::WinHttpClient http;
+    kt::MpConfig config = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    int n = 0;
+    double now = 1000.0;
+    kt::MultiplayerItemGrantService svc(http, kt::classify_session(false, cmd), config, "01Z0ZABJPX",
+                                        [&n] { return "feedfacefeedface" + std::to_string(1000 + ++n); }, nullptr,
+                                        [&now] { return now; });
+    svc.tick(now);
+    auto v = svc.view();
+    CHECK(v.available);
+    CHECK(!v.caps.known);
+    CHECK(v.caps_error.find("/kt_link") != std::string::npos);
+    kt::ItemGrantRequest r;
+    r.item_id = "000a72ec-f904-4e06-8c57-2eac8ab6ec73";  // a real base-game class GUID (shieldCuman_06)
+    r.item_name = "Cuman shield";
+    r.amount = 2;
+    CHECK_EQ(svc.submit(r), std::string());
+    svc.tick(now += 0.5);
+    v = svc.view();
+    CHECK(v.current.state == kt::GrantState::Refused);
+    CHECK_EQ(v.current.code, std::string("not_linked"));
+    CHECK_EQ(v.current.attempts, 1);
+    std::printf("  live grant: %s\n", kt::describe_grant_result(v.current).c_str());
+}
+#endif

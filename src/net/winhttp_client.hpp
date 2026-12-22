@@ -14,8 +14,12 @@ public:
 
     HttpResponse get(const std::string& host, std::uint16_t port, const std::string& path,
                      const std::vector<HttpHeader>& headers, int timeout_ms) override;
+    HttpResponse post(const std::string& host, std::uint16_t port, const std::string& path,
+                      const std::vector<HttpHeader>& headers, const std::string& json_body, int timeout_ms) override;
 
 private:
+    HttpResponse send(const wchar_t* method, const std::string& host, std::uint16_t port, const std::string& path,
+                      const std::vector<HttpHeader>& headers, const std::string* body, int timeout_ms);
     void* session_ = nullptr;  // HINTERNET
 };
 

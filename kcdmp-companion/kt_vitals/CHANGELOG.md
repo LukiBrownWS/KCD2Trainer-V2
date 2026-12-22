@@ -1,0 +1,33 @@
+# Changelog — kt_vitals / kt_grant
+
+## kt_vitals 2.0.0 + kt_grant 1.0.0 (2026-12-22)
+
+- Nowy opcjonalny moduł **kt_grant**: `GET /kt/v1/capabilities` i `POST /kt/v1/grant`.
+  - Działa przez `GivePlayerItem` z polityką operatora (`enabled`, `who`, limity, kategorie,
+    zakazy).
+  - Waliduje przedmioty przez `GetItemInfo`.
+  - Potwierdza nadanie przez `GetPlayerInventory`.
+  - Jest idempotentny dzięki `request_id`.
+  - Sprawdza obecność API przy starcie.
+- kt_vitals:
+  - router tras dla modułów;
+  - odczyt treści POST (`Content-Length` ≤ 4096 B, inaczej 413);
+  - nowe kody HTTP 409/410/413/503;
+  - `KtVitalsInit{ grant = {...} }` ładuje kt_grant.
+
+### Poprawki po niezależnej recenzji (przed wydaniem)
+
+- Wynik niepotwierdzony to `status: "unconfirmed"`, `ok: false`; czat gracza mówi „NOT confirmed”.
+- Przy `allow_unverified` reguły kategorii nie są już pomijane: dostajemy `category_unknown` i
+  ostrzeżenie w logu przy starcie.
+- `GivePlayerItem` jest wywoływane w `pcall`. Wyjątek daje `give_error`, zapamiętany, więc nigdy
+  niepowtarzany.
+- Ustawienia są sprawdzane pod kątem typu; `cache_minutes` ma minimum 5.
+- Pamięć `request_id` przeżywa `/reload` (`KT_GRANT_MEMORY`).
+- Nowe `KtVitalsOnConnect`; `allow_without_uid` (domyślnie `false`, odmowa `no_uid`).
+- kt_vitals: przed sparsowaniem nagłówka czyta najwyżej 2048 B; zbyt długi nagłówek daje 400.
+
+## kt_vitals 1.0.0 (2026-12-22)
+
+- `/kt_link`, `GET /kt/v1/vitals`, limit na adres, ochrona przed ponownym użyciem pid (nick + uid),
+  `KtVitalsExit` dla hot reload.

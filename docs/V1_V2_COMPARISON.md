@@ -73,3 +73,12 @@ bramkowanie legacy mouse po stanie menu) działała **na tym samym oknie, które
 pozostawało aktywnym oknem pierwszoplanowym**. Żadna z nich nie mogła zadziałać niezależnie od tego,
 jak dokładnie była napisana, ponieważ żadna nie adresowała rzeczywistego mechanizmu, przez który V1
 odnosi sukces. Pełna lista prób i ich wyników: `KNOWN_ISSUES.md`.
+
+## Dodawanie przedmiotów (Stage 5, 2026-12-22)
+
+| | V1 (KCD2Trainer-SP) | V2 |
+|---|---|---|
+| SP | `items.spawn` w Lua (`p.inventory:CreateItem`) przez most `kt_out` | nie podłączone w tej wersji |
+| MP | kopiowanie `/give` do schowka (usunięte jako mylące) + opcjonalny `kt_items` `/kt_give` (admin) | `kt_grant` (companion serwera): `POST /kt/v1/grant` → `GivePlayerItem`, polityka operatora (admins/everyone), idempotentny `request_id`, potwierdzenie z `GetPlayerInventory` |
+| Wynik | `GrantStatus` z ręcznym potwierdzeniem przy braku odpowiedzi | `GrantState`: Granted/GrantedUnconfirmed/Refused/Unknown, zawsze z powodem; ponowienia tym samym `request_id` |
+| Przeniesiono koncepcję | „brak odpowiedzi ≠ porażka” (`AwaitingConfirmation`) | `Unknown` + automatyczne bezpieczne ponowienia zamiast ręcznego potwierdzania |

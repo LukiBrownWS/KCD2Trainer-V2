@@ -10,6 +10,7 @@
 #include "core/paths.hpp"
 #include "data/data_source.hpp"
 #include "data/link_code.hpp"
+#include "data/mp_item_grant.hpp"
 #include "data/mp_poller.hpp"
 #include "data/mp_session.hpp"
 #include "engine/attach_retry.hpp"
@@ -43,6 +44,7 @@ SinglePlayerDataSource g_sp_source(&g_player_state_poller);
 net::WinHttpClient* g_http = nullptr;
 MultiplayerPoller* g_mp_poller = nullptr;
 MultiplayerDataSource* g_mp_source = nullptr;
+MultiplayerItemGrantService* g_grant = nullptr;  // Stage 5: KCD:MP "Add to inventory" (heap, never deleted)
 std::atomic<bool> g_stop{false};
 // Serialises the init thread's tick-hook install against UnloadTrainerHooksOnly(): unload sets
 // g_stop under this lock, install checks g_stop under it, so a hook can never be installed after
@@ -82,6 +84,7 @@ DWORD WINAPI mp_worker(LPVOID) {
     while (!g_stop.load()) {
         const double now_seconds = duration<double>(steady_clock::now().time_since_epoch()).count();
         g_mp_poller->tick(now_seconds);
+        if (g_grant) g_grant->tick(now_seconds);  // Stage 5: item grants share this worker (HTTP only here)
         Sleep(100);
     }
     // Signalled as the last thing this DLL's code does on this thread: waiting on this event
@@ -184,6 +187,17 @@ SessionInfo start_session_layer() {
     g_http = new net::WinHttpClient();
     g_mp_poller = new MultiplayerPoller(*g_http, session, config, code, [](const std::string& line) { log::info(line); });
     g_mp_source = new MultiplayerDataSource(g_mp_poller);
+    // Stage 5: item grants through the same companion and link code. Bound to this session's server
+    // and -KcdMp_name; unavailable (with the reason) when no companion is configured.
+    g_grant = new MultiplayerItemGrantService(*g_http, session, config, code, [] { return random_request_id(); },
+                                              [](const std::string& line) { log::info(line); });
+    if (g_item_browser) g_item_browser->set_grant_service(g_grant);
+    {
+        const GrantServiceView gv = g_grant->view();
+        log::info(std::string("grant: ") + (gv.available ? "item grants via the kt_grant companion are configured "
+                                                           "(the server decides whether they are allowed)"
+                                                         : "unavailable - " + gv.unavailable_reason));
+    }
     g_mp_worker_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     HANDLE worker = g_mp_worker_done ? CreateThread(nullptr, 0, mp_worker, nullptr, 0, nullptr) : nullptr;
     if (worker) {

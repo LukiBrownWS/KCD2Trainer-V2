@@ -214,6 +214,14 @@ FeatureRegistry build_default_registry() {
     // Stage 3 (2026-12-22): the Item Browser. Local files only (Tables.pak, localization paks, KCD:MP
     // server mods), so it works the same in Single Player and in a KCD:MP session and needs no
     // GameEngine attach. Tested (unit + live read of this machine's game data), not RealGameVerified.
+    // Stage 5 (2026-12-22): "Add to inventory" in KCD:MP - the server operator's kt_grant companion
+    // calls the server's own documented GivePlayerItem for the linked player. Tested with unit tests,
+    // mock-API integration tests and a real local KcdMp.Server process (refusal paths only - a real
+    // player grant needs a joined client); NOT RealGameVerified.
+    registry.add({"mp.item_grant", Category::Items, Profile::Multiplayer, FeatureStatus::Tested,
+                  "Add to inventory through the server operator's kt_grant companion module, which calls the "
+                  "server's documented GivePlayerItem for the linked player under the operator's policy; "
+                  "idempotent request ids, server-side inventory confirmation"});
     registry.add({"items.browser", Category::Items, Profile::Both, FeatureStatus::Tested,
                   "read-only item browser over the game's own item tables (Tables.pak + localization) and "
                   "the KCD:MP server mods: categories, search, details, copy and export of definitions"});

@@ -41,6 +41,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/data/mp_session.cpp
   src/data/mp_status.cpp
   src/data/mp_poller.cpp
+  src/data/mp_item_grant.cpp
   src/render/mp_panel_model.cpp
   src/pak/zip_archive.cpp
   src/pak/inflate_stb.cpp

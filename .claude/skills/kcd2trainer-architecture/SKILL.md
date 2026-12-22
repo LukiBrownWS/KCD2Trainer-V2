@@ -207,6 +207,24 @@ player_state_poll.*    Wzorzec throttlowanego pollera: IScriptChannel& + throttl
 - **Mody KCD:MP:** pak moda może mieć ścieżkę `Libs/Tables/Item/` (wielka litera), więc nazwy
   zawsze normalizujemy (`lower_name`). Rekord moda z tym samym `Id` nadpisuje rekord bazowy.
 
+## Item Grant w KCD:MP (Stage 5, 2026-12-22, DECISIONS.md D9)
+
+- **Przepływ:**
+  1. UI (`render/item_browser_panel.cpp::draw_grant`) wywołuje `IItemGrantService::submit()`, które
+     tylko waliduje i kolejkuje (bez I/O).
+  2. `MultiplayerItemGrantService::tick()` na `mp_worker` używa `ServerGrantAdapter`:
+     `POST /kt/v1/grant` z `X-KT-Link`.
+  3. Po stronie serwera `kt_grant.lua` wywołuje `GivePlayerItem`.
+  4. Wynik trafia do `view()` pod mutexem.
+- **Nigdy nie generuj nowego `request_id` przy ponowieniu:** idempotencja po stronie serwera to
+  jedyna ochrona przed podwójnym nadaniem.
+- **Nowe API serwera** dodawaj do `G.REQUIRED_API` w `kt_grant.lua` (kontrola przy starcie) i do
+  tabeli `api` w `KtVitalsInit`.
+- **Testy:** `tests/lua/test_kt_grant.lua` (mock API), `tests/native/test_mp_item_grant.cpp`
+  (fałszywy companion), opt-in live: `KT_LIVE_KCDMP_STATUS` + `KT_LIVE_KTVITALS_PORT`.
+- **Lokalny serwer z prawdziwym katalogiem:** `KcdMp.ExportTables.exe --game <Content> --out
+  <kopia>/data/combat/items.json --no-meshes` (tylko odczyt plików gry).
+
 ## Zasady przepływu danych między modułami
 
 - `src/engine/kcd2_layout.hpp` jest jedynym miejscem z magicznymi OFFSETAMI SILNIKA GRY (gEnv,

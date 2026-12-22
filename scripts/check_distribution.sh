@@ -7,8 +7,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-EXE="build/KCD2Trainer-V2.exe"
-DLL="build/KCD2Trainer-V2.dll"
+# KT_BUILD_DIR: another build folder (e.g. while a running game holds build\KCD2Trainer-V2.dll open).
+BUILD_DIR="${1:-${KT_BUILD_DIR:-build}}"
+EXE="$BUILD_DIR/KCD2Trainer-V2.exe"
+DLL="$BUILD_DIR/KCD2Trainer-V2.dll"
 # libssp/libatomic/libquadmath are not currently pulled in by anything this project links, but
 # -static would already statically link them too if they ever were; listed here as well so the
 # check still catches it if that ever stops being true.

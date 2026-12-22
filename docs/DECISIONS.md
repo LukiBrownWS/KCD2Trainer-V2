@@ -158,3 +158,47 @@ wyłącznie jako referencja funkcjonalna (statyczny odczyt napisów UI, bez uruc
 
 **Czcionka:** domyślna czcionka ImGui nie ma polskich liter. Dodano Segoe UI z zakresem Latin
 Extended-A (`render/ui_font.*`) wywoływaną raz po `CreateContext`. Reszta renderera bez zmian.
+
+## D9 — Item Grant w KCD:MP przez moduł serwerowy kt_grant i `GivePlayerItem`, nie przez klienta (Stage 5, 2026-12-22)
+
+**Decyzja:** „Add to inventory” w MP to żądanie HTTP trenera do modułu `kt_grant` companiona
+serwerowego (ten sam `/kt_link` co kt_vitals). Moduł wywołuje udokumentowane, autorytatywne
+`GivePlayerItem(pid, class, amount, health, quality)` wyłącznie dla zlinkowanego gracza, według
+polityki operatora. **Domyślnie wyłączone.** `who = "admins"` albo `"everyone"`: ranga admina nie
+jest wymuszana, jeśli operator świadomie pozwoli wszystkim.
+
+**Audyt źródeł (dlaczego tak):**
+- **V1 w MP** tylko kopiował `/give` do schowka. Usunięto to jako mylące („ok” znaczyło tylko
+  „skopiowano”).
+- **V1 w SP** (`items.spawn` w Lua, `p.inventory:CreateItem`) działa w procesie klienta, a w MP
+  guard KCD:MP ogranicza skrypty klienta, przedmioty są autorytatywne po stronie serwera, a audyt
+  przedmiotów serwera traktuje przedmiot „wyczarowany” przez klienta jako niewyjaśniony.
+- **BSP** (tylko napisy) dodaje przedmioty natywnie w pamięci klienta (`InvAddItem`). To obejście
+  autorytetu serwera, więc odrzucone.
+- **SDK/dokumentacja:**
+  - `GivePlayerItem` to ta sama ścieżka co wbudowane `/give`; „A gift is a record of the
+    server's”.
+  - `GetPlayerInventory` pokazuje nadanie od razu.
+  - `GetItemInfo` waliduje klucz.
+
+**Identyfikacja przedmiotu:** GUID klasy z `Tables.pak`. Definicja (klasa) jest oddzielona od
+instancji w ekwipunku: serwer tworzy instancję o podanym stanie (`health` 0–100) i jakości (1–4).
+Na prawdziwym KcdMp.Server 0.52 katalog serwera rozpoznał 5604/5604 GUID-ów z przeglądarki
+z identycznymi klasami.
+
+**Bez podwójnego wykonania:**
+- `request_id` (128 bitów, BCryptGenRandom) jest idempotentny po stronie serwera; klucz to
+  tożsamość gracza (uid, inaczej nick) + `request_id`, z pamięcią 15 min.
+- Trener ponawia wyłącznie to samo `request_id` (6 prób z backoffem) i nigdy nie generuje nowego
+  automatycznie.
+- Jedno żądanie naraz, 1,5 s odstępu.
+
+**Wynik:** zawsze to, co zgłosił serwer:
+- `granted`, gdy jego rejestr ekwipunku urósł o ilość;
+- `granted_unconfirmed` w przeciwnym razie;
+- dokładny kod odmowy;
+- `Unknown` („sprawdź ekwipunek”), gdy odpowiedź nie dotarła po wszystkich próbach.
+
+**Zgodność wersji:** sygnatury z SDK 0.52 są identyczne z aktualną dokumentacją online.
+0.54.0 nie jest sprawdzone, dlatego moduł przy starcie kontroluje obecność każdej funkcji
+(`server_api_missing`).
