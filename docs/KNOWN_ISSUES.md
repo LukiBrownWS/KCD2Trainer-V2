@@ -3,7 +3,17 @@
 Zasada tego pliku: zapisujemy nie tylko błąd, ale też co już PRÓBOWALIŚMY i jaki był wynik — żeby nie
 powtarzać eksperymentu bez nowych dowodów. Patrz skill `input-capture-debugging` po pełny kontekst.
 
-## GŁÓWNY, NIEROZWIĄZANY PROBLEM (stan na 2026-12-21): kamera obraca się przy otwartym menu
+## GŁÓWNY PROBLEM — ROZWIĄZANY, POTWIERDZONY W PRAWDZIWEJ GRZE (2026-12-22): kamera obracała się przy otwartym menu
+
+**REAL-GAME TEST PASSED — Single Player (2026-12-22).** Użytkownik potwierdził bezpośrednio: INSERT
+otwiera menu; kamera przestaje reagować na ruch myszy przy otwartym menu; menu można obsługiwać;
+menu można wielokrotnie otwierać/zamykać bez degradacji; sterowanie wraca natychmiast po zamknięciu
+menu; renderer D3D12 przechodzi do `Active`; overlay działa w rzeczywistym procesie gry. Log
+potwierdzający: `Dx12Renderer: status NotImplemented -> Active`, `independent Present observed
+within 10s`, `menu opened ... foreground is now the focus-trap window as expected`. Sekcja poniżej
+(historia przed rozwiązaniem) zachowana w całości — nie usuwamy historii nieudanych podejść.
+
+### Historia problemu (przed rozwiązaniem, stan na 2026-12-21)
 
 ### Zgłoszony przez użytkownika, potwierdzony w prawdziwym KCD2 (nie tylko testy jednostkowe)
 
@@ -50,27 +60,68 @@ mogły rozwiązać problemu, niezależnie od tego, jak dokładnie były napisane
 dedykowanym wątku) zaimplementowany i zrecenzowany (3 rundy, wszystkie znaleziska naprawione) na
 2026-12-22 — zobacz `PROJECT_STATE.md` po aktualny status i `WORKLOG.md` po pełną historię rund.**
 
-### Pytania, które rozstrzygnie WYŁĄCZNIE test w prawdziwej grze (nie da się ich osądzić statyczną analizą kodu)
+### Pytania, które mogła rozstrzygnąć WYŁĄCZNIE test w prawdziwej grze (nie dało się ich osądzić statyczną analizą kodu)
 
-Zebrane przez niezależną recenzję portu — każde poniżej to konkretny, nazwany sposób, w jaki
-mechanizm mógłby mimo wszystko nie zadziałać w realnym KCD2, mimo że kod jest poprawny i
-przetestowany jednostkowo:
+Zebrane przez niezależną recenzję portu. Stan na 2026-12-22, po pierwszym udanym teście w grze:
 
-1. Czy `MA_NOACTIVATE` faktycznie powstrzymuje Windows przed oddaniem aktywacji wątkowi gry, gdy
-   kliknięcie trafia w okno należące do INNEGO wątku niż to, które aktualnie ma aktywację (okno
-   gry i okno-pułapka są teraz na dwóch różnych wątkach) — to najwyższe ryzyko cichego powrotu
-   błędu Critical z pierwszej rundy (utrata klawiatury).
-2. Czy ukryte, niewidoczne okno 0×0 (`WS_POPUP`, nigdy nie pokazywane) faktycznie przejmuje
-   realną aktywację/fokus klawiatury w faktycznych trybach okna KCD2 (pełny ekran/bez ramki/okno).
-3. Czy KCD2 ogranicza lub zatrzymuje własne wywołania `Present()`, gdy jego okno traci aktywację —
-   istotne specyficznie dla V2 (menu rysuje się wewnątrz `Present()` samej gry), czego V1 nie ma
-   (jego nakładka prezentuje się sama, niezależnie od aktywacji okna gry).
-4. Czy odbity do gry, "osierocony" `WM_KEYUP` dla ESC (naciśnięcie trafia do okna-pułapki,
-   zwolnienie może trafić do okna gry już po oddaniu aktywacji) powoduje jakąkolwiek widoczną
-   reakcję w KCD2.
-5. Czy klawisz trzymany w momencie kradzieży aktywacji (np. W — ruch do przodu) kiedykolwiek
-   dostaje swoje zwolnienie dostarczone z powrotem do gry, czy zostaje "zawieszony" w stanie
-   wciśniętym do następnego realnego naciśnięcia tego klawisza.
+1. **Czy `MA_NOACTIVATE` faktycznie powstrzymuje Windows przed oddaniem aktywacji wątkowi gry —
+   ODPOWIEDŹ: TAK, potwierdzone.** Użytkownik zgłosił, że menu dało się obsługiwać (klikać) przy
+   otwartym menu i kamera pozostawała zablokowana — gdyby `MA_NOACTIVATE` nie działał
+   międzywątkowo, pierwsze kliknięcie oddałoby aktywację z powrotem do gry, co użytkownik by
+   zauważył (kamera odblokowałaby się od razu po kliknięciu). To się nie stało.
+2. **Czy ukryte okno 0×0 faktycznie przejmuje realną aktywację/fokus — ODPOWIEDŹ: TAK, potwierdzone**
+   wprost logiem `foreground is now the focus-trap window as expected`.
+3. Czy KCD2 ogranicza/zatrzymuje własne `Present()` przy utracie aktywacji — **nie zaobserwowano
+   problemu** w potwierdzonej sesji (overlay i gra działały płynnie przez cały test), ale nie było
+   to mierzone bezpośrednio (np. licznikiem FPS) — traktować jako wstępnie rozwiane, nie formalnie
+   zmierzone.
+4. Czy "osierocony" `WM_KEYUP` dla ESC powoduje widoczną reakcję w KCD2 — **nie zgłoszono żadnego
+   problemu**, ale użytkownik nie był proszony o sprawdzenie tego konkretnie (np. czy ESC po
+   zamknięciu menu przez trainer nie otwiera też własnego menu pauzy gry). **Do sprawdzenia przy
+   następnym teście.**
+5. Czy klawisz trzymany w momencie kradzieży aktywacji (np. W) dostaje swoje zwolnienie z powrotem
+   do gry, czy zostaje zawieszony — **nie zgłoszono problemu z zawieszonym ruchem**, ale nie był to
+   celowy test tego konkretnego scenariusza (trzymać klawisz, otworzyć menu, zwolnić klawisz, czy
+   postać faktycznie przestaje się ruszać). **Do sprawdzenia przy następnym teście**, razem z
+   Alt+Tab, exclusive fullscreen i wieloma swap chainami (patrz `PROJECT_STATE.md`).
+
+### Niespójność logu powrotu fokusu (2026-12-22, obserwacja z sesji testowej, NIE naprawiana bez dowodu błędu funkcjonalnego)
+
+W części sesji po zamknięciu menu trainer.log pokazał:
+```
+win32_input: menu closed - attempted to return foreground activation to the game window;
+SetForegroundWindow reported success, foreground is now NOT the game window - the return may not
+have taken effect
+```
+W innych sesjach (i w tej samej sesji innym razem) ta sama operacja zalogowała oczekiwany wynik:
+`foreground is now the game window as expected`.
+
+**Analiza (bez zmiany mechanizmu — zgodnie z zasadą "nie dowieziono błędu funkcjonalnego, nie
+dotykamy działającego kodu"):**
+
+- Ten log pochodzi z `execute_foreground_action()` (`win32_input.cpp`, gałąź `kReturnToGame`):
+  woła `SetForegroundWindow(return_to_hwnd)`, a zaraz potem, **bez żadnego opóźnienia, na tym samym
+  wątku**, `GetForegroundWindow()` do weryfikacji.
+- **Kluczowy fakt:** w obecnej architekturze (od rundy 1 poprawek) przejście zamknięcia menu jest
+  zwykle wykrywane na wątku okna-pułapki (gdy to ONO odbiera INSERT/ESC), więc `SetForegroundWindow`
+  jest wołane z WĄTKU OKNA-PUŁAPKI, celując w okno gry należące do INNEGO wątku (ten sam proces,
+  różne wątki). Udokumentowana semantyka Win32 (`SetForegroundWindow`) mówi, że zwrócenie `TRUE`
+  oznacza, że żądanie zostało przyjęte — nie gwarantuje, że globalny wskaźnik "okno pierwszoplanowe"
+  jest już zaktualizowany w momencie powrotu z funkcji, szczególnie przy aktywacji między wątkami w
+  obrębie tego samego procesu, gdzie część przetwarzania (przełączenie kolejki wejścia, dostarczenie
+  `WM_ACTIVATE`) może dokończyć się odrobinę później niż zwrot z samego wywołania.
+- **Dowód, że to NIE jest błąd funkcjonalny:** użytkownik potwierdził wprost w TEJ SAMEJ sesji, że
+  "sterowanie wraca po zamknięciu menu" za każdym razem, włącznie z sesjami, w których ten log się
+  pojawił. Gdyby aktywacja faktycznie nie wróciła do gry, kamera/klawiatura pozostałyby martwe —
+  czego użytkownik nie zgłosił. To wskazuje na **różnicę czasową w odczycie, nie na rzeczywiste
+  niepowodzenie powrotu aktywacji**.
+- **Decyzja: NIE zmieniamy mechanizmu `focus-trap`** (dokładnie jak wymaga zadanie) — nie ma dowodu
+  błędu użytkowego, tylko niespójność w samej diagnostyce odczytu. Jeśli w przyszłości pojawi się
+  realny dowód (np. zgłoszenie "kamera/klawiatura nie wróciła po zamknięciu menu"), rozważyć
+  nieinwazyjną poprawkę diagnostyki: odczyt `GetForegroundWindow()` z małym opóźnieniem (np. przy
+  następnym komunikacie/klatce) zamiast natychmiast, żeby odróżnić realne niepowodzenie od zwykłego
+  wyścigu w odczycie. **Nie zaimplementowane — to tylko zanotowana opcja na przyszłość, nie zadanie
+  do wykonania teraz.**
 
 ## Inne znane ograniczenia (nie błędy per se, świadome kompromisy)
 
