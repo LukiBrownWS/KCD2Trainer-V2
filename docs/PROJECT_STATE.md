@@ -236,6 +236,31 @@ tylko dotąd niepotwierdzonego.
 **Build po poprawkach z recenzji:** czysty `rm -rf build`, pełna regresja, `check_distribution:
 OK` — dokładne liczby i finalne SHA256 w sekcjach niżej.
 
+**Proponowana kolejna partia (propozycja, NIE zaimplementowana — do zatwierdzenia/wyboru przez
+użytkownika), uszeregowana wg wykonalności technicznej, niskiego ryzyka, współdzielenia
+zweryfikowanej infrastruktury i wartości dla użytkownika:**
+
+1. **`player.heal`/`player.restore_needs`** (SP) — akcje jednorazowe przez `soul:SetState(name,
+   value)`. **Niższe ryzyko niż `player.state_panel`**: `SetState` ma niezależne od V1
+   potwierdzenie zewnętrzne (w przeciwieństwie do `GetState`, którego użył panel). Wymaga JEDNEJ
+   nowej, małej, wielokrotnie użytecznej infrastruktury: bezpiecznego sposobu zlecenia akcji z
+   wątku Present (kliknięcie w ImGui) do wykonania na wątku głównym gry przez `tick_hook`
+   (np. mała flaga/kolejka żądań chroniona mutexem — odwrócona wersja wzorca `PlayerStatePoller`,
+   z zapisu zamiast odczytu). Ta infrastruktura, raz zbudowana, obsłuży też pozycje 2-4 niżej.
+2. **`player.no_hunger`/`no_exhaustion`/`no_alcoholism`** (SP) — toggle: dopóki włączone, co
+   interwał wywołuj `SetState('hunger'/'exhaust'/'alcoholism', 0)`. Ten sam mechanizm co pozycja
+   1, tylko cyklicznie zamiast jednorazowo — bezpośrednie użycie infrastruktury throttlingu z
+   `PlayerStatePoller` (odwróconej na zapis).
+3. **`player.god_mode`/`player.inf_stamina`** (SP) — prawdopodobnie też `SetState`-owe toggle, ale
+   WYMAGA najpierw przeczytania, jak V1 faktycznie je implementuje (czy to tylko `SetState`, czy
+   też coś więcej jak blokada `DealDamage`) — nie zakładać bez sprawdzenia w V1.
+4. **`mp.*` (Multiplayer) — NIE proponowane jako kolejny krok.** Pamięć projektu z realnych sesji
+   w KCD:MP: własny script guard klienta MP odrzucał zapis do `kt_out` przez `System.SetCVar` w
+   realnej sesji. Jeśli to nadal prawda, CAŁY mechanizm mostka Lua użyty w Stage 2B
+   (`GameEngine`/`kt_out`) może być bezużyteczny w MP niezależnie od konkretnej funkcji — to
+   blokada do zbadania (nigdy do obejścia/ominięcia guardu — zakaz wprost w CLAUDE.md), nie coś do
+   cichego założenia, że "pewnie zadziała tak samo jak SP".
+
 ## Infrastruktura testowa (stan na 2026-12-22, po Stage 2B/pierwszej funkcji)
 
 188 testów natywnych (`tests/native/`, `kt_v2_native_tests.exe`) — 162 ze stanu Stage 2A + 26
