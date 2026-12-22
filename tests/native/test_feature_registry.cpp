@@ -5,7 +5,7 @@ using namespace kt;
 
 TEST(default_registry_has_88_ported_entries_plus_17_new_ones_plus_the_stage_2b_slice) {
     FeatureRegistry reg = build_default_registry();
-    CHECK_EQ(reg.all().size(), std::size_t(88 + 17 + 1 + 1 + 1));  // + items.browser (Stage 3), mp.item_grant (Stage 5)
+    CHECK_EQ(reg.all().size(), std::size_t(88 + 17 + 1 + 1 + 1 + 1));  // + items.browser (Stage 3), mp.item_grant (Stage 5)
 }
 
 TEST(adding_a_duplicate_id_is_rejected) {
@@ -20,7 +20,7 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     CHECK_EQ(reg.count(FeatureStatus::Implemented), std::size_t(0));
     // player.state_panel (SP) + mp.session_info + mp.own_character_info (Stage 2B MP)
     // + items.browser + mp.item_catalog (Stage 3)
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(6));  // + mp.item_grant (Stage 5)
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(7));  // + mp.item_grant (Stage 5)
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 

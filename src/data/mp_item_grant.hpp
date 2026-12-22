@@ -40,6 +40,8 @@ struct ItemGrantRequest {
     std::optional<int> quality;  // 1..4 (I..IV); nullopt = the class's own
     std::optional<int> health;   // condition 0..100; nullopt = new
     std::string request_id;      // assigned by the service (16-32 hex), reused for every retry
+    int max_quality = 1;                // the local record's MaxQuality (Single Player quality bands)
+    bool quest = false;                 // the local record's IsQuestItem
     std::optional<double> unit_weight;  // the local record's Weight - display cross-check only
 };
 
@@ -51,6 +53,7 @@ enum class GrantState { Idle, Sending, Retrying, Granted, GrantedUnconfirmed, Re
 const char* to_string(GrantState s);
 
 struct GrantResult {
+    bool local = false;  // Single Player: done by the game itself, no server involved (wording only)
     GrantState state = GrantState::Idle;
     std::string code;     // server/companion code (granted, not_admin, bad_amount, not_linked, ...) or a local one
     std::string message;  // the server's own words, or the transport error
@@ -91,7 +94,7 @@ std::string build_grant_body(const ItemGrantRequest& r);
 GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrantRequest& r);
 GrantCapabilities parse_capabilities(int http_status, const std::string& body, std::string& why);
 std::string describe_grant_result(const GrantResult& g);
-std::string grant_confirmation_text(const ItemGrantRequest& r, const std::string& character);
+std::string grant_confirmation_text(const ItemGrantRequest& r, const std::string& character, bool local = false);
 // The grant's parameters (class, amount, quality, condition) as JSON for the clipboard - explicitly
 // NOT a copy of an inventory item: the server recreates class, amount, condition and quality only.
 std::string grant_parameters_text(const ItemGrantRequest& r);
@@ -112,6 +115,7 @@ private:
 };
 
 struct GrantServiceView {
+    bool local = false;  // Single Player service: no server rules, no link
     bool available = false;
     std::string unavailable_reason;
     GrantCapabilities caps;

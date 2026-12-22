@@ -30,7 +30,7 @@ if ! ninja -C "$BUILD_DIR" -j1; then
   ninja -C "$BUILD_DIR" -j1
 fi
 case "$BUILD_DIR" in /*|?:*) TESTS="$BUILD_DIR/kt_v2_native_tests.exe" ;; *) TESTS="./$BUILD_DIR/kt_v2_native_tests.exe" ;; esac
-"$TESTS"
+KT_DUMP_SP_GRANT="$BUILD_DIR" "$TESTS"
 
 # Stage 2B MP: the kt_vitals server companion's pure-Lua tests (mocked KCD:MP API). Needs a Lua 5.4
 # interpreter: `lua` on PATH or KT_LUA=<path>. Missing interpreter = a loud FAIL, not a silent skip.
@@ -43,6 +43,7 @@ if [ -z "$LUA_BIN" ]; then
 fi
 "$LUA_BIN" tests/lua/test_kt_vitals.lua
 "$LUA_BIN" tests/lua/test_kt_grant.lua
+"$LUA_BIN" tests/lua/test_sp_grant.lua "$BUILD_DIR"
 
 ./scripts/check_distribution.sh "$BUILD_DIR"
 

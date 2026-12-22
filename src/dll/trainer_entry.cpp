@@ -14,6 +14,7 @@
 #include "data/mp_poller.hpp"
 #include "data/mp_session.hpp"
 #include "engine/attach_retry.hpp"
+#include "engine/sp_item_grant.hpp"
 #include "items/item_repository.hpp"
 #include "items/item_sources.hpp"
 #include "net/winhttp_client.hpp"
@@ -63,6 +64,9 @@ HANDLE g_items_worker_done = nullptr;
 Dx12Renderer* g_renderer = nullptr;
 FeatureRegistry g_registry;
 
+// Single Player "Add to inventory" (heap, never deleted). Null in KCD:MP sessions.
+SinglePlayerItemGrantService* g_sp_grant = nullptr;
+
 // Runs once per frame on the game's real main thread, inside CharacterManager::Update, once
 // tick_hook.hpp's main_tick_hook_install() has patched its vtable slot (see InitializeTrainer()
 // below). Never touches the renderer or any ImGui state - only polls the player-state cache that
@@ -72,6 +76,7 @@ void on_main_tick() {
     using namespace std::chrono;
     const double now_seconds = duration<double>(steady_clock::now().time_since_epoch()).count();
     g_player_state_poller.poll_if_due(now_seconds);
+    if (g_sp_grant) g_sp_grant->on_main_tick(now_seconds);
 }
 
 // The multiplayer worker: the only place HTTP happens. Never the game's main thread, never an
@@ -293,6 +298,15 @@ void InitializeTrainer(HMODULE module) {
     // no client Lua (see start_session_layer()).
     bool engine_attached = false;
     bool tick_hook_installed = false;
+    if (!multiplayer) {
+        g_sp_grant = new SinglePlayerItemGrantService(
+            g_engine, [] { return detect_session().mode == GameMode::SinglePlayer; },
+            [] {
+                return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            },
+            [](const std::string& line) { log::info(line); });
+        if (g_item_browser) g_item_browser->set_grant_service(g_sp_grant);
+    }
     {
         constexpr int kAttachAttempts = 180;
         constexpr DWORD kAttachRetryDelayMs = 1000;
@@ -339,6 +353,12 @@ void InitializeTrainer(HMODULE module) {
                 }
             }
         }
+    }
+
+    if (g_sp_grant) {
+        g_sp_grant->set_unavailable(tick_hook_installed ? ""
+                                                        : "the game engine hook is not installed - see trainer.log");
+        log::info(std::string("grant(sp): Add to inventory ") + (tick_hook_installed ? "ready" : "unavailable"));
     }
 
     AttachSummary summary;

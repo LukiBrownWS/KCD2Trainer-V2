@@ -13,8 +13,8 @@ class ItemBrowserPanel {
 public:
     explicit ItemBrowserPanel(items::ItemRepository& repo) : repo_(repo), model_(repo) {}
     void draw();  // between ImGui::NewFrame() and ImGui::Render()
-    // Stage 5: "Add to inventory" (KCD:MP, through the server's kt_grant companion). Null = not
-    // available in this session (Single Player, or set later by the init thread - hence atomic).
+    // Stage 5: "Add to inventory" (the game itself in Single Player, the server's kt_grant companion in KCD:MP). Null = not
+    // started yet (set later by the init thread - hence atomic).
     void set_grant_service(IItemGrantService* service) { grant_.store(service); }
 
 private:

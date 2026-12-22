@@ -10,6 +10,8 @@ ItemGrantRequest make_grant_request(const ItemRecord& r, const GrantForm& f, Lan
     q.quality = f.quality;
     q.health = f.health;
     q.unit_weight = r.weight;
+    q.max_quality = r.max_quality.value_or(1);
+    q.quest = r.quest;
     return q;
 }
 
@@ -30,13 +32,13 @@ std::string describe_copy_kind(CopyMode m) {
             return "Copies the item's definition (its table record as XML/JSON) to the clipboard - text, not an item in "
                    "your inventory.";
         case CopyMode::GrantParameters:
-            return "Copies the grant parameters (class, amount, quality and condition) to the clipboard - all the server "
-                   "API can recreate.";
+            return "Copies the grant parameters (class, amount, quality and condition) to the clipboard - all that "
+                   "can be recreated.";
         case CopyMode::NewInstance:
-            return "Adds a new item of the same class through the server (Add to Inventory / Repeat Last Grant).";
+            return "Adds a new item of the same class (Add to Inventory / Repeat Last Grant).";
         case CopyMode::FullInstance:
             return "Duplicating an inventory item with its individual metadata (tags, exact wear history, custom "
-                   "names) is not supported: the server API recreates class, amount, condition and quality only.";
+                   "names) is not supported: only class, amount, condition and quality can be recreated.";
     }
     return {};
 }

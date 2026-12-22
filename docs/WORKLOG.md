@@ -498,3 +498,10 @@ KCD2Trainer-V2.exe: 4cdd96b2d85f2d3144581cf4c1c198acd996b775b616761b401466022e18
 KCD2Trainer-V2.dll: db3b8284e36bb6333d984f30c757471966a4df60f164062fef9269dd7e36f9e4
 kcdmp-companion-kt_vitals-2.1.0.zip: 5644b15cb38fb2c5aa8581afdfd51a9999c81cb6018ac452611e58acddb1883f
 ```
+
+## 2026-12-22 — Add to Inventory w Single Player
+
+- `engine/sp_item_grant.*`, przycisk „ADD TO INVENTORY” w szczegółach przedmiotu, wpis `items.sp_grant`.
+- Recenzja: 0 Critical, 2 Important (podwójne utworzenie po wyjątku lub reentrancji, ukryte ustawienia
+  jakości) i 8 Minor. Naprawione poza jednym: przycisk w MP celowo nie pyta o potwierdzenie.
+- Testy na atrapie kanału i mocku API Lua. **W grze nie uruchomione.**

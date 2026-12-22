@@ -214,6 +214,9 @@ FeatureRegistry build_default_registry() {
     // Stage 3 (2026-12-22): the Item Browser. Local files only (Tables.pak, localization paks, KCD:MP
     // server mods), so it works the same in Single Player and in a KCD:MP session and needs no
     // GameEngine attach. Tested (unit + live read of this machine's game data), not RealGameVerified.
+    registry.add({"items.sp_grant", Category::Items, Profile::SinglePlayer, FeatureStatus::Tested,
+                  "Single Player Add to inventory: the game's own inventory:CreateItem on the main thread, confirmed "
+                  "by counting the class before and after; unit-tested, not yet confirmed in the game"});
     // Stage 5 (2026-12-22): "Add to inventory" in KCD:MP - the server operator's kt_grant companion
     // calls the server's own documented GivePlayerItem for the linked player. Tested with unit tests,
     // mock-API integration tests and a real local KcdMp.Server process (refusal paths only - a real

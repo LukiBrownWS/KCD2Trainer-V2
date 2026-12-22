@@ -363,3 +363,8 @@ się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie u�
 
 Patrz `WORKLOG.md`, wpis „2026-12-22 — Stage 2B MP”. Hashe wpisuje się po finalnym czystym buildzie.
 
+
+## Add to Inventory w Single Player — zaimplementowane, NIE potwierdzone w grze (2026-12-22)
+
+Przycisk „ADD TO INVENTORY” w Item Browser; szczegóły: D11, `KNOWN_ISSUES.md`. W KCD:MP nadal tylko
+przez `kt_grant` operatora.

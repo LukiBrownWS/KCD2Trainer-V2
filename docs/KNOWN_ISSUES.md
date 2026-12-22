@@ -374,3 +374,10 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **Odmowa po zgubionej odpowiedzi** kończy się `Unknown`, także gdy w rzeczywistości nic nie dodano
   (np. pierwsza próba nie dotarła). Celowo: lepiej kazać sprawdzić ekwipunek niż dać dwa razy.
 - **Raport partii** to liczniki i historia ostatnich 50 wyników; brak eksportu.
+
+## Add to Inventory w Single Player (2026-12-22)
+
+- **Nie potwierdzone w grze.** `CreateItem` pochodzi z kodu V1, ale logi V1 nie zawierają śladu jego użycia.
+- Przedmioty z modów serwera KCD:MP nie istnieją w SP, więc gra ich nie utworzy.
+- Przedmioty fabularne są odrzucane (jak w V1). „Item's own” oznacza najwyższą jakość przedmiotu.
+- W MP bez companiona przycisk jest nieaktywny i podaje powód (potwierdzone w `trainer.log` z 2026-12-22 18:59).

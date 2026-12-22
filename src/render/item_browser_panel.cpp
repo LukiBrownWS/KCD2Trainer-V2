@@ -172,7 +172,29 @@ void ItemBrowserPanel::draw_details() {
         copy_feedback_ = "JSON copied";
     }
     if (!copy_feedback_.empty()) ImGui::TextDisabled("%s", copy_feedback_.c_str());
-    if (ImGui::Button("Open in Item Giver")) giver_open_ = true;
+    // The direct path: pick, set the amount, click. The result line is what the game / server reported.
+    IItemGrantService* svc = grant_.load();
+    const GrantServiceView gv = svc ? svc->view() : GrantServiceView{};
+    ImGui::SetNextItemWidth(110);
+    ImGui::InputInt("##quick_amount", &grant_amount_);
+    grant_amount_ = std::clamp(grant_amount_, 1, kGrantAbsoluteMaxAmount);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!svc || !gv.available || gv.busy);
+    if (ImGui::Button("ADD TO INVENTORY") && svc) {
+        GrantForm plain;  // amount only: quality and condition set in the Item Giver never apply unseen
+        plain.amount = grant_amount_;
+        grant_error_ = svc->submit(make_grant_request(*r, plain, lang));
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("More options...")) giver_open_ = true;
+    if (!svc || !gv.available)
+        ImGui::TextWrapped("Unavailable: %s", svc ? gv.unavailable_reason.c_str() : "starting up");
+    else if (!grant_error_.empty()) ImGui::TextColored(kOrange, "%s", grant_error_.c_str());
+    if (gv.current.state != GrantState::Idle) {
+        ImGui::TextWrapped("%s", describe_grant_result(gv.current).c_str());
+        if (gv.local && gv.busy && ImGui::SmallButton("Cancel##quick")) svc->cancel_remaining();
+    }
     ImGui::Separator();
     if (ImGui::BeginTable("details", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -226,7 +248,7 @@ void ItemBrowserPanel::draw_giver() {
             !sel->internal_name.empty());
         row("ID", sel->id);
         row("GUID", is_class_guid(sel->id) ? "yes - this ID is the item's class GUID"
-                                           : "no - this ID is not a GUID; the server will refuse it",
+                                           : "no - this ID is not a GUID; it will be refused",
             is_class_guid(sel->id));
         row("Category", std::string(to_string(sel->category)) + (sel->type_label.empty() ? "" : " / " + sel->type_label));
         row("Source", sel->from_mod ? "mod (" + sel->origin + ")" : (sel->dev ? "game (developer/test table)" : "game"));
@@ -252,10 +274,9 @@ void ItemBrowserPanel::draw_giver() {
     }
 
     // ---- server side ----
-    ImGui::SeparatorText("Add to inventory (KCD:MP server)");
+    ImGui::SeparatorText("Add to inventory");
     if (!svc) {
-        ImGui::TextWrapped("Available in KCD:MP sessions on a server whose operator runs the kt_vitals companion "
-                           "with kt_grant enabled. Single Player: not available in this build.");
+        ImGui::TextWrapped("Starting up...");
         ImGui::End();
         return;
     }
@@ -266,7 +287,9 @@ void ItemBrowserPanel::draw_giver() {
         ImGui::End();
         return;
     }
-    if (!v.caps.known) {
+    if (v.local) {
+        ImGui::TextDisabled("Single Player: the game adds the item to your character.");
+    } else if (!v.caps.known) {
         ImGui::TextColored(kOrange, "Server rules unknown");
         ImGui::TextWrapped("%s", v.caps_error.empty() ? "asking the server..." : v.caps_error.c_str());
         if (v.caps_error.find("/kt_link") != std::string::npos)
@@ -278,7 +301,7 @@ void ItemBrowserPanel::draw_giver() {
         ImGui::TextDisabled("Server allows: %s, up to %d per request%s%s", v.caps.who == "everyone" ? "every player" : "admins",
                             v.caps.max_amount, v.caps.quality ? ", quality" : "", v.caps.health ? ", condition" : "");
     }
-    if (ImGui::SmallButton("Refresh server rules")) svc->refresh_capabilities();
+    if (!v.local && ImGui::SmallButton("Refresh server rules")) svc->refresh_capabilities();
 
     // parameters
     const int max_amount = v.caps.known && v.caps.max_amount > 0 ? v.caps.max_amount : kGrantAbsoluteMaxAmount;
@@ -298,11 +321,13 @@ void ItemBrowserPanel::draw_giver() {
     ImGui::SameLine();
     ImGui::BeginDisabled(!grant_set_health_);
     ImGui::SetNextItemWidth(140);
-    ImGui::SliderInt("##grant_health", &grant_health_, 0, 100, "%d%%");
+    ImGui::SliderInt("##grant_health", &grant_health_, v.local ? 1 : 0, 100, "%d%%");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
-    if (sel && sel->quest) ImGui::TextColored(kOrange, "Quest item: adding it may confuse the quest that tracks it.");
-    if (sel && sel->dev) ImGui::TextColored(kOrange, "Developer/test table item: the server may not know it.");
+    if (sel && sel->quest)
+        ImGui::TextColored(kOrange, "%s", v.local ? "Quest item: not added in Single Player (a second copy can break its quest)."
+                                                  : "Quest item: adding it may confuse the quest that tracks it.");
+    if (sel && sel->dev) ImGui::TextColored(kOrange, "Developer/test table item: the game may not know it.");
 
     const bool blocked = v.busy || (v.caps.known && !v.caps.enabled);
     const std::size_t checked = model_.checked_count();
@@ -335,7 +360,7 @@ void ItemBrowserPanel::draw_giver() {
     if (!grant_error_.empty()) ImGui::TextColored(kOrange, "%s", grant_error_.c_str());
 
     if (ImGui::BeginPopupModal("Confirm: add to inventory", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted(grant_confirmation_text(grant_pending_, v.character).c_str());
+        ImGui::TextUnformatted(grant_confirmation_text(grant_pending_, v.character, v.local).c_str());
         if (ImGui::Button("Add")) {
             grant_error_ = svc->submit(grant_pending_);
             ImGui::CloseCurrentPopup();
@@ -345,8 +370,8 @@ void ItemBrowserPanel::draw_giver() {
         ImGui::EndPopup();
     }
     if (ImGui::BeginPopupModal("Confirm: repeat last grant", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("This is a NEW grant: the server adds the item(s) AGAIN.");
-        ImGui::TextUnformatted(grant_confirmation_text(grant_pending_, v.character).c_str());
+        ImGui::TextUnformatted("This is a NEW grant: the item(s) are added AGAIN.");
+        ImGui::TextUnformatted(grant_confirmation_text(grant_pending_, v.character, v.local).c_str());
         if (ImGui::Button("Add again")) {
             grant_error_ = svc->submit(grant_pending_);
             ImGui::CloseCurrentPopup();
@@ -367,9 +392,9 @@ void ItemBrowserPanel::draw_giver() {
                     quest += rec->quest ? 1 : 0;
                     dev += rec->dev ? 1 : 0;
                 }
-        if (quest) ImGui::TextColored(kOrange, "%zu quest item(s): adding them may confuse their quests.", quest);
-        if (dev) ImGui::TextColored(kOrange, "%zu developer/test item(s): the server may not know them.", dev);
-        ImGui::TextDisabled("The server's per-minute limit applies; the batch waits for it. It can be cancelled.");
+        if (quest) ImGui::TextColored(kOrange, "%zu quest item(s): they can break their quests (refused in Single Player).", quest);
+        if (dev) ImGui::TextColored(kOrange, "%zu developer/test item(s): the game may not know them.", dev);
+        if (!v.local) ImGui::TextDisabled("The server's per-minute limit applies; the batch waits for it. It can be cancelled.");
         const std::size_t shown = std::min<std::size_t>(grant_batch_.size(), 12);
         for (std::size_t i = 0; i < shown; ++i) ImGui::BulletText("%s", grant_batch_[i].item_name.c_str());
         if (grant_batch_.size() > shown) ImGui::TextDisabled("... and %zu more", grant_batch_.size() - shown);

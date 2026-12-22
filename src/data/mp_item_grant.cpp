@@ -266,7 +266,9 @@ std::string describe_grant_result(const GrantResult& g) {
                                                        : g.item_id);
     switch (g.state) {
         case GrantState::Idle: return {};
-        case GrantState::Sending: return "Sending the request for " + what + " to the server...";
+        case GrantState::Sending:
+            if (g.local) return "Adding " + what + "... (waits while the game is paused or loading)";
+            return "Sending the request for " + what + " to the server...";
         case GrantState::Retrying: {
             if (g.code == "quota")
                 return "Waiting for the server's per-minute limit - the same request for " + what + " will be sent again";
@@ -281,11 +283,12 @@ std::string describe_grant_result(const GrantResult& g) {
             std::string s;
             if (g.state == GrantState::Granted) {
                 s = "Added " + what + (g.character.empty() ? std::string() : " to " + g.character) +
-                    " - confirmed by the server's inventory records";
+                    (g.local ? " - confirmed by the game's inventory" : " - confirmed by the server's inventory records");
                 if (g.before >= 0 && g.after >= 0) s += " (" + std::to_string(g.before) + " -> " + std::to_string(g.after) + ")";
                 const std::optional<double> w = g.server_unit_weight ? g.server_unit_weight : g.local_unit_weight;
                 if (w) s += "; calculated weight +" + std::to_string(g.amount) + " x " + num2(*w) + " = " + num2(*w * g.amount);
             } else {
+                if (g.local) return "NOT confirmed: " + what + " - " + g.message + "; check your inventory";
                 s = "NOT confirmed: the server ordered " + what +
                     (g.character.empty() ? std::string() : " for " + g.character) +
                     " but its inventory records do not show it - check your inventory";
@@ -302,9 +305,11 @@ std::string describe_grant_result(const GrantResult& g) {
             if (g.code == "link_expired") return "Refused: the link expired - type the /kt_link command shown in the Multiplayer panel again";
             return "Refused: " + (g.message.empty() ? g.code : g.message) + (g.code.empty() ? "" : " [" + g.code + "]");
         case GrantState::NotDelivered:
+            if (g.local) return "Not added: " + g.message;
             return "Not delivered: the companion could not be reached (" + (g.message.empty() ? g.code : g.message) +
                    ") - nothing was added";
         case GrantState::Unknown: {
+            if (g.local) return "No reliable result (" + g.message + ") - check your inventory before trying again";
             const std::string why = g.code == "timeout"           ? "the request timed out"
                                     : g.code == "connection_lost" ? "the connection was lost"
                                                                   : (g.message.empty() ? g.code : g.message);
@@ -315,10 +320,10 @@ std::string describe_grant_result(const GrantResult& g) {
     return {};
 }
 
-std::string grant_confirmation_text(const ItemGrantRequest& r, const std::string& character) {
+std::string grant_confirmation_text(const ItemGrantRequest& r, const std::string& character, bool local) {
     std::string s = "Add " + std::to_string(r.amount) + "x " + (r.item_name.empty() ? r.item_id : r.item_name) +
                     " (ID " + r.item_id + ") to " + (character.empty() ? std::string("your character") : character) +
-                    " on this server?\nQuality: " + (r.quality ? roman(*r.quality) : "the item's own") +
+                    (local ? "?" : " on this server?") + "\nQuality: " + (r.quality ? roman(*r.quality) : "the item's own") +
                     ".  Condition: " + (r.health ? std::to_string(*r.health) + "%" : std::string("new (100%)")) + ".";
     return s;
 }

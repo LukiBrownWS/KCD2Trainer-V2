@@ -218,3 +218,12 @@ z identycznymi klasami.
   i pełny duplikat instancji (nieobsługiwany, bo API odtwarza tylko klasę, ilość, stan i jakość).
 - **Ikony** przedmiotów pominięte: wymagają ładowania tekstur w rendererze D3D12, którego nie
   ruszamy bez wykazanego problemu.
+
+## D11 — Add to Inventory w Single Player: `CreateItem` z potwierdzeniem przez zliczenie (2026-12-22)
+
+- Mechanizm V1 (`p.inventory:CreateItem`) na głównym wątku gry; most `kt_out` i tick hook bez zmian.
+- Kliknięcie tworzy najwyżej raz. Powtarzane jest tylko liczenie sztuk (do 3 s). Sukces wymaga
+  przyrostu dokładnie o zleconą ilość.
+- **KCD:MP:** w sesji MP ta usługa nie powstaje i odmawia. Przedmioty dodaje tylko serwer (D9).
+  Natywnego zapisu ekwipunku po stronie klienta (jak w BSP) nie budujemy: omijałby kontrolę
+  przedmiotów serwera, którego operator się na to nie zgodził.

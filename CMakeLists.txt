@@ -35,6 +35,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/render/input_toggle.cpp
   src/engine/player_state.cpp
   src/engine/player_state_poll.cpp
+  src/engine/sp_item_grant.cpp
   src/core/kv_config.cpp
   src/net/json.cpp
   src/data/link_code.cpp
