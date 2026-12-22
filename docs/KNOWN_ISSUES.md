@@ -46,8 +46,31 @@ je czytała** — `WM_INPUT`, `WM_MOUSEMOVE` czy DirectInput. To wyjaśnia, dlac
 powyższe próby (wszystkie na poziomie komunikatów, na oknie które nigdy nie traciło aktywacji) nie
 mogły rozwiązać problemu, niezależnie od tego, jak dokładnie były napisane.
 
-**Port tego mechanizmu do V2 (`is_exclusive_fullscreen()` + kradzież aktywacji + okno-pułapka) jest w
-toku od 2026-12-21 — zobacz `PROJECT_STATE.md` po aktualny status i `WORKLOG.md` po szczegóły.**
+**Port tego mechanizmu do V2 (`is_exclusive_fullscreen()` + kradzież aktywacji + okno-pułapka na
+dedykowanym wątku) zaimplementowany i zrecenzowany (3 rundy, wszystkie znaleziska naprawione) na
+2026-12-22 — zobacz `PROJECT_STATE.md` po aktualny status i `WORKLOG.md` po pełną historię rund.**
+
+### Pytania, które rozstrzygnie WYŁĄCZNIE test w prawdziwej grze (nie da się ich osądzić statyczną analizą kodu)
+
+Zebrane przez niezależną recenzję portu — każde poniżej to konkretny, nazwany sposób, w jaki
+mechanizm mógłby mimo wszystko nie zadziałać w realnym KCD2, mimo że kod jest poprawny i
+przetestowany jednostkowo:
+
+1. Czy `MA_NOACTIVATE` faktycznie powstrzymuje Windows przed oddaniem aktywacji wątkowi gry, gdy
+   kliknięcie trafia w okno należące do INNEGO wątku niż to, które aktualnie ma aktywację (okno
+   gry i okno-pułapka są teraz na dwóch różnych wątkach) — to najwyższe ryzyko cichego powrotu
+   błędu Critical z pierwszej rundy (utrata klawiatury).
+2. Czy ukryte, niewidoczne okno 0×0 (`WS_POPUP`, nigdy nie pokazywane) faktycznie przejmuje
+   realną aktywację/fokus klawiatury w faktycznych trybach okna KCD2 (pełny ekran/bez ramki/okno).
+3. Czy KCD2 ogranicza lub zatrzymuje własne wywołania `Present()`, gdy jego okno traci aktywację —
+   istotne specyficznie dla V2 (menu rysuje się wewnątrz `Present()` samej gry), czego V1 nie ma
+   (jego nakładka prezentuje się sama, niezależnie od aktywacji okna gry).
+4. Czy odbity do gry, "osierocony" `WM_KEYUP` dla ESC (naciśnięcie trafia do okna-pułapki,
+   zwolnienie może trafić do okna gry już po oddaniu aktywacji) powoduje jakąkolwiek widoczną
+   reakcję w KCD2.
+5. Czy klawisz trzymany w momencie kradzieży aktywacji (np. W — ruch do przodu) kiedykolwiek
+   dostaje swoje zwolnienie dostarczone z powrotem do gry, czy zostaje "zawieszony" w stanie
+   wciśniętym do następnego realnego naciśnięcia tego klawisza.
 
 ## Inne znane ograniczenia (nie błędy per se, świadome kompromisy)
 

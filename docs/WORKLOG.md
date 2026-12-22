@@ -95,7 +95,47 @@ sprawdzenia sprawdzonego, działającego rozwiązania V1.
 `src/trainer/core/app.cpp`, historia Git (jeden baseline commit, brak historii iteracji).
 **Ustalenie:** V1 zatrzymuje kamerę przez `SetForegroundWindow`/`ClipCursor(nullptr)` — kradzież
 aktywacji okna gry, nie klasyfikację komunikatu. Pełny opis: `V1_V2_COMPARISON.md`.
-**Rozwiązanie (w toku):** okno-pułapka w `win32_input.cpp` + `Dx12Renderer::is_exclusive_fullscreen()`
+**Rozwiązanie:** okno-pułapka w `win32_input.cpp` + `Dx12Renderer::is_exclusive_fullscreen()`
 jako zabezpieczenie przed regresem w trybie wyłącznego pełnego ekranu (ryzyko, którego V1 nigdy nie
 miał, bo nie hookuje realnego swap chaina gry).
-**Status:** zlecone implementatorowi, wynik i wpis uzupełniający — patrz kolejny wpis / `PROJECT_STATE.md`.
+
+**Implementacja + 3 rundy niezależnej recenzji (2026-12-21/22):**
+
+- **Runda 0 (pierwsza implementacja, commity `6036fad`/`1786285`, 157 testów):** okno-pułapka +
+  `ClipCursor`/`SetForegroundWindow` + `WM_MOUSEACTIVATE` pominięte + zabezpieczenie
+  exclusive-fullscreen. Recenzja (opus): **1 Critical** — okno-pułapka tworzone na wątku
+  Present/render, który nigdy nie pompuje komunikatów → po kradzieży aktywacji klawiatura (w tym
+  INSERT/ESC) znika bez śladu, menu nie da się zamknąć. **2 Important** — brak obsługi
+  `WM_MOUSEACTIVATE` (kliknięcie w menu prawdopodobnie oddaje aktywację z powrotem do gry, gasząc
+  ochronę); zabezpieczenie exclusive-fullscreen domyślnie zwracało "bezpiecznie kraść" w obu
+  niepewnych przypadkach (brak zbindowanego swap chaina; `GetFullscreenState()` samo zawodzi) —
+  odwrotny kierunek niż bezpieczny. Werdykt: nie gotowe.
+- **Runda 1 poprawek (commity `96922c2`/`79656f5`, 158 testów):** okno-pułapka dostało własny,
+  dedykowany wątek (`std::thread`) z prawdziwą pętlą `GetMessageW`/`DispatchMessageW`; wspólna
+  funkcja obsługi klawiatury (`process_message_and_detect_transition`) użyta przez oba WndProc
+  (gry i pułapki); `WM_MOUSEACTIVATE` → `MA_NOACTIVATE` gdy menu otwarte; oba domyślne przypadki
+  zabezpieczenia fullscreen odwrócone na "nie wiem → traktuj jako exclusive → pomiń kradzież";
+  logowanie z realnym sprawdzeniem `SetForegroundWindow`/`GetForegroundWindow`. Scoped re-review
+  (opus): wszystkie 5 wcześniejszych znalezisk potwierdzone naprawione, ale **nowy Critical**
+  wprowadzony przez samą poprawkę — moduł-globalny, wciąż-joinable `std::thread` przy wyjściu z
+  procesu woła `std::terminate()` (ponieważ `entry.cpp` celowo pomija teardown przy prawdziwym
+  zakończeniu procesu) — **empirycznie odtworzone** przez recenzenta tym samym toolchainem/flagami
+  linkera. Plus 1 Important — podsumowanie diagnostyczne sesji menu przestawało się logować w
+  normalnym przypadku (przejście zamknięcia wykrywane teraz na wątku pułapki, nie na wątku gry).
+  Werdykt: nie gotowe.
+- **Runda 2 poprawek (commit `e9f9ccf`, 161 testów; implementator padł raz w trakcie z powodu
+  przejściowego błędu sieci API, bez utraty pracy, wznowiony):** `std::thread` zastąpiony surowym
+  `HANDLE` z `CreateThread` (bez destruktora RAII, który mógłby wywołać `terminate`); osobna,
+  czysto-logiczna funkcja wykrywania przejścia diagnostyki (`diagnostics_action_for_transition`) z
+  własnym, lokalnym dla wątku gry stanem "ostatnio widziany stan menu", niezależnym od pary
+  `was_open`/`is_open_now` napędzającej kradzież aktywacji. Scoped re-review (opus): recenzent
+  **sam odtworzył** stary crash (`std::terminate`, kod wyjścia 127) i **potwierdził jego zniknięcie**
+  w nowej wersji (20 cykli start/stop bez wycieku, `ExitProcess` kończy się kodem 0). Diagnostyka
+  potwierdzona poprawna. Jedno znalezisko Minor (nieaktualny komentarz, bez wpływu na działanie) —
+  poprawione bezpośrednio przez kontrolera (commit `07fb4f3`), bez kolejnej rundy. **Werdykt: gotowe
+  do testu w grze na poziomie kodu/buildu.**
+
+**Wyniki końcowe:** 161 testów, `check_distribution: OK`, 3 niezależne, czyste buildy (implementator
++ 2× recenzent) + 1 własny build kontrolera po finalnej poprawce.
+**Status:** zaimplementowane, zrecenzowane, **nie potwierdzone w prawdziwej grze** — patrz
+`KNOWN_ISSUES.md` po 5 konkretnych pytań, które rozstrzygnie tylko realny test w KCD2.

@@ -11,8 +11,13 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
 - INSERT otwiera/zamyka menu, kursor jest dostępny, kliknięcia w menu działają.
 
 **NIE potwierdzone / w toku:**
-- Blokowanie obrotu kamery przy otwartym menu — patrz `KNOWN_ISSUES.md`, port mechanizmu
-  "kradzieży aktywacji okna" z V1 w toku od 2026-12-21, oczekuje na test w grze.
+- Blokowanie obrotu kamery przy otwartym menu — port mechanizmu "kradzieży aktywacji okna" z V1
+  (`SetForegroundWindow`/`ClipCursor`, okno-pułapka z własnym dedykowanym wątkiem i pętlą
+  komunikatów, zabezpieczenie exclusive-fullscreen) zaimplementowany i przeszedł 3 rundy
+  niezależnej recenzji (1 Critical w pierwszej wersji portu + 1 Critical wprowadzony przez pierwszą
+  poprawkę + 2 Important + kilka Minor — wszystkie naprawione i potwierdzone). 161/161 testów,
+  `check_distribution: OK`, czysty build. **Nadal NIE potwierdzone w prawdziwej grze** — patrz
+  `KNOWN_ISSUES.md` po listę konkretnych pytań, które rozstrzygnie tylko test w KCD2.
 
 ## Co jest zaimplementowane (moduł po module)
 
@@ -21,8 +26,10 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
 - `src/render/dx12_renderer.*` — stan renderera (`NotImplemented`/`Active`/`Error`), bounded
   input queue koordynacja z Present/ResizeBuffers, odzyskiwanie po transient failure. Działa.
 - `src/render/win32_input.*` — WndProc subclass, klasyfikacja raw/legacy mouse, ochrona przed
-  zawieszonymi przyciskami, diagnostyka `MouseCaptureDiagnostics`. **Port mechanizmu kradzieży
-  aktywacji okna w toku** — patrz sekcja wyżej.
+  zawieszonymi przyciskami, diagnostyka `MouseCaptureDiagnostics`, port mechanizmu kradzieży
+  aktywacji okna z V1 (okno-pułapka na dedykowanym wątku, `WM_MOUSEACTIVATE` → `MA_NOACTIVATE`
+  gdy menu otwarte, zabezpieczenie exclusive-fullscreen). Zaimplementowane i zrecenzowane — patrz
+  sekcja wyżej po status potwierdzenia w grze.
 - `src/render/input_toggle.*` — `MenuToggle` (INSERT/ESC), niezależne od Win32 message loop.
 - `src/dll/attach_summary.*` — jednorazowy zrzut diagnostyczny przy podłączeniu, teksty stanu
   renderera rozróżnione (`Active`/`Error`/`NotImplemented`).

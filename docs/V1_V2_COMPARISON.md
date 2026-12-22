@@ -56,8 +56,15 @@ ewentualne przypięcie kursora, które gra mogła ustawić do własnego sterowan
   ekranu. V2 ma to ryzyko i wymaga dodatkowego sprawdzenia (`Dx12Renderer::is_exclusive_fullscreen()`)
   przed każdą próbą kradzieży — czego V1 nie potrzebuje i nie ma.
 - **Wątkowość.** V1 wykonuje to wszystko w jednym, własnym wątku bez rozdziału Present/Window. V2 ma
-  rozdział wątków (Finding C2, `DECISIONS.md` D3) — logika przejścia otwórz/zamknij musi żyć w
-  `subclass_wndproc()` (wątek okna), nie w pętli Present, inaczej niż w V1.
+  rozdział wątków (Finding C2, `DECISIONS.md` D3) — logika otwarcia menu (wykrywana, gdy gra jeszcze
+  ma aktywację) nadal żyje w `subclass_wndproc()` (wątek okna gry). **Korekta po implementacji
+  (2026-12-22):** to NIE wystarcza dla zamknięcia. Gdy okno-pułapka ma aktywację, okno gry w ogóle
+  nie dostaje już komunikatów klawiatury — więc wykrycie zamknięcia menu (INSERT/ESC) oraz oddanie
+  aktywacji z powrotem do gry muszą żyć na wątku SAMEGO okna-pułapki, które wymaga własnej,
+  dedykowanej pętli komunikatów (`CreateThread` + `GetMessageW`/`DispatchMessageW`), dokładnie jak
+  V1 ma własny wątek z własną pętlą dla swojego okna z aktywacją. Pierwsza wersja portu tworzyła
+  okno-pułapkę na wątku Present bez żadnej pętli komunikatów — wykryte dopiero przez niezależną
+  recenzję jako błąd Critical (klawiatura, w tym INSERT/ESC, znikała bez śladu po kradzieży fokusu).
 
 ## Dlaczego dotychczasowa implementacja V2 nie osiągała tego samego rezultatu
 
