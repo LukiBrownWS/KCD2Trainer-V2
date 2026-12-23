@@ -31,4 +31,21 @@ bool run_guarded(const char* what, F&& body) noexcept {
     return false;
 }
 
+// Drawing that must not be resumed once anything of the renderer's failed half way: an ImGui frame left
+// open or half rebuilt GPU objects. State changes (resize, swap chain) keep running after that.
+class DrawLatch {
+public:
+    template <class F>
+    void draw(const char* what, F&& body) noexcept {
+        if (!failed_.load(std::memory_order_acquire)) state(what, std::forward<F>(body));
+    }
+    template <class F>
+    void state(const char* what, F&& body) noexcept {
+        if (!run_guarded(what, std::forward<F>(body))) failed_.store(true, std::memory_order_release);
+    }
+
+private:
+    std::atomic<bool> failed_{false};
+};
+
 }  // namespace kt

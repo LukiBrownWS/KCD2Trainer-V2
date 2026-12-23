@@ -1,5 +1,7 @@
 #include "data/mp_item_grant.hpp"
 
+#include "core/guard.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -463,7 +465,7 @@ std::string MultiplayerItemGrantService::submit_batch(std::vector<ItemGrantReque
 }
 
 void MultiplayerItemGrantService::remember_locked(const GrantResult& g) {
-    if (on_result_) on_result_(g);
+    if (on_result_) run_guarded("grant: recording the result", [&] { on_result_(g); });  // must not stall the series
     history_.insert(history_.begin(), g);
     if (history_.size() > kGrantHistoryMax) history_.resize(kGrantHistoryMax);
 }
@@ -574,7 +576,10 @@ void MultiplayerItemGrantService::tick(double now) {
         current_.attempts = attempt;
         in_flight_ = true;
     }
-    GrantResult g = interpret_grant_reply(adapter_.send_grant(req), req);
+    // A throw while sending counts as a lost reply: same request, same bounded attempts.
+    net::HttpResponse reply{false, 0, "", "internal error while sending"};
+    run_guarded("grant: send", [&] { reply = adapter_.send_grant(req); });
+    GrantResult g = interpret_grant_reply(reply, req);
     g.attempts = attempt;  // in_flight_ is cleared together with recording what this answer means
     now = std::max(now, clock_());  // the request may have taken seconds
     if (g.state == GrantState::Granted || g.state == GrantState::GrantedUnconfirmed) {

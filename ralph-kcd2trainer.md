@@ -116,6 +116,9 @@ grep -nE "Active|session ok|linked|grant:|exception stopped|12002" "$LOCALAPPDAT
 
 `git status` może pokazać jako zmienione pliki identyczne z `HEAD` (nieświeży indeks, `autocrlf`); sprawdź
 `git diff --stat`, zanim uznasz, że ktoś je edytował.
+Używaj Git for Windows: z `/c/msys64/usr/bin` na początku `PATH` uruchamia się `git` z MSYS2 (bez `autocrlf`), który
+pokazuje cudze pliki jako zmienione w całości. Zmienne `KT_LIVE_*` nie przechodzą przez `test.sh` — testy na żywo
+uruchamiaj bezpośrednio plikiem `kt_v2_native_tests.exe`.
 
 ## Testy w prawdziwej grze
 

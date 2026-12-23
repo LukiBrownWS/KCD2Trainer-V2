@@ -607,3 +607,6 @@ KCD2Trainer-V2-ItemGiver.exe: c52dabb169c4454863824473dc233aba09f2300daa88af68b7
 - **Gra:** ostatnia sesja użytkownika (01:21, DLL z `build-final`, przed `72fa0db`): DLL i renderer `Active`,
   attach po ok. 7 s, `mp: session ok`, companion nie odpowiada (12002), 0 udanych dodań przedmiotów.
 - **Nie sprawdzone w grze:** `72fa0db`, `674b882`.
+- **Przegląd Codex `674b882`:** 4×P2. Naprawione: wyjątek przy wysyłaniu lub zapisie historii zapętlał albo
+  blokował serię nadań; wyjątek przy `ResizeBuffers` wyłącza teraz rysowanie. Dwie otwarte w `KNOWN_ISSUES.md`.
+  424 testy natywne (w tym na żywo z serwerem 0.52.0), Lua, `check_distribution: OK`.

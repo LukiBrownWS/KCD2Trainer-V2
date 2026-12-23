@@ -1,5 +1,6 @@
 // Item grant (KCD:MP) - unit tests of the pure parts and integration tests of the service against
 // a FAKE HTTP client that plays the kt_grant companion. Mock tests, not tests against a real server.
+#include <stdexcept>
 #include "test.hpp"
 
 #include <deque>
@@ -34,11 +35,13 @@ public:
     net::HttpResponse post(const std::string& host, std::uint16_t port, const std::string& path,
                            const std::vector<net::HttpHeader>& headers, const std::string& body, int) override {
         sent.push_back({"POST", host, path, body, port, headers});
+        if (post_throws) throw std::runtime_error("send failed inside the client");
         return next(grants);
     }
     std::vector<Sent> sent;
     std::deque<net::HttpResponse> caps, grants;
     std::function<void()> on_get;  // runs once, while the request is "on the wire"
+    bool post_throws = false;
     std::size_t posts() const {
         std::size_t n = 0;
         for (const auto& s : sent) n += s.method == "POST";
@@ -538,6 +541,32 @@ TEST(grant_running_series_survives_one_unanswered_rules_refresh) {
     CHECK(!v.busy);
     CHECK_EQ(v.batch.granted, 2);
     CHECK_EQ(v.batch.not_delivered, 0);
+}
+
+TEST(grant_that_throws_while_sending_gives_up_after_its_attempts) {
+    Rig rig;
+    rig.http.caps.push_back(ok(200, kCapsOn));
+    rig.run(1);
+    rig.http.post_throws = true;
+    CHECK(rig.svc.submit(req()).empty());
+    rig.run(200);
+    const auto v = rig.svc.view();
+    CHECK(!v.busy);
+    CHECK(v.current.state == GrantState::Unknown);  // it cannot know what left: never "nothing added"
+    CHECK_EQ(rig.http.posts(), static_cast<std::size_t>(kGrantMaxAttempts));
+}
+
+TEST(grant_series_goes_on_when_recording_a_result_throws) {
+    Rig rig;
+    rig.http.caps.push_back(ok(200, kCapsOn));
+    rig.svc.set_result_sink([](const GrantResult&) { throw std::runtime_error("history failed"); });
+    rig.run(1);
+    rig.http.grants.push_back(ok(200, granted("00000000000000a1", 1)));
+    rig.http.grants.push_back(ok(200, granted("00000000000000a2", 1)));
+    CHECK(rig.svc.submit_batch({req(), req()}).empty());
+    rig.run(30);
+    CHECK(!rig.svc.view().busy);
+    CHECK_EQ(rig.svc.view().batch.granted, 2);
 }
 
 TEST(grant_connect_timeout_is_not_delivered) {

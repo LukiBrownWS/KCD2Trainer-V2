@@ -171,19 +171,18 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_trampoline(IDXGIFactory* self, IUnkn
 }
 
 // The trainer's own work around the game's Present. Nothing may be thrown into the game's frames.
-// A failed draw may leave an ImGui frame half built, so drawing stays off from then on.
-std::atomic<bool> g_draw_failed{false};
+// After any failure drawing stays off (see DrawLatch).
+DrawLatch g_draw_latch;
 void before_present_guarded(IDXGISwapChain* chain) {
-    if (!g_callbacks.on_before_present || g_draw_failed.load(std::memory_order_acquire)) return;
-    if (!run_guarded("dx12_hook: drawing switched off", [&] { g_callbacks.on_before_present(chain); }))
-        g_draw_failed.store(true, std::memory_order_release);
+    if (g_callbacks.on_before_present)
+        g_draw_latch.draw("dx12_hook: drawing switched off", [&] { g_callbacks.on_before_present(chain); });
 }
 void after_present_guarded(IDXGISwapChain* chain, HRESULT hr) {
-    if (g_callbacks.on_present) run_guarded("dx12_hook: after Present", [&] { g_callbacks.on_present(chain, hr); });
+    if (g_callbacks.on_present) g_draw_latch.state("dx12_hook: after Present", [&] { g_callbacks.on_present(chain, hr); });
 }
 void resize_guarded(IDXGISwapChain* chain, bool before) {
     if (g_callbacks.on_resize_buffers)
-        run_guarded("dx12_hook: ResizeBuffers", [&] { g_callbacks.on_resize_buffers(chain, before); });
+        g_draw_latch.state("dx12_hook: ResizeBuffers", [&] { g_callbacks.on_resize_buffers(chain, before); });
 }
 
 HRESULT STDMETHODCALLTYPE present_trampoline(IDXGISwapChain* self, UINT sync_interval, UINT flags) {

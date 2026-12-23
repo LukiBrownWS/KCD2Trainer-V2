@@ -424,3 +424,7 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **Kod linku idzie zwykłym HTTP**; kto podsłucha ruch, może go użyć do czasu wygaśnięcia linku.
 - **Companion przy zajętym porcie** podaje tylko `kt_vitals.lua:261: A .NET exception occurred in user-code`.
 - **Tryb MP wykryty po starcie** (`KcdMp_client.dll` załadowany po DLL trainera) nie przełącza panelu i usług.
+- **(Przegląd Codex, P2, otwarte) Wyjątek w wątku init po starcie workerów** zostawia trainer częściowo
+  zainicjalizowany; workery działają dalej.
+- **(Przegląd Codex, P2, otwarte) Błąd rysowania przy otwartym menu:** overlay znika, a wejście nadal jest
+  przechwytywane, dopóki gracz nie zamknie menu (ESC lub klawisz menu).
