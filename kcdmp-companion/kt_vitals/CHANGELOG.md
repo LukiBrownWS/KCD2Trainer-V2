@@ -1,5 +1,10 @@
 # Changelog — kt_vitals / kt_grant
 
+## kt_vitals 2.2.1 (2026-12-23)
+
+- Gdy nie da się otworzyć portu, log serwera podaje adres i port oraz prawdopodobną przyczynę (port zajęty albo zły
+  `bind`) zamiast samego „A .NET exception occurred in user-code”.
+
 ## kt_vitals 2.2.0 (2026-12-22)
 
 - `GET /kt/v1/inventory`: ekwipunek połączonego gracza z `GetPlayerInventory`, tylko do odczytu.

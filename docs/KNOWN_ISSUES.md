@@ -414,14 +414,13 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   w MP nie działa Lua klienta.
 - **ESP:** najbliższe 160 obiektów. „Przeszukane” dotyczy skrzyń otwartych przy włączonym podglądzie.
 - **Okno testowe nie czyści bufora:** po zamknięciu menu zrzut nadal pokazuje stare okno. To nie błąd DLL.
-- `kt_vitals` 2.2.0 nie był uruchomiony na prawdziwym serwerze.
+- `kt_vitals` nie był jeszcze sprawdzony z prawdziwym graczem (tylko z graczem wirtualnym, patrz `WORKLOG.md`).
 
 ## Audyt 2026-12-23 — otwarte
 
 - **Klient 0.53.0 a serwer 0.52.0:** klient mówi protokołem 138, serwer 128. Test z graczem na 0.52.0 wymaga
   klienta zgodnego z 128.
 - **Kod linku idzie zwykłym HTTP**; kto podsłucha ruch, może go użyć do czasu wygaśnięcia linku.
-- **Companion przy zajętym porcie** podaje tylko `kt_vitals.lua:261: A .NET exception occurred in user-code`.
 - **(Przegląd Codex, P2, otwarte) Wyjątek w wątku init po starcie workerów** zostawia trainer częściowo
   zainicjalizowany; workery działają dalej.
 - **(Przegląd Codex, P2, otwarte) Błąd rysowania przy otwartym menu:** overlay znika, a wejście nadal jest

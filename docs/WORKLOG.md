@@ -630,3 +630,14 @@ KCD2Trainer-V2-ItemGiver.exe: c8552526f0c82b7a2228f2dcc1398a871512b9b83f61a9cd07
   wybierana jest ta kolejka DIRECT, której wskaźnik jest w obiekcie swap chaina (żadna lub dwie = brak).
 - **Wyniki:** 429 testów natywnych, smoke `early`/`late`/`late_mp` PASS. **Nie sprawdzone w grze** (gra może mieć
   opakowany swap chain, np. przez Streamline/nakładki).
+
+## 2026-12-23 — Companion i item grant przez prawdziwy transport
+
+- **Narzędzie:** `scripts/live_companion.sh <build> <server/windows>` — kopia serwera 0.52.0, prawdziwe
+  `kt_vitals`/`kt_grant`, `tests/integration/live_gamemode.lua` z jednym **wirtualnym graczem** (funkcje gracza i
+  rekordy ekwipunku zastąpione; serwer, Lua, gniazdo .NET, JSON, WinHTTP prawdziwe). `[master] url = ""`,
+  nasłuch `127.0.0.1`.
+- **Wynik:** 430 testów, 0 błędów. Linkowanie, vitals, `capabilities`, `POST /kt/v1/grant` działają: `granted`,
+  rekordy serwera 0 → 2. Nadanie przyjęte, lecz nie zapisane → `granted_unconfirmed` („NIE potwierdzono”).
+- **Niepotwierdzone:** `/kt_link` wpisane przez gracza, przedmiot w ekwipunku w grze (brak klienta 0.52).
+- **kt_vitals 2.2.1:** czytelny błąd przy zajętym porcie (test Lua RED → GREEN).

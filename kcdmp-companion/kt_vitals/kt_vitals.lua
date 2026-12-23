@@ -21,7 +21,7 @@
 -- This file itself never changes any player's state. Optional modules register further routes on
 -- the same listener and link (kt_grant.lua: POST /kt/v1/grant - off unless the operator enables it).
 
-local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.2.0" }
+local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.2.1" }
 
 local CODE_LEN = 10
 local CODE_CHARS = "^[0-9A-HJKMNP-TV-Z]+$"  -- Crockford base32 upper-case, as the trainer makes them
@@ -261,7 +261,12 @@ function M.serve(instance, api, opts)
     l:Start()
     return l
   end)
-  if not ok then return nil, tostring(listener) end
+  if not ok then
+    -- .NET's own text is just "A .NET exception occurred in user-code": say what was being opened
+    return nil, "cannot listen on TCP " .. (opts.bind or "0.0.0.0") .. ":" .. tostring(opts.port) ..
+                " - is the port already in use (another server or a second copy), or the bind address not " ..
+                "one of this machine's? (" .. tostring(listener) .. ")"
+  end
   local StreamWriter = luanet.import_type("System.IO.StreamWriter")
   api.Log("[kt_vitals] listening on TCP " .. (opts.bind or "0.0.0.0") .. ":" .. tostring(opts.port))
 

@@ -256,5 +256,22 @@ do -- GET /kt/v1/inventory: the linked player's own records, compact rows
   check(status == 503 and body:find("server_api_missing", 1, true), "a server without the API says so")
 end
 
+-- a port that is taken: .NET's error says nothing by itself, the log line has to name the port
+do
+  local lines = {}
+  local V = package.loaded.kt_vitals or require("kt_vitals")
+  luanet = { load_assembly = function() end,
+             import_type = function(name)
+               if name == "System.Net.Sockets.TcpListener" then
+                 return function() return { Start = function() error("A .NET exception occurred in user-code", 0) end } end
+               end
+               return { Parse = function(a) return a end }
+             end }
+  local listener, why = V.serve({}, { Log = function(t) lines[#lines + 1] = t end }, { port = 27880 })
+  check(listener == nil, "no listener when the port cannot be opened")
+  check(why and why:find("0.0.0.0:27880", 1, true) and why:find("already in use", 1, true), "the reason names the address and the likely cause")
+  luanet = nil
+end
+
 print(string.format("%d checks, %d failures", count, failures))
 os.exit(failures == 0 and 0 or 1)

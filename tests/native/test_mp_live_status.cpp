@@ -3,6 +3,7 @@
 #ifdef _WIN32
 #include <cstdlib>
 #include <cstdio>
+#include <ctime>
 
 #include "data/mp_session.hpp"
 #include "data/mp_status.hpp"
@@ -89,5 +90,55 @@ TEST(live_item_grant_service_against_a_real_companion_when_requested) {
     CHECK_EQ(v.current.code, std::string("not_linked"));
     CHECK_EQ(v.current.attempts, 1);
     std::printf("  live grant: %s\n", kt::describe_grant_result(v.current).c_str());
+}
+#endif
+
+#ifdef _WIN32
+// The whole chain with a linked player (scripts/live_companion.sh: real server, real companion, virtual
+// player). KT_LIVE_LINK_CODE is the code that player linked.
+TEST(live_linked_player_vitals_and_confirmed_grant_when_requested) {
+    const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
+    const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
+    const char* code = std::getenv("KT_LIVE_LINK_CODE");
+    if (!target || !*target || !vport || !*vport || !code || !*code) return;
+    std::wstring cmd = L"x.exe -KcdMp_name KtTester -KcdMp_connect ";
+    for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
+    const kt::SessionInfo session = kt::classify_session(false, cmd);
+    const kt::MpConfig config = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    kt::net::WinHttpClient http;
+
+    kt::MultiplayerPoller poller(http, session, config, code);
+    poller.want_inventory();
+    poller.tick(0.0);
+    auto s = poller.snapshot();
+    CHECK(s.vitals_state == kt::ProbeState::Ok);
+
+    double now = 1000.0;
+    int n = 0;
+    const std::string run = std::to_string(static_cast<unsigned long long>(std::time(nullptr)));
+    kt::MultiplayerItemGrantService svc(http, session, config, code,
+                                        [&] { return "feedface" + run + std::to_string(1000 + ++n); }, nullptr,
+                                        [&now] { return now; });
+    svc.tick(now);
+    CHECK(svc.view().caps.known);
+    kt::ItemGrantRequest r;
+    r.item_id = "000a72ec-f904-4e06-8c57-2eac8ab6ec73";
+    r.item_name = "Cuman shield";
+    r.amount = 2;
+    CHECK_EQ(svc.submit(r), std::string());
+    svc.tick(now += 0.5);
+    auto v = svc.view();
+    CHECK(v.current.state == kt::GrantState::Granted);
+    CHECK(v.current.confirmed);
+    CHECK_EQ(v.current.after - v.current.before, 2);
+    std::printf("  live linked grant: %s (server records %d -> %d)\n", kt::describe_grant_result(v.current).c_str(),
+                v.current.before, v.current.after);
+
+    r.item_id = "ffffffff-0000-4000-8000-00000000dead";  // accepted by the server, never recorded
+    CHECK_EQ(svc.submit(r), std::string());
+    svc.tick(now += 0.5);
+    v = svc.view();
+    CHECK(v.current.state == kt::GrantState::GrantedUnconfirmed);
+    std::printf("  live unrecorded give: %s\n", kt::describe_grant_result(v.current).c_str());
 }
 #endif
