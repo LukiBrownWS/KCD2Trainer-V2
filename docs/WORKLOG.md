@@ -649,3 +649,13 @@ KCD2Trainer-V2-ItemGiver.exe: c8552526f0c82b7a2228f2dcc1398a871512b9b83f61a9cd07
 - **ResizeBuffers1:** przy aktywnym overlayu zwracał `DXGI_ERROR_INVALID_CALL` (atrapa, `--resize1`, RED). Dodany
   hook slot 39 (`IDXGISwapChain3`); smoke `resize`/`resize1` PASS. Kolejka przekazana nowa w `ppPresentQueue` nie jest
   śledzona. Nie sprawdzone w grze.
+
+## 2026-12-23 — Przegląd Codex priorytetów 1–2 i poprawki
+
+- **FreeLibrary w trakcie działania:** atrapa (`--unload`) padała z naruszeniem pamięci. DLL przypina się teraz w
+  pamięci (`GET_MODULE_HANDLE_EX_FLAG_PIN`); wyładowanie to klawisz paniki (zdejmuje hooki, moduł zostaje). Zamyka
+  też uwagi o cudzym hooku na `ExecuteCommandLists` i wątku init.
+- **Kolejka z pamięci swap chaina:** dodany warunek tego samego urządzenia D3D12. Zostaje ryzyko: skan 4 KB nie zna
+  granic obiektu, więc przy kilku kolejkach DIRECT na jednym urządzeniu może wskazać złą.
+- **SP → MP:** przełączniki gracza gaszone, main tick przestaje wołać kod SP.
+- **Menu:** po wyłączeniu rysowania zamyka się na stałe i nie przechwytuje wejścia.

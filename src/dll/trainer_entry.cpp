@@ -59,6 +59,7 @@ MultiplayerPoller* g_mp_poller = nullptr;
 MultiplayerDataSource* g_mp_source = nullptr;
 MultiplayerItemGrantService* g_grant = nullptr;  // Stage 5: KCD:MP "Add to inventory" (heap, never deleted)
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_in_multiplayer{false};  // set when KCD:MP appears after a single-player start
 // Serialises the init thread's tick-hook install against UnloadTrainerHooksOnly(): unload sets
 // g_stop under this lock, install checks g_stop under it, so a hook can never be installed after
 // unload has already removed hooks (review I5 TOCTOU).
@@ -122,6 +123,7 @@ void record_action(const GameAction& a, const ActionNote& n) {
 // draw_frame() later reads from a different thread (see dx12_renderer.cpp's
 // player_state_source_ use, under state_mutex_).
 void on_main_tick() {
+    if (g_in_multiplayer.load()) return;
     const double now = now_seconds();
     g_player_state_poller.poll_if_due(now);
     if (g_sp_grant) g_sp_grant->on_main_tick(now);
@@ -358,6 +360,8 @@ void switch_to_multiplayer_if_detected(SessionWatch& watch) {
     std::lock_guard<std::mutex> lock(g_hook_install_mutex);
     if (g_stop.load()) return;
     log_session("switched to ", *now);
+    g_in_multiplayer.store(true);  // the main tick stops calling into Single Player code
+    if (g_player_features) g_player_features->all_off();
     set_sp_unavailable(kMultiplayerReason);
     start_mp_services(*now);
 }
@@ -376,9 +380,17 @@ void InitializeTrainer(HMODULE module) {
         return;  // unreachable: FreeLibraryAndExitThread does not return
     }
 
+    // Never unmapped from here on: hooks other modules may chain on, and threads that outlive any
+    // bounded wait, would otherwise run unmapped code after a FreeLibrary. "Unloading" is the panic key,
+    // which removes the hooks and leaves the module in place.
+    HMODULE pinned = nullptr;
+    const bool is_pinned = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                              reinterpret_cast<LPCWSTR>(&InitializeTrainer), &pinned) != 0;
+
     paths::ensure_dirs();
     log::open(paths::logs_dir() + L"\\trainer.log");
     log::info("KCD2Trainer-V2 attaching");
+    if (!is_pinned) log::warn("could not pin the module (" + std::to_string(GetLastError()) + ") - do not eject it");
     g_settings = new SettingsStore(paths::settings_file());
     log::info(g_settings->load(paths::app_dir() + L"\\mp.ini"));
     g_options = new LiveOptions();

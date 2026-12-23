@@ -558,7 +558,17 @@ ID3D12CommandQueue* find_queue_of_swap_chain(IDXGISwapChain* swap_chain) {
             break;
         word_count += 32;
     }
-    return pick_queue(words, word_count, seen, seen_count);
+    ID3D12CommandQueue* queue = pick_queue(words, word_count, seen, seen_count);
+    if (!queue) return nullptr;
+    // The scan may run past the object into a neighbouring allocation: at least require one device.
+    ID3D12Device* queue_device = nullptr;
+    ID3D12Device* chain_device = nullptr;
+    const bool same = SUCCEEDED(queue->GetDevice(IID_ID3D12Device, reinterpret_cast<void**>(&queue_device))) &&
+                      SUCCEEDED(swap_chain->GetDevice(IID_ID3D12Device, reinterpret_cast<void**>(&chain_device))) &&
+                      queue_device == chain_device;
+    if (queue_device) queue_device->Release();
+    if (chain_device) chain_device->Release();
+    return same ? queue : nullptr;
 }
 
 bool remove() {

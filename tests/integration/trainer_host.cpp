@@ -1,7 +1,8 @@
 // A stand-in for the game, for exercising the real trainer DLL: a window with a D3D12 swap chain that
 // presents frames like a game does (one command list per frame on a DIRECT queue).
 //   trainer_host <trainer.dll> <seconds> [--late] [--mp-module <KcdMp_client.dll> <after seconds>]
-//                [--resize | --resize1]
+//                [--resize | --resize1] [--unload]
+// --unload calls FreeLibrary on the trainer mid-run, as an "ejector" tool would.
 // --resize/--resize1 change the size mid-run with ResizeBuffers/ResizeBuffers1, as a display change does.
 // --late injects only after the swap chain has been presenting for a second.
 // Set KT_APPDATA first, or the trainer writes into the user's own logs.
@@ -34,12 +35,14 @@ int wmain(int argc, wchar_t** argv) {
     const double seconds = _wtof(argv[2]);
     bool late = false;
     int resize = 0;
+    bool unload = false;
     const wchar_t* mp_module = nullptr;
     double mp_after = 0;
     for (int i = 3; i < argc; ++i) {
         if (std::wstring(argv[i]) == L"--late") late = true;
         if (std::wstring(argv[i]) == L"--resize") resize = 1;
         if (std::wstring(argv[i]) == L"--resize1") resize = 2;
+        if (std::wstring(argv[i]) == L"--unload") unload = true;
         if (std::wstring(argv[i]) == L"--mp-module" && i + 2 < argc) {
             mp_module = argv[i + 1];
             mp_after = _wtof(argv[i + 2]);
@@ -116,6 +119,13 @@ int wmain(int argc, wchar_t** argv) {
             }
             std::printf("host: resized at %.1f s\n", t);
             resize = 0;
+        }
+        if (unload && t >= seconds / 2) {
+            const HMODULE trainer = GetModuleHandleW(dll);
+            if (trainer) FreeLibrary(trainer);
+            std::printf("host: FreeLibrary at %.1f s, module still loaded: %s\n", t, GetModuleHandleW(dll) ? "yes" : "no");
+            std::fflush(stdout);
+            unload = false;
         }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);

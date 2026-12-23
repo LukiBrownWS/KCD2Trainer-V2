@@ -39,5 +39,9 @@ run resize1 8 --resize1
 healthy resize1
 expect resize1 'Dx12Renderer: status .* -> Active'
 
+run unload 10 --unload   # the trainer pins itself: an ejector cannot unmap code its hooks and threads use
+if grep -q "module still loaded: yes" "$BUILD/smoke/unload/host.txt"; then echo "  ok unload: the module stays loaded"; else echo "FAIL unload: the module was unmapped"; FAILED=1; fi
+healthy unload
+
 [ $FAILED -eq 0 ] && echo "DLL SMOKE PASSED" || echo "DLL SMOKE FAILED"
 exit $FAILED
