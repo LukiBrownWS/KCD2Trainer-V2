@@ -1,5 +1,5 @@
-// A small, strict JSON reader for the two documents the multiplayer layer receives: KCD:MP's own
-// http_status reply and the kt_vitals companion's reply. Pure (no I/O), bounded (size and depth
+// A small, strict JSON reader for the documents the multiplayer layer receives (KCD:MP's own
+// http_status reply, the companion's replies) and for the trainer's own settings files. Pure (no I/O), bounded (size and depth
 // limits), and never throws - malformed input yields false plus a reason.
 #pragma once
 #include <cstddef>
@@ -37,6 +37,7 @@ struct JsonValue {
     const JsonValue* get(const std::string& key) const;
 };
 
-bool parse_json(std::string_view input, JsonValue& out, std::string& error);
+bool parse_json(std::string_view input, JsonValue& out, std::string& error, std::size_t max_bytes = kMaxJsonBytes);
+std::string json_quote(std::string_view text);  // "text" with the quotes, escaped
 
 }  // namespace kt::net

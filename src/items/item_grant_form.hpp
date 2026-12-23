@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "config/settings.hpp"
 #include "data/mp_item_grant.hpp"
 #include "items/item_database.hpp"
 
@@ -21,6 +22,11 @@ ItemGrantRequest make_grant_request(const ItemRecord& r, const GrantForm& f, Lan
 // One request per id, in the given order; ids not in `db` are listed in `missing` and skipped.
 std::vector<ItemGrantRequest> make_grant_batch(const ItemDatabase& db, const std::vector<std::string>& ids,
                                                const GrantForm& f, Language lang, std::vector<std::string>& missing);
+
+PresetItem make_preset_item(const ItemRecord& r, const GrantForm& f, Language lang);
+// One request per entry. An entry the current catalogue (`db`, may be null) does not know is still
+// requested: the game / server decides whether it exists.
+std::vector<ItemGrantRequest> make_preset_requests(const ItemDatabase* db, const ItemPreset& preset, Language lang);
 
 // The four "copy" meanings the Item Giver distinguishes, and what each really does.
 enum class CopyMode { Definition, GrantParameters, NewInstance, FullInstance };

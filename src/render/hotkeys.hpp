@@ -1,0 +1,51 @@
+// Key binds, the quick bar and the panic key while the menu is closed. The keyboard is only looked at
+// (GetAsyncKeyState, passed in as a function): no message is taken from the game, so the input capture of
+// win32_input is not involved. Pure logic, called once per frame on the Present thread.
+#pragma once
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "config/options.hpp"
+#include "data/game_actions.hpp"
+
+namespace kt::render {
+
+class KeyPoller {
+public:
+    // active = the game (or the menu) is in the foreground. Keys already down when it becomes active, or
+    // on the very first call, do not count as pressed.
+    void update(bool active, const std::function<bool(int)>& is_down);
+    bool held(int vk) const { return vk > 0 && vk < 256 && down_[static_cast<std::size_t>(vk)]; }
+    bool pressed(int vk) const { return vk > 0 && vk < 256 && pressed_[static_cast<std::size_t>(vk)]; }
+    int first_pressed() const;  // 0 = none; for "press a key to bind it"
+
+private:
+    std::array<bool, 256> down_{}, pressed_{};
+    bool primed_ = false;
+};
+
+std::string key_name(int vk);  // "INSERT", "MOUSE2", "F7", "J"
+
+// The one way to switch something, for the menu, the keys and the quick bar: a game toggle, an option, or
+// a one-shot action. Returns what to tell the player ("" = nothing).
+std::string flip(const std::string& id, LiveOptions& options, IGameActions* actions);
+void set_game_toggle(PlayerToggle t, bool on, LiveOptions& options, IGameActions& actions);
+void set_game_value(PlayerToggle t, double value, LiveOptions& options, IGameActions& actions);
+void apply_game_toggles(const LiveOptions& options, IGameActions& actions);  // after loading a profile
+bool is_on(const std::string& id, const LiveOptions& options, const GameActionsView& v);
+std::string label_of(const std::string& id);
+bool find_toggle(const std::string& id, PlayerToggle& out);
+bool find_action(const std::string& id, ActionKind& out);  // only actions that need no value
+
+std::vector<std::string> quick_bar(const LiveOptions& options);  // the first ten favourite switches
+
+struct HotkeyResult {
+    bool panic = false;
+    bool show_quick_bar = false;
+    std::vector<std::string> messages;
+};
+HotkeyResult handle_hotkeys(const KeyPoller& keys, bool menu_open, LiveOptions& options, IGameActions* actions);
+
+}  // namespace kt::render

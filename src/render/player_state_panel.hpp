@@ -1,4 +1,4 @@
-// Stage 2B's first real feature: a read-only ImGui panel showing the player's live health and
+// Stage 2B's first real feature: read-only lines (inside the caller's window) showing the player's live health and
 // stamina. Pure presentation - never touches the game, the script system or the data source
 // itself (see docs/DECISIONS.md: "no direct game-memory access inside an ImGui callback"). The
 // caller (Dx12Renderer::draw_frame()) already fetched the PlayerState snapshot before calling in.

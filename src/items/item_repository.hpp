@@ -20,6 +20,8 @@
 
 namespace kt::items {
 
+struct IconAtlas;  // items/item_icons.hpp
+
 struct PakRef {
     std::wstring path;    // empty = not available
     std::string display;  // file name only (no user paths in UI or logs)
@@ -36,6 +38,7 @@ struct ModRef {
 struct ItemLoadPlan {
     std::string discovery_error;  // non-empty: nothing to load, say why
     PakRef tables, loc_en, loc_pl;
+    PakRef icons;                 // IPL_GameData.pak; optional
     std::vector<ModRef> mods;     // load order
     std::string mods_note;        // e.g. why no server mods were found
 };
@@ -75,6 +78,9 @@ public:
     void report_export_error(std::string message);  // an export failed; the loaded data stays usable
     RepoStatus status() const;
     std::shared_ptr<const LoadedItems> snapshot() const;
+    // Worker side, after load(): reads the icons of the loaded items. Returns one line for the log.
+    std::string load_icons(const ItemLoadPlan& plan, const PakOpener& open, const std::function<bool()>& cancelled = nullptr);
+    std::shared_ptr<const IconAtlas> icons() const;  // null until loaded, or when there are none
 
     void request_export(std::vector<std::string> ids, ExportFormat fmt);  // any thread (the UI)
     // Worker side: writes the oldest queued export. false when nothing was queued.
@@ -87,6 +93,7 @@ private:
     mutable std::mutex mutex_;
     RepoStatus status_;
     std::shared_ptr<const LoadedItems> loaded_;
+    std::shared_ptr<const IconAtlas> icons_;
     struct ExportJob {
         std::vector<std::string> ids;
         ExportFormat fmt;

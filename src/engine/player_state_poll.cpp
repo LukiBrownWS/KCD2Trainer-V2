@@ -8,7 +8,9 @@ void PlayerStatePoller::poll_if_due(double now_seconds) {
     last_poll_seconds_ = now_seconds;
 
     PlayerState result;
-    if (!channel_.ensure_out_cvar()) {
+    if (is_single_player_ && !is_single_player_()) {
+        result.error = "sesja KCD:MP – stan postaci podaje serwer";
+    } else if (!channel_.ensure_out_cvar()) {
         result.error = "reply channel not ready yet";
     } else {
         channel_.write_out("");

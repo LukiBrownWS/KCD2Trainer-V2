@@ -76,6 +76,7 @@ ItemLoadPlan discover_item_sources(const std::wstring& exe_dir_in, const std::ws
         return plan;
     }
     plan.tables = ref_if_file(data / L"Tables.pak");
+    plan.icons = ref_if_file(data / L"IPL_GameData.pak");
     const fs::path loc = data.parent_path() / L"Localization";
     plan.loc_en = ref_if_file(loc / L"English_xml.pak");
     plan.loc_pl = ref_if_file(loc / L"Polish_xml.pak");

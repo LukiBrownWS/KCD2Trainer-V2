@@ -3,7 +3,6 @@
 namespace kt::render {
 namespace {
 // Documented winuser.h virtual-key codes (see the matching note in tests/native/test_input_toggle.cpp).
-constexpr int kVkInsert = 0x2D;
 constexpr int kVkEscape = 0x1B;
 }  // namespace
 
@@ -22,7 +21,7 @@ constexpr int kVkEscape = 0x1B;
 // concurrently, only one after the other.
 void MenuToggle::on_key(int vk, bool down, bool repeat) {
     if (!down || repeat) return;
-    if (vk == kVkInsert) {
+    if (vk == open_key()) {
         open_.store(!open_.load(std::memory_order_relaxed), std::memory_order_release);
     } else if (vk == kVkEscape) {
         open_.store(false, std::memory_order_release);  // ESC only closes; it never opens the menu

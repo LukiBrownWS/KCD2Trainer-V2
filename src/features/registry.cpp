@@ -1,6 +1,10 @@
 #include "features/registry.hpp"
 
+#include <algorithm>
 #include <array>
+#include <iterator>
+
+#include "data/game_actions.hpp"
 
 namespace kt {
 
@@ -131,12 +135,11 @@ constexpr const char* kEspPlannedReason =
     "planned Visuals ESP module (Stage 6); needs the native D3D12 renderer (Stage 2) and entity/data "
     "layer (Stage 4), neither built yet; not yet implemented";
 
-constexpr const char* kPlayerEspReason =
-    "excluded by project policy, not by missing capability: player-vs-player ESP/wallhack showing "
-    "other human players through walls in multiplayer is a general-purpose multiplayer cheat "
-    "regardless of which server runs it, and will not be implemented in any stage (see "
-    "KCD2Trainer-SP/CLAUDE.md, \"the trainer does not work around script guards of other mods\", and "
-    "this project's explicit refusal of the capability during Stage 1 planning)";
+constexpr const char* kEspReason =
+    "Single Player: engine/esp_scan reads the entities and the camera through the game's own Lua API on the main "
+    "thread, render/overlay draws them; unit-tested, not yet confirmed in the game";
+
+constexpr const char* kPlayerEspReason = "not part of this program";
 
 struct New {
     const char* id;
@@ -151,8 +154,9 @@ constexpr std::array<New, 17> kNew = {{
      "GetPlayerStamina of their own pid) from the server operator's kt_vitals companion, linked by a "
      "one-time /kt_link code; unit- and mock-integration-tested, not yet confirmed on a real server"},
     {"mp.own_inventory_browser", Category::Items, Profile::Multiplayer,
-     "planned native MP feature: browse the local player's own inventory via the native multiplayer "
-     "data source; not yet implemented"},
+     "the player's own inventory as the server records it (GetPlayerInventory of the linked pid) from the "
+     "server operator's kt_vitals companion 2.2.0+; unit- and mock-integration-tested, not yet confirmed "
+     "with a joined player"},
     {"mp.item_catalog", Category::Items, Profile::Multiplayer,
      "Stage 3: served by items.browser - the item tables read straight from Tables.pak and the "
      "KCD:MP server mods on disk (no Lua, no game memory); unit-tested and checked against the real "
@@ -162,20 +166,20 @@ constexpr std::array<New, 17> kNew = {{
      "http_status JSON endpoint (TCP, same port as the game); unit-tested and checked against a real "
      "local KcdMp.Server 0.52.0, not yet confirmed in a real KCD:MP client session"},
     {"mp.camera_fov", Category::Visuals, Profile::Multiplayer,
-     "planned native MP feature: camera FOV control through the native data source; not yet "
-     "implemented"},
+     "KCD:MP documents no way to change the field of view of the player's own camera: SetPlayerCamera only "
+     "places a fixed server camera, and client scripts are limited by the KCD:MP guard"},
     {"mp.function_availability_diagnostics", Category::System, Profile::Multiplayer,
-     "planned native MP feature: report which native data-source operations are available on the "
-     "current server; not yet implemented"},
-    {"visuals.npc_esp", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.animal_esp", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.horse_esp", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.loot_esp", Category::Visuals, Profile::Both, kEspPlannedReason},
+     "the Multiplayer tab's list of functions: what works on the current server and why the rest does not; "
+     "unit-tested, not yet confirmed in a game session"},
+    {"visuals.npc_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
+    {"visuals.animal_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
+    {"visuals.horse_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
+    {"visuals.loot_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
     {"visuals.quest_esp_v2", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.box_esp", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.name_esp", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.distance_esp", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.snaplines", Category::Visuals, Profile::Both, kEspPlannedReason},
+    {"visuals.box_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
+    {"visuals.name_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
+    {"visuals.distance_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
+    {"visuals.snaplines", Category::Visuals, Profile::SinglePlayer, kEspReason},
     {"visuals.world_markers", Category::Visuals, Profile::Both, kEspPlannedReason},
     {"visuals.player_esp", Category::Visuals, Profile::Multiplayer, kPlayerEspReason},
 }};
@@ -185,18 +189,37 @@ constexpr std::array<New, 17> kNew = {{
 FeatureRegistry build_default_registry() {
     FeatureRegistry registry;
     for (const Ported& p : kPorted) {
+        const std::string_view id = p.id;
+        constexpr std::string_view kDone[] = {"player.heal", "player.restore_needs", "player.cure", "player.wash", "player.max_all",
+                                              "items.repair_all", "world.time_ratio", "world.freeze_time", "world.reveal_map",
+                                              "world.teleport_marker", "world.teleport_forward", "world.save_game",
+                                              "world.fast_travel_anywhere", "overlay.esp", "overlay.crosshair"};
+        bool player_features = std::find(std::begin(kDone), std::end(kDone), id) != std::end(kDone);
+        for (int i = 0; i < kPlayerToggles; ++i) player_features = player_features || id == player_toggle_id(static_cast<PlayerToggle>(i));
         registry.add({p.id, p.category, p.overlay ? Profile::Both : Profile::SinglePlayer,
-                      FeatureStatus::NotImplemented, kPortedReason});
+                      player_features ? FeatureStatus::Tested : FeatureStatus::NotImplemented,
+                      player_features ? "through the game's own Lua API on the main thread (Single Player); "
+                                        "unit-tested, not yet confirmed in the game"
+                                      : kPortedReason});
     }
     for (const New& n : kNew) {
         registry.add({n.id, n.category, n.profile,
-                      n.id == std::string_view("visuals.player_esp") ? FeatureStatus::Unavailable
-                      : (n.id == std::string_view("mp.session_info") ||
+                      n.id == std::string_view("visuals.player_esp") || n.id == std::string_view("mp.camera_fov")
+                          ? FeatureStatus::Unavailable
+                      : (n.reason == kEspReason || n.id == std::string_view("mp.session_info") ||
                          n.id == std::string_view("mp.own_character_info") ||
+                         n.id == std::string_view("mp.own_inventory_browser") ||
+                         n.id == std::string_view("mp.function_availability_diagnostics") ||
                          n.id == std::string_view("mp.item_catalog"))
                           ? FeatureStatus::Tested
                           : FeatureStatus::NotImplemented,
                       n.reason});
+    }
+    // switches V1 did not have
+    for (int i = 0; i < kPlayerToggles; ++i) {
+        const auto t = static_cast<PlayerToggle>(i);
+        registry.add({player_toggle_id(t), Category::Player, Profile::SinglePlayer, FeatureStatus::Tested,
+                      "through the game's own Lua API on the main thread (Single Player); unit-tested, not yet confirmed in the game"});
     }
     // Stage 2B (2026-12-22): the first real vertical slice, not part of either list above (not a
     // V1 port - V1 has no live health/stamina display - and not one of the original 17 planned MP

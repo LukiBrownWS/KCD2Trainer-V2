@@ -105,3 +105,19 @@ TEST(player_state_poller_sends_the_real_query_chunk) {
     poller.poll_if_due(0.0);
     CHECK_EQ(channel.last_code, build_player_state_query());
 }
+
+// KcdMp_client.dll can load after the tick hook was installed (DECISIONS.md D7).
+TEST(player_state_poller_runs_no_lua_once_the_session_is_multiplayer) {
+    FakeScriptChannel channel;
+    bool sp = true;
+    PlayerStatePoller poller(channel, 0.0, [&sp] { return sp; });
+    poller.poll_if_due(0.0);
+    CHECK(poller.snapshot().available);
+    CHECK_EQ(channel.exec_calls, 1);
+    sp = false;
+    poller.poll_if_due(1.0);
+    CHECK_EQ(channel.exec_calls, 1);
+    CHECK_EQ(channel.ensure_calls, 1);
+    CHECK(!poller.snapshot().available);  // no stale single-player values either
+    CHECK(poller.snapshot().error.find("KCD:MP") != std::string::npos);
+}

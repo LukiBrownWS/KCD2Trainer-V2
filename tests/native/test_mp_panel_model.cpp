@@ -43,12 +43,12 @@ TEST(mp_panel_shows_session_and_vitals_when_ok) {
     s.vitals.stamina = 40;
     s.vitals.max_stamina = 120;
     const auto lines = build_mp_panel(s);
-    CHECK(has(lines, PanelLine::Kind::Text, "Server: srv"));
-    CHECK(has(lines, PanelLine::Kind::Text, "Players: 2 / 32"));
-    CHECK(has(lines, PanelLine::Kind::Text, "Uptime: 1h 02m"));
-    CHECK(has(lines, PanelLine::Kind::Text, "listed: yes"));
-    CHECK(has(lines, PanelLine::Kind::Text, "Health:  73.5 / 100.0"));
-    CHECK(has(lines, PanelLine::Kind::Text, "Stamina: 40.0 / 120.0"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Serwer: srv"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Gracze: 2 / 32"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Serwer działa od: 1h 02m"));
+    CHECK(has(lines, PanelLine::Kind::Text, "liście graczy: jest"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Zdrowie: 73.5 / 100.0"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Wytrzymałość: 40.0 / 120.0"));
     CHECK(!has(lines, PanelLine::Kind::Unavailable, ""));
     CHECK(!has(lines, PanelLine::Kind::LinkCode, ""));  // no need to show the code once linked
 }
@@ -59,9 +59,9 @@ TEST(mp_panel_unknown_fields_say_unknown_not_zero) {
     s.server.ok = true;
     s.server.name = "srv";
     const auto lines = build_mp_panel(s);
-    CHECK(has(lines, PanelLine::Kind::Text, "Players: unknown"));
-    CHECK(has(lines, PanelLine::Kind::Text, "Uptime: unknown"));
-    CHECK(has(lines, PanelLine::Kind::Text, "listed: cannot tell"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Gracze: nieznane"));
+    CHECK(has(lines, PanelLine::Kind::Text, "działa od: nieznane"));
+    CHECK(has(lines, PanelLine::Kind::Text, "liście graczy: nie wiadomo"));
 }
 
 TEST(mp_panel_unavailable_sections_carry_exact_reasons) {
@@ -75,7 +75,7 @@ TEST(mp_panel_unavailable_sections_carry_exact_reasons) {
     CHECK(has(lines, PanelLine::Kind::Reason, "HTTP 503"));
     CHECK(has(lines, PanelLine::Kind::Reason, "not linked yet"));
     CHECK(has(lines, PanelLine::Kind::LinkCode, "/kt_link 01Z0ZABJPX"));
-    CHECK(!has(lines, PanelLine::Kind::Text, "Health"));
+    CHECK(!has(lines, PanelLine::Kind::Text, "Zdrowie"));
 }
 
 TEST(mp_panel_not_configured_companion_still_offers_the_link_command) {
@@ -95,13 +95,13 @@ TEST(mp_panel_marks_a_dead_character) {
     s.vitals.dead = true;
     s.vitals.max_health = 100;
     s.vitals.max_stamina = 100;
-    CHECK(has(build_mp_panel(s), PanelLine::Kind::Text, "dead"));
+    CHECK(has(build_mp_panel(s), PanelLine::Kind::Text, "nie żyje"));
 }
 
 TEST(mp_panel_outside_multiplayer_says_so) {
     kt::MultiplayerState s;
     const auto lines = build_mp_panel(s);
-    CHECK(has(lines, PanelLine::Kind::Unavailable, "not a KCD:MP session"));
+    CHECK(has(lines, PanelLine::Kind::Unavailable, "nie jest sesja KCD:MP"));
 }
 
 TEST(mp_panel_number_formatting_ignores_the_crt_locale) {
@@ -118,5 +118,5 @@ TEST(mp_panel_number_formatting_ignores_the_crt_locale) {
     s.vitals.max_stamina = 120;
     const auto lines = build_mp_panel(s);
     std::setlocale(LC_NUMERIC, saved.c_str());
-    CHECK(has(lines, PanelLine::Kind::Text, "Health:  73.5 / 100.0"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Zdrowie: 73.5 / 100.0"));
 }

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "items/item_icons.hpp"
+
 namespace kt::items {
 namespace {
 
@@ -100,6 +102,21 @@ RepoStatus ItemRepository::status() const {
 std::shared_ptr<const LoadedItems> ItemRepository::snapshot() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return loaded_;
+}
+
+std::shared_ptr<const IconAtlas> ItemRepository::icons() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return icons_;
+}
+
+std::string ItemRepository::load_icons(const ItemLoadPlan& plan, const PakOpener& open, const std::function<bool()>& cancelled) {
+    const auto items = snapshot();
+    if (!items) return "no items loaded - no icons";
+    std::string summary;
+    auto atlas = build_icon_atlas(plan, items->db, open, cancelled, summary);
+    std::lock_guard<std::mutex> lock(mutex_);
+    icons_ = std::move(atlas);
+    return summary;
 }
 
 void ItemRepository::fail(std::string reason) { set_status(RepoState::Failed, std::move(reason)); }

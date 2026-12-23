@@ -1,10 +1,11 @@
-# kt_vitals 2.1 + kt_grant 1.1 — companion serwerowy KCD2Trainer-V2 dla KCD:MP
+# kt_vitals 2.2 + kt_grant 1.1 — companion serwerowy KCD2Trainer-V2 dla KCD:MP
 
 Pakiet instaluje **operator serwera KCD:MP** w swoim trybie gry. Daje trenerowi KCD2Trainer-V2
-konkretnego gracza dwie rzeczy, obie wyłącznie dla **tego samego** gracza:
+konkretnego gracza trzy rzeczy, wszystkie wyłącznie dla **tego samego** gracza:
 
 1. **kt_vitals:** odczyt jego zdrowia i staminy tak, jak liczy je serwer. Tylko odczyt.
-2. **kt_grant** (opcjonalnie, domyślnie **wyłączony**): okno „Item Giver” w trenerze. Serwer sam
+2. **Własny ekwipunek** (od 2.2.0): lista z `GetPlayerInventory` dla karty „Mój ekwipunek”. Tylko odczyt.
+3. **kt_grant** (opcjonalnie, domyślnie **wyłączony**): dodawanie przedmiotów ze strony „Przedmioty”. Serwer sam
    wywołuje udokumentowane `GivePlayerItem` dla tego gracza, według zasad ustalonych przez operatora,
    i potwierdza wynik odczytem `GetPlayerInventory`.
 
@@ -15,7 +16,7 @@ oficjalne API (docs.kcd-mp.com), za zgodą operatora.
 
 | Plik | Rola |
 |---|---|
-| `kt_vitals.lua` | `/kt_link`, `/kt_unlink`, nasłuch TCP, `GET /kt/v1/vitals`, router dla modułów |
+| `kt_vitals.lua` | `/kt_link`, `/kt_unlink`, nasłuch TCP, `GET /kt/v1/vitals`, `GET /kt/v1/inventory`, router dla modułów |
 | `kt_grant.lua` | `GET /kt/v1/capabilities`, `POST /kt/v1/grant` (polityka, walidacja, `GivePlayerItem`, potwierdzenie) |
 | `kt_settings.lua` | **konfiguracja operatora** (port, wygasanie linku, polityka nadawania) |
 | `kt_host_example.lua` | kompletny przykład wpięcia w tryb gry (5 linii) |
@@ -61,8 +62,8 @@ oficjalne API (docs.kcd-mp.com), za zgodą operatora.
    - `[kt_grant] 1.1.0: grants OFF - the server operator has not enabled item grants` (domyślnie)
      albo `[kt_grant] 1.1.0: grants ON for everyone|admins, max N per request`;
    - `[kt_vitals] listening on TCP 0.0.0.0:<port>`.
-6. Podaj graczom numer portu. Wpisują go w `%LOCALAPPDATA%\KCD2Trainer-V2\mp.ini` jako
-   `companion_port = <port>`.
+6. Podaj graczom numer portu, jeśli jest inny niż `27880`. Wpisują go w trenerze: strona „Multiplayer”,
+   karta „Companion serwera”, „Zapisz i połącz”.
 
 ## Konfiguracja (`kt_settings.lua`)
 
@@ -95,7 +96,7 @@ zawęża nasłuch do `127.0.0.1`. Zły typ wartości (np. `per_minute = "10"`,
 
 ## Uprawnienia i linkowanie
 
-- Gracz kopiuje z panelu „Multiplayer (KCD:MP)” trenera komendę `/kt_link KOD` i wpisuje ją w czacie.
+- Gracz kopiuje ze strony „Multiplayer” trenera komendę `/kt_link KOD` i wpisuje ją w czacie.
   **Serwer sam ustala pid** gracza, który wpisał komendę. Treść żądania nie zawiera pid, więc trener
   nie może wskazać innego gracza.
 - Link jest ważny dla tej samej osoby (pid + nick + `GetPlayerUid`). Wygasa po `link_ttl_minutes`
@@ -156,7 +157,7 @@ danych do migracji. Pamięć `request_id` żyje tylko w pamięci procesu.
 ## Test akceptacyjny: Jaspis ×5
 
 1. Operator: `grant = { enabled = true, who = "everyone" }` (albo `admins` i nadana ranga), `/reload`.
-2. Gracz: `/kt_link KOD`, potem w trenerze Item Browser → wyszukaj „Jaspis” → „Open in Item Giver”.
+2. Gracz: `/kt_link KOD`, potem w trenerze strona „Przedmioty” → wyszukaj „Jaspis”.
    Sprawdź: ID `e0db7ff2-cde0-455f-9af8-ce4f39055196`, kategoria „Crafting material”, waga 0,55.
 3. Amount 5, zaznacz „Health / condition” = 100, jakość „item's own” → „Add to Inventory” → „Add”.
 4. Oczekiwane:

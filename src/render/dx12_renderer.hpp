@@ -49,6 +49,7 @@
 
 #include "data/data_source.hpp"
 #include "render/input_toggle.hpp"
+#include "render/main_window.hpp"
 #include "render/renderer.hpp"
 
 #include <cstddef>
@@ -62,10 +63,6 @@
 #include <windows.h>
 
 struct ImGui_ImplDX12_InitInfo;
-
-namespace kt::render {
-class ItemBrowserPanel;  // Stage 3 (render/item_browser_panel.hpp)
-}
 
 namespace kt {
 
@@ -180,10 +177,10 @@ public:
     // this at least lets a test confirm the setter stores what it was given.
     const IDataSource* player_state_source_for_test() const;
 
-    // Stage 2B MP: when set (only in a KCD:MP session), draw_frame() shows the Multiplayer panel
-    // instead of the single-player Player State panel - SP values are never presented as MP ones.
+    // Stage 2B MP: set only in a KCD:MP session - SP values are never presented as MP ones.
     void set_multiplayer_source(const MultiplayerDataSource* source);
-    // Stage 3: the Item Browser window, drawn while the menu is open. Null = not shown.
+    // What the main window shows and talks to; `change` runs under this renderer's lock.
+    void set_ui_services(const std::function<void(kt::render::UiServices&)>& change);
     void set_item_browser(kt::render::ItemBrowserPanel* panel);
     kt::render::ItemBrowserPanel* item_browser_for_test() const;
     const MultiplayerDataSource* multiplayer_source_for_test() const;
@@ -342,9 +339,9 @@ private:
     // running), but costs nothing to guard against.
     static bool trampoline_is_exclusive_fullscreen();
 
-    // ImGui_ImplDX12_InitInfo::SrvDescriptorAllocFn/FreeFn targets - this renderer's SRV heap holds
-    // exactly one descriptor (the ImGui font atlas), so allocation is just "hand back the heap's
-    // only slot."
+    // ImGui_ImplDX12_InitInfo::SrvDescriptorAllocFn/FreeFn targets - ImGui asks for
+    // exactly one descriptor (its font atlas), so allocation is just "hand back the heap's first
+    // slot." (The second slot is the item icons', see upload_item_icons().)
     static void srv_alloc(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* out_cpu,
                            D3D12_GPU_DESCRIPTOR_HANDLE* out_gpu);
     static void srv_free(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
@@ -430,13 +427,12 @@ private:
     // touches state_mutex_ at all), so no lock-order inversion is possible either.
     mutable std::mutex state_mutex_;
 
-    // Stage 2B: guarded by state_mutex_ like every other field in this block, even though it is
-    // only ever written once at startup (set_player_state_source()) and read from draw_frame() -
+    // The one window and its services: guarded by state_mutex_ like every other field in this block,
+    // even though they are only written at startup (set_*()) and read from draw_frame() -
     // consistent with this class's existing rule that nothing reads/writes this block without
     // the lock, rather than a special case for a field that happens to be effectively immutable.
-    const IDataSource* player_state_source_ = nullptr;
-    const MultiplayerDataSource* multiplayer_source_ = nullptr;  // Stage 2B MP, same guard
-    kt::render::ItemBrowserPanel* item_browser_ = nullptr;      // Stage 3, same guard
+    kt::render::UiServices ui_;
+    kt::render::MainWindow main_window_;
 
     RendererStatus status_ = RendererStatus::NotImplemented;
     std::string unavailable_reason_ = "native D3D12 Present-hook renderer not yet installed";
@@ -503,6 +499,14 @@ private:
     UINT rtv_descriptor_size_ = 0;
     ID3D12DescriptorHeap* rtv_heap_ = nullptr;
     ID3D12DescriptorHeap* srv_heap_ = nullptr;
+    // The item icons (items/item_icons.hpp): one BC7 texture in the SRV heap's second slot, uploaded once
+    // per device by upload_item_icons(). The upload buffer lives until the GPU has copied it.
+    void upload_item_icons();
+    void release_item_icons();  // the GPU must be idle
+    ID3D12Resource* icon_texture_ = nullptr;
+    ID3D12Resource* icon_upload_ = nullptr;
+    UINT64 icon_upload_fence_ = 0;  // 0 = its frame is not submitted yet
+    bool icon_upload_failed_ = false;
     std::vector<ID3D12Resource*> back_buffers_;
     std::vector<ID3D12CommandAllocator*> command_allocators_;
     ID3D12GraphicsCommandList* command_list_ = nullptr;

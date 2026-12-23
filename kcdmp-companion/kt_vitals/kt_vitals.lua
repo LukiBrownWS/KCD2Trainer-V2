@@ -1,16 +1,19 @@
 -- kt_vitals - KCD2Trainer-V2's server-side companion for KCD:MP.
 --
--- Lets one player's own KCD2Trainer-V2 read that same player's server-authoritative health and
--- stamina - nothing else, and nobody else's. Installed by the SERVER OPERATOR into their own game
+-- Lets one player's own KCD2Trainer-V2 read that same player's server-authoritative health, stamina
+-- and inventory - nothing else, and nobody else's. Installed by the SERVER OPERATOR into their own game
 -- mode (see README.md). Uses only the documented KCD:MP server API (docs.kcd-mp.com):
 --   RegisterCommand, SendClientMessage, GetPlayerName, GetPlayerUid, IsPlayerConnected, IsPlayerInWorld,
 --   IsPlayerDead, GetPlayerHealth, GetPlayerMaxHealth, GetPlayerStamina, GetPlayerMaxStamina,
---   GetServerTime, SetTimer, KillTimer, JsonEncode, Log
+--   GetPlayerInventory, GetServerTime, SetTimer, KillTimer, JsonEncode, Log
 -- plus luanet (documented: trusted server Lua has the .NET class library) for one TCP listener.
 --
 -- Flow: the trainer shows a random 10-character code; the player types `/kt_link <code>` in chat;
 -- the trainer then sends `GET /kt/v1/vitals` with header `X-KT-Link: <code>` and receives JSON
 -- {"v":1,"linked":true,"inWorld":..,"dead":..,"health":..,"maxHealth":..,"stamina":..,"maxStamina":..}.
+-- `GET /kt/v1/inventory` (same header) answers {"v":1,"linked":true,"inWorld":..,"total":n,"items":[[class,
+-- amount, condition 0..100 or -1, quality 1..4 or 0, worn 1/0, own name of a tagged item?], ...]}; "total"
+-- larger than the list = the list was cut to fit MAX_LIST_BYTES.
 -- Unknown/expired code -> 403 {"v":1,"error":"not_linked"}; too many requests -> 429.
 -- The link ends when the player disconnects (call KtVitalsOnDisconnect) or relinks; it is also
 -- refused if the pid now belongs to someone else (pid reuse: different name or GetPlayerUid).
@@ -18,12 +21,13 @@
 -- This file itself never changes any player's state. Optional modules register further routes on
 -- the same listener and link (kt_grant.lua: POST /kt/v1/grant - off unless the operator enables it).
 
-local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", VERSION = "2.1.0" }
+local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.2.0" }
 
 local CODE_LEN = 10
 local CODE_CHARS = "^[0-9A-HJKMNP-TV-Z]+$"  -- Crockford base32 upper-case, as the trainer makes them
 local MAX_HEAD = 2048
 M.MAX_BODY = 4096
+local MAX_LIST_BYTES = 56000  -- the trainer reads at most 64 KiB; also below the socket's send buffer
 
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
@@ -90,7 +94,7 @@ function M.new(api, opts)
     self.unlink(pid)
     self.links[code] = { pid = pid, name = api.GetPlayerName(pid), uid = uid_of(pid), at = now_ms() }
     self.by_pid[pid] = code
-    tell(pid, "linked: your KCD2Trainer-V2 can now read your own health and stamina (read-only)")
+    tell(pid, "linked: your KCD2Trainer-V2 can now read your own health, stamina and inventory (read-only)")
     return true
   end
 
@@ -147,6 +151,37 @@ function M.new(api, opts)
   -- Every route requires a valid link: ctx = { link, pid, body, now, remote, head }.
   self.routes = {}
   function self.add_route(method, path, fn) self.routes[method .. " " .. path] = fn end
+
+  -- a finite number as an integer, else nil
+  local function int(v)
+    v = tonumber(v)
+    if not v or v ~= v or math.abs(v) > 2147483647 then return nil end
+    return math.floor(v)
+  end
+
+  -- The linked player's own inventory records. Entries without a class or a positive amount are skipped.
+  self.add_route("GET", M.INVENTORY_PATH, function(ctx)
+    if type(api.GetPlayerInventory) ~= "function" then
+      return 503, { v = M.PROTOCOL, error = "server_api_missing", message = "GetPlayerInventory" }
+    end
+    if not api.IsPlayerInWorld(ctx.pid) then
+      return 200, { v = M.PROTOCOL, linked = true, inWorld = false }
+    end
+    local items, total, bytes = {}, 0, 0
+    for _, e in ipairs(api.GetPlayerInventory(ctx.pid) or {}) do
+      local class = type(e) == "table" and type(e.class) == "string" and e.class:match("^[%x%-]+$")
+      local amount = class and int(e.amount)
+      if amount and amount > 0 and #class <= 64 then
+        total = total + 1
+        local row = { class, amount, int(e.health) or -1, int(e.quality) or 0, e.worn == true and 1 or 0 }
+        local name = type(e.name) == "string" and e.name:gsub("%c", "") or ""
+        if name ~= "" and #name <= 96 then row[6] = name end
+        bytes = bytes + #class + 48 + (row[6] and 6 * #name or 0)  -- 6: a byte escaped as \u00XX
+        if bytes <= MAX_LIST_BYTES then items[#items + 1] = row end
+      end
+    end
+    return 200, { v = M.PROTOCOL, linked = true, inWorld = true, total = total, items = items }
+  end)
 
   local function header(head, wanted)
     for line in head:gmatch("[^\r\n]+") do
@@ -289,6 +324,9 @@ function M.serve(instance, api, opts)
     end
     while #clients < MAX_CLIENTS and listener:Pending() do
       local tcp = listener:AcceptTcpClient()
+      -- a whole answer fits the send buffer, so a peer that does not read never holds up the server
+      pcall(function() tcp.SendBufferSize = 131072 end)
+      pcall(function() tcp.SendTimeout = 1000 end)
       local remote = "?"
       pcall(function() remote = tostring(tcp.Client.RemoteEndPoint.Address) end)
       local got, stream = pcall(function() return tcp:GetStream() end)
@@ -387,7 +425,7 @@ function KtVitalsInit(opts)
     IsPlayerDead = IsPlayerDead, GetPlayerHealth = GetPlayerHealth, GetPlayerMaxHealth = GetPlayerMaxHealth,
     GetPlayerStamina = GetPlayerStamina, GetPlayerMaxStamina = GetPlayerMaxStamina,
     GetServerTime = GetServerTime, SetTimer = SetTimer, JsonEncode = JsonEncode, Log = Log,
-    -- used only by kt_grant.lua (checked there one by one: a missing one disables grants, says which)
+    -- GetPlayerInventory: also GET /kt/v1/inventory. The rest is used only by kt_grant.lua (checked there one by one: a missing one disables grants, says which)
     GivePlayerItem = GivePlayerItem, GetPlayerInventory = GetPlayerInventory, GetItemInfo = GetItemInfo,
     IsPlayerAdmin = IsPlayerAdmin, JsonDecode = JsonDecode,
   }
@@ -406,7 +444,7 @@ function KtVitalsInit(opts)
   -- Not `secret = true` on purpose: the SDK says a secret command's handler "must not log or
   -- store" its argument, and the companion has to store the code to answer the trainer.
   local ok, why = api.RegisterCommand("kt_link", function(pid, args) active.link(pid, args) end, {
-    help = "Link your KCD2Trainer-V2 so it can read your own health and stamina (read-only)",
+    help = "Link your KCD2Trainer-V2 so it can read your own health, stamina and inventory (read-only)",
     params = "<code>",
   })
   if not ok then api.Log("[kt_vitals] RegisterCommand(kt_link) failed: " .. tostring(why)) end

@@ -19,6 +19,9 @@ std::string prologue(const std::string& class_guid) {
            "if type(p) ~= 'table' or p.id == nil or p.inventory == nil or im == nil then out('no_player') return end\n"
            "local id = '" + class_guid + "'\n"
            "local function count()\n"
+           // the game's own way (Scripts/Utils/ItemUtils.lua); the inventory table is only the fallback
+           "  local direct, c = pcall(function() return p.inventory:GetCountOfClass(id) end)\n"
+           "  if direct and type(c) == 'number' then return c end\n"
            "  local n = 0\n"
            "  for _, h in pairs(p.inventory:GetInventoryTable() or {}) do\n"
            "    local ok, it = pcall(im.GetItem, h)\n"
@@ -61,7 +64,22 @@ std::string build_sp_grant_chunk(const std::string& class_guid, double health, i
            std::string(num, r.ptr) + ", " + std::to_string(amount) +
            ") end)\n"
            "local flag = 'ok'\n"
-           "if not made then flag = 'error' elseif result == false then flag = 'false' end\n"
+           "if not made then flag = 'error' elseif result == false then flag = 'false' end\n" +
+           // A class that does not stack: the game makes one item per call and ignores the amount. Only
+           // when exactly one item has appeared are the others made one by one (an item that shows up
+           // later never triggers more creates).
+           (amount > 1 ? "if made then\n"
+                         "  local counted, now = pcall(count)\n"
+                         "  if counted and now - before == 1 then\n"
+                         "    for _ = 2, " + std::to_string(amount) + " do\n"
+                         "      if not pcall(p.inventory.CreateItem, p.inventory, id, " + std::string(num, r.ptr) + ", 1) then\n"
+                         "        flag = 'error'\n"
+                         "        break\n"
+                         "      end\n"
+                         "    end\n"
+                         "  end\n"
+                         "end\n"
+                       : std::string()) +
            "out('created,' .. before .. ',' .. flag)\n";
 }
 
@@ -88,6 +106,7 @@ GrantServiceView SinglePlayerItemGrantService::view() const {
     v.local = true;
     v.available = unavailable_.empty();
     v.unavailable_reason = unavailable_;
+    v.max_amount = kSpGrantMaxAmount;
     v.busy = phase_ != Phase::Idle;
     v.current = current_;
     v.history = history_;
@@ -96,35 +115,25 @@ GrantServiceView SinglePlayerItemGrantService::view() const {
     return v;
 }
 
-std::string SinglePlayerItemGrantService::validate(const ItemGrantRequest& r) const {
-    if (std::string why = validate_grant_request(r, GrantCapabilities{}); !why.empty()) return why;
-    if (r.quest) return "quest items are not added: a second copy can break the quest that tracks it";
-    if (r.quality && *r.quality > r.max_quality)
-        return "this item's highest quality is " + std::to_string(r.max_quality);
-    return {};
-}
-
 std::string SinglePlayerItemGrantService::submit(ItemGrantRequest r) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!unavailable_.empty()) return unavailable_;
-        if (phase_ != Phase::Idle) return "the previous item is still being added - wait for its result";
     }
-    if (std::string why = validate(r); !why.empty()) return why;
+    if (std::string why = validate_grant_request(r, kSpGrantMaxAmount); !why.empty()) return why;
     return submit_batch({std::move(r)});
 }
 
 std::string SinglePlayerItemGrantService::submit_batch(std::vector<ItemGrantRequest> requests) {
-    if (requests.empty()) return "nothing selected - tick the items to add first";
-    if (static_cast<int>(requests.size()) > kGrantMaxBatch)
-        return "at most " + std::to_string(kGrantMaxBatch) + " items per batch";
+    if (requests.empty()) return "nic nie zaznaczono – zaznacz przedmioty do dodania";
     std::lock_guard<std::mutex> lock(mutex_);
     if (!unavailable_.empty()) return unavailable_;
-    if (phase_ != Phase::Idle) return "the previous item is still being added - wait for its result";
-    batch_ = GrantBatchReport{};
-    batch_.total = static_cast<int>(requests.size());
+    if (phase_ == Phase::Idle) batch_ = GrantBatchReport{};  // otherwise: joins the running series
+    batch_.total += static_cast<int>(requests.size());
     for (auto& r : requests) {
-        if (const std::string why = validate(r); !why.empty()) {
+        // a series may mix classes: a quality above an item's own highest means its highest
+        if (r.quality) r.quality = std::min(*r.quality, std::max(r.max_quality, 1));
+        if (const std::string why = validate_grant_request(r, kSpGrantMaxAmount); !why.empty()) {
             GrantResult g;
             g.local = true;
             g.state = GrantState::Refused;
@@ -136,13 +145,13 @@ std::string SinglePlayerItemGrantService::submit_batch(std::vector<ItemGrantRequ
             ++batch_.refused;
             ++batch_.done;
             remember_locked(g);
-            current_ = g;
+            if (phase_ == Phase::Idle) current_ = g;
             if (log_) log_("grant(sp): refused [invalid_request] " + g.item_id + " - " + why);
             continue;
         }
         queue_.push_back(std::move(r));
     }
-    if (!queue_.empty()) start_next_locked(clock_());
+    if (phase_ == Phase::Idle && !queue_.empty()) start_next_locked(clock_());
     return {};
 }
 
@@ -172,7 +181,7 @@ void SinglePlayerItemGrantService::cancel_remaining() {
     if (phase_ == Phase::Waiting) {  // not run yet: nothing was created
         current_.state = GrantState::NotDelivered;
         current_.code = "cancelled";
-        current_.message = "cancelled before the game ran it";
+        current_.message = "anulowano, zanim gra to wykonała";
         ++batch_.not_sent;
         remember_locked(current_);
         phase_ = Phase::Idle;
@@ -180,8 +189,9 @@ void SinglePlayerItemGrantService::cancel_remaining() {
 }
 
 void SinglePlayerItemGrantService::remember_locked(const GrantResult& g) {
+    if (on_result_) on_result_(g);
     history_.insert(history_.begin(), g);
-    if (history_.size() > static_cast<std::size_t>(kGrantMaxBatch)) history_.resize(kGrantMaxBatch);
+    if (history_.size() > kGrantHistoryMax) history_.resize(kGrantHistoryMax);
 }
 
 void SinglePlayerItemGrantService::finish(GrantState state, const std::string& code, const std::string& message,
@@ -206,7 +216,10 @@ void SinglePlayerItemGrantService::finish(GrantState state, const std::string& c
                "x " + current_.item_id + " before=" + std::to_string(current_.before) +
                " after=" + std::to_string(current_.after) + (message.empty() ? "" : " - " + message);
         phase_ = Phase::Idle;
-        if (state == GrantState::NotDelivered || state == GrantState::Unknown) {
+        // these refusals concern the session, not the item: every queued one would end the same way
+        const bool session_wide = code == "not_single_player" || code == "no_channel" || code == "no_player" ||
+                                  code == "count_failed";
+        if (state == GrantState::NotDelivered || state == GrantState::Unknown || session_wide) {
             batch_.not_sent += static_cast<int>(queue_.size());
             queue_.clear();
         }
@@ -223,26 +236,26 @@ std::string SinglePlayerItemGrantService::run(const std::string& chunk) {
 
 void SinglePlayerItemGrantService::create(const ItemGrantRequest& r, double now) {
     if (!is_single_player_())
-        return finish(GrantState::Refused, "not_single_player", "this is a KCD:MP session - only its server adds items", now);
+        return finish(GrantState::Refused, "not_single_player", "to sesja KCD:MP – przedmioty dodaje tylko jej serwer", now);
     // Prove the reply channel works BEFORE anything is created, so a silent create cannot happen.
     if (!channel_.ensure_out_cvar() || run("System.SetCVar('kt_out', 'ready')") != "ready")
-        return finish(GrantState::Refused, "no_channel", "the game's script channel is not ready - nothing was added", now);
+        return finish(GrantState::Refused, "no_channel", "kanał skryptów gry nie jest gotowy – niczego nie dodano", now);
 
     if (log_) log_("grant(sp): creating " + std::to_string(r.amount) + "x " + r.item_id);
     const std::string reply =
         run(build_sp_grant_chunk(r.item_id, sp_item_health(r.max_quality, r.quality, r.health), r.amount));
     if (reply == "no_player")
-        return finish(GrantState::Refused, "no_player", "no player character is loaded - load a save first", now);
+        return finish(GrantState::Refused, "no_player", "żadna postać nie jest wczytana – najpierw wczytaj zapis", now);
     if (reply == "count_failed")
-        return finish(GrantState::Refused, "count_failed", "the inventory could not be read - nothing was added", now);
+        return finish(GrantState::Refused, "count_failed", "nie udało się odczytać ekwipunku – niczego nie dodano", now);
     if (reply.empty())
-        return finish(GrantState::Refused, "script_error", "the game did not run the script - nothing was added", now);
+        return finish(GrantState::Refused, "script_error", "gra nie wykonała skryptu – niczego nie dodano", now);
 
     const std::size_t a = reply.find(','), b = a == std::string::npos ? a : reply.find(',', a + 1);
     long long before = -1;
     if (reply.compare(0, 8, "created,") != 0 || b == std::string::npos ||
         !parse_count(reply.substr(a + 1, b - a - 1), before))
-        return finish(GrantState::Unknown, "interrupted", "the script stopped while adding the item", now);
+        return finish(GrantState::Unknown, "interrupted", "skrypt przerwał pracę w trakcie dodawania", now);
     std::lock_guard<std::mutex> lock(mutex_);
     current_.before = before;
     current_.code = reply.substr(b + 1);  // ok / false / error - the count decides what really happened
@@ -264,25 +277,29 @@ void SinglePlayerItemGrantService::on_main_tick(double now) {
         interrupted = phase_ == Phase::Creating;
     }
     // An exception left an earlier create half-way: it may have happened, so it is never repeated.
-    if (interrupted) return finish(GrantState::Unknown, "interrupted", "adding the item was interrupted", now);
+    if (interrupted) return finish(GrantState::Unknown, "interrupted", "dodawanie zostało przerwane", now);
     ItemGrantRequest r;
     Phase phase;
     double started;
     long long before;
     std::string flag;
+    bool expired = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (phase_ == Phase::Idle || (phase_ == Phase::Confirming && now < next_count_)) return;
         r = pending_;
         started = started_;
-        if (phase_ == Phase::Waiting && now - started <= kSpGrantExpireSeconds) phase_ = Phase::Creating;
+        if (phase_ == Phase::Waiting) {
+            expired = now - started > kSpGrantExpireSeconds;
+            phase_ = Phase::Creating;  // also when expired: a cancel in between must not record it twice
+        }
         phase = phase_;
         before = current_.before;
         flag = current_.code;
         next_count_ = now + 0.2;
     }
-    if (phase == Phase::Waiting)
-        return finish(GrantState::NotDelivered, "expired", "the game was paused or loading for too long", now);
+    if (expired)
+        return finish(GrantState::NotDelivered, "expired", "gra była zbyt długo zatrzymana albo się wczytywała", now);
     if (phase == Phase::Creating) {
         create(r, now);
         std::lock_guard<std::mutex> lock(mutex_);
@@ -293,7 +310,7 @@ void SinglePlayerItemGrantService::on_main_tick(double now) {
     }
     // Confirming: only counts, never creates again.
     if (!is_single_player_())
-        return finish(GrantState::Unknown, "not_single_player", "the session changed to KCD:MP before the check", now);
+        return finish(GrantState::Unknown, "not_single_player", "sesja zmieniła się w KCD:MP przed sprawdzeniem wyniku", now);
     const std::string reply = run(build_sp_count_chunk(r.item_id));
     long long after = -1;
     const bool counted = reply.compare(0, 6, "count,") == 0 && parse_count(reply.substr(6), after);
@@ -303,12 +320,12 @@ void SinglePlayerItemGrantService::on_main_tick(double now) {
     }
     if (counted && after - before == r.amount) return finish(GrantState::Granted, "granted", "", now);
     if (now - started < kSpGrantConfirmSeconds) return;
-    if (!counted) return finish(GrantState::Unknown, "count_failed", "the inventory could not be read afterwards", now);
+    if (!counted) return finish(GrantState::Unknown, "count_failed", "nie udało się odczytać ekwipunku po dodaniu", now);
     if (after == before && flag != "ok")
         return finish(GrantState::Refused, "create_failed",
-                      "the game did not create this item (unknown class in this game?) - the inventory count did not change", now);
+                      "gra nie utworzyła tego przedmiotu (nie zna tej klasy?) – liczba sztuk w ekwipunku się nie zmieniła", now);
     finish(GrantState::GrantedUnconfirmed, "granted_unconfirmed",
-           "the inventory changed by " + std::to_string(after - before) + ", not " + std::to_string(r.amount), now);
+           "liczba sztuk zmieniła się o " + std::to_string(after - before) + ", a nie o " + std::to_string(r.amount), now);
 }
 
 }  // namespace kt

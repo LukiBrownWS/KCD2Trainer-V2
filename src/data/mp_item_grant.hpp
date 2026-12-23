@@ -27,9 +27,8 @@ namespace kt {
 
 constexpr int kGrantAbsoluteMaxAmount = 5000;  // GivePlayerItem: "One call makes up to 5000 of a class"
 constexpr int kGrantMaxAttempts = 6;           // sends of one request (first + retries of the same request_id)
-constexpr double kGrantMinInterval = 1.5;      // seconds between two requests from the UI
-constexpr int kGrantMaxBatch = 50;             // "Add Multiple": records per batch
-constexpr double kGrantBatchSpacing = 1.0;     // seconds between two grants of one batch
+constexpr std::size_t kGrantHistoryMax = 50;   // finished requests a service keeps (the lasting list is OperationHistory)
+constexpr double kGrantBatchSpacing = 0.5;     // seconds between two grants of one series
 constexpr double kGrantQuotaWait = 10.0;       // batch only: wait this long after a "quota" refusal ...
 constexpr int kGrantMaxQuotaWaits = 8;         // ... at most this many times per item
 
@@ -88,28 +87,32 @@ struct GrantCapabilities {
 };
 
 bool is_class_guid(std::string_view s);
-// "" when the request may be sent; otherwise the reason (absolute limits always; server limits once known).
-std::string validate_grant_request(const ItemGrantRequest& r, const GrantCapabilities& caps);
+// "" when the request is well-formed; otherwise the reason. What the server allows is the server's own
+// answer, never decided here.
+std::string validate_grant_request(const ItemGrantRequest& r, int max_amount = kGrantAbsoluteMaxAmount);
 std::string build_grant_body(const ItemGrantRequest& r);
 GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrantRequest& r);
 GrantCapabilities parse_capabilities(int http_status, const std::string& body, std::string& why);
 std::string describe_grant_result(const GrantResult& g);
-std::string grant_confirmation_text(const ItemGrantRequest& r, const std::string& character, bool local = false);
 // The grant's parameters (class, amount, quality, condition) as JSON for the clipboard - explicitly
 // NOT a copy of an inventory item: the server recreates class, amount, condition and quality only.
 std::string grant_parameters_text(const ItemGrantRequest& r);
 
 class ServerGrantAdapter {
 public:
-    ServerGrantAdapter(net::IHttpClient& http, std::string host, std::uint16_t port, std::string link_code, int timeout_ms)
-        : http_(http), host_(std::move(host)), port_(port), code_(std::move(link_code)), timeout_ms_(timeout_ms) {}
+    ServerGrantAdapter(net::IHttpClient& http, std::string link_code, int timeout_ms)
+        : http_(http), code_(std::move(link_code)), timeout_ms_(timeout_ms) {}
+    void set_target(const std::string& host, std::uint16_t port) {
+        host_ = host;
+        port_ = port;
+    }
     net::HttpResponse send_grant(const ItemGrantRequest& r);
     net::HttpResponse fetch_capabilities();
 
 private:
     net::IHttpClient& http_;
     std::string host_;
-    std::uint16_t port_;
+    std::uint16_t port_ = 0;
     std::string code_;
     int timeout_ms_;
 };
@@ -118,26 +121,30 @@ struct GrantServiceView {
     bool local = false;  // Single Player service: no server rules, no link
     bool available = false;
     std::string unavailable_reason;
+    int max_amount = kGrantAbsoluteMaxAmount;  // per request
     GrantCapabilities caps;
     std::string caps_error;  // why the capabilities are unknown
     bool busy = false;
     GrantResult current;
-    std::vector<GrantResult> history;  // finished requests, newest first (at most kGrantMaxBatch)
+    std::vector<GrantResult> history;  // finished requests, newest first (at most kGrantHistoryMax)
     GrantBatchReport batch;            // the last submit/submit_batch
     std::optional<ItemGrantRequest> last_request;  // the last request actually sent ("Repeat Last Grant")
     std::string link_code;             // to show "/kt_link CODE" when the server says not linked
     std::string character;             // this session's -KcdMp_name (may be empty)
 };
 
+// Told about every finished request, on the worker / main thread (never the UI thread).
+using GrantResultFn = std::function<void(const GrantResult&)>;
+
 // What the Item Browser talks to (UI thread). Implemented by MultiplayerItemGrantService.
 class IItemGrantService {
 public:
     virtual ~IItemGrantService() = default;
     virtual GrantServiceView view() const = 0;
-    // Validates and queues; "" = accepted, otherwise why not (nothing was sent).
+    // Validates and queues (also while others are running); "" = accepted, otherwise why not.
     virtual std::string submit(ItemGrantRequest r) = 0;
-    // "Add Multiple": one grant per entry, sequentially, each with its own request id. Invalid entries
-    // are reported as refused without being sent. "" = accepted.
+    // A series: one grant per entry, sequentially, each with its own request id. Invalid entries are
+    // reported as refused without being sent. "" = accepted.
     virtual std::string submit_batch(std::vector<ItemGrantRequest> requests) = 0;
     virtual void refresh_capabilities() = 0;
     // Drops the not-yet-sent entries of the current batch (the one in flight finishes normally).
@@ -159,23 +166,24 @@ public:
     void refresh_capabilities() override;
     void cancel_remaining() override;
     void tick(double now);  // the MP worker thread: does the HTTP
+    void set_companion(const MpConfig& config);  // any thread; used from the next tick on
+    void set_result_sink(GrantResultFn fn) { on_result_ = std::move(fn); }  // before the first submit
 
 private:
     void finish(GrantResult g, double now);
-    std::string admit_locked(double now) const;  // why a new submission is not accepted right now
-    void start_next_locked();                    // moves the next queued request into flight
+    void remember_locked(const GrantResult& g);
+    GrantResultFn on_result_;
+    void start_next_locked();  // moves the next queued request into flight
 
     const SessionInfo session_;
     const std::string code_;
-    std::string host_;
-    std::uint16_t port_ = 0;
-    std::string unavailable_;
-    ServerGrantAdapter adapter_;
+    ServerGrantAdapter adapter_;  // worker thread only
     IdGen ids_;
     LogFn log_;
     Clock clock_;
 
     mutable std::mutex mutex_;
+    CompanionTarget target_;
     GrantCapabilities caps_;
     std::string caps_error_;
     double next_caps_ = 0.0;
@@ -189,9 +197,8 @@ private:
     ItemGrantRequest pending_;
     GrantResult current_;
     double next_send_ = 0.0;
-    double last_done_ = -1e9;
     int quota_waits_ = 0;
-    bool in_flight_ = false;  // the HTTP send of the current request is running
+    bool in_flight_ = false;  // the current request is being sent or its answer recorded
     bool unknown_seen_ = false;  // an attempt of the current request ended without a known outcome
     std::vector<GrantResult> history_;
 };

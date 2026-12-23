@@ -1,125 +1,211 @@
 #include "render/item_browser_panel.hpp"
 
-#include <imgui.h>
-
 #include <algorithm>
 #include <charconv>
-#include <cstdio>
 
 #include "items/item_details.hpp"
-#include "items/item_grant_form.hpp"
+#include "items/inventory_view.hpp"
+#include "items/item_icons.hpp"
+#include "render/ui_common.hpp"
 
 namespace kt::render {
 namespace {
 
 using namespace kt::items;
 
-const ImVec4 kOrange(1.0f, 0.65f, 0.0f, 1.0f);
-const ImVec4 kGrey(0.6f, 0.6f, 0.6f, 1.0f);
-
 std::string fmt_num(const std::optional<double>& v) {
-    if (!v) return "-";
+    if (!v) return "–";
     char buf[64];
     const auto r = std::to_chars(buf, buf + sizeof(buf), *v);
     return r.ec == std::errc() ? std::string(buf, r.ptr) : std::string("?");
 }
 
+ItemPreset* find_preset(Settings& s, const std::string& name) {
+    for (auto& p : s.presets)
+        if (p.name == name) return &p;
+    return nullptr;
+}
+
 }  // namespace
 
-void ItemBrowserPanel::draw() {
-    ImGui::SetNextWindowPos(ImVec2(80, 80), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(1080, 660), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("KCD2Trainer-V2 - Item Browser")) {
-        ImGui::End();
-        if (giver_open_ && model_.data()) draw_giver();  // a collapsed browser does not hide the giver
-        return;
-    }
+void ItemBrowserPanel::draw(SettingsStore* settings, OperationHistory* history, std::uint64_t icon_texture,
+                            const std::function<void()>& own_inventory) {
+    icon_texture_ = icon_texture;
+    icons_ = repo_.icons();
     model_.refresh();
     status_ = repo_.status();  // one locked copy per frame
-    const RepoStatus& st = status_;
+    if (!ImGui::BeginTabBar("inventory_tabs")) return;
+    if (ImGui::BeginTabItem("Przedmioty")) {
+        draw_items(settings);
+        ImGui::EndTabItem();
+    }
+    if (own_inventory && ImGui::BeginTabItem("Mój ekwipunek")) {
+        own_inventory();
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Presety")) {
+        draw_presets(settings);
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Historia operacji")) {
+        draw_history(history);
+        ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+}
+
+void ItemBrowserPanel::draw_items(SettingsStore* settings) {
     const auto& data = model_.data();
     if (!data) {
-        if (st.state == RepoState::Failed) {
-            ImGui::TextColored(kOrange, "Unavailable");
-            ImGui::TextWrapped("%s", st.message.c_str());
-        } else {
-            ImGui::TextUnformatted(st.state == RepoState::Loading ? "Loading item data..." : "Item data not loaded yet");
-            if (!st.message.empty()) ImGui::TextDisabled("%s", st.message.c_str());
-        }
-        ImGui::End();
+        if (status_.state == RepoState::Failed) coloured_text(kOrange, "Katalog przedmiotów niedostępny");
+        else ImGui::TextUnformatted("Wczytuję katalog przedmiotów…");
+        if (!status_.message.empty()) ImGui::TextWrapped("%s", status_.message.c_str());
         return;
     }
-    ImGui::TextUnformatted(st.message.c_str());
-    if (!data->notes.empty() && ImGui::TreeNode("notes", "Data notes (%zu)", data->notes.size())) {
-        for (const auto& n : data->notes) ImGui::BulletText("%s", n.c_str());
-        ImGui::TreePop();
-    }
     draw_filters();
-    ImGui::Separator();
-    const float details_w = 420.0f;
-    ImGui::BeginChild("results", ImVec2(-details_w, -ImGui::GetFrameHeightWithSpacing() * 1.6f), ImGuiChildFlags_Borders);
-    draw_results();
+    IItemGrantService* svc = grant_.load();
+    const GrantServiceView v = svc ? svc->view() : GrantServiceView{};
+    const float bar = ImGui::GetFrameHeightWithSpacing() * 1.4f;
+    ImGui::BeginChild("results", ImVec2(-470.0f, -bar), ImGuiChildFlags_Borders);
+    if (as_list_) draw_list();
+    else draw_grid();
     ImGui::EndChild();
     ImGui::SameLine();
-    ImGui::BeginChild("details", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 1.6f), ImGuiChildFlags_Borders);
-    draw_details();
+    ImGui::BeginChild("details", ImVec2(0, -bar), ImGuiChildFlags_Borders);
+    draw_details(settings);
     ImGui::EndChild();
-    draw_export_bar();
-    ImGui::End();
-    if (giver_open_) draw_giver();  // its own window (Stage 5)
+    draw_selection_bar(v);
 }
 
 void ItemBrowserPanel::draw_filters() {
     ItemQuery& q = model_.query();
-    ImGui::SetNextItemWidth(320);
-    if (ImGui::InputTextWithHint("##search", "Search: name (EN/PL), internal name or ID", search_, sizeof(search_)))
+    ImGui::SetNextItemWidth(-430);
+    if (ImGui::InputTextWithHint("##search", "Szukaj: nazwa (PL/EN), nazwa wewnętrzna albo Item ID", search_, sizeof(search_)))
         q.text = search_;
+    ImGui::SameLine();
+    bool quest = !q.hide_quest;
+    if (ImGui::Checkbox("Przedmioty z zadań", &quest)) q.hide_quest = !quest;
+    ImGui::SameLine();
+    if (ImGui::Button(as_list_ ? "Widok: lista" : "Widok: ikony")) as_list_ = !as_list_;
+    ImGui::SameLine();
+    if (ImGui::Button(more_filters_ ? "Mniej filtrów" : "Więcej filtrów")) more_filters_ = !more_filters_;
+
+    // one click = only this group, Ctrl+click = add / remove it
+    const auto group = [&q](const char* label, std::uint32_t bits, bool on) {
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button(label)) q.families = ImGui::GetIO().KeyCtrl && bits != kAllFamilies ? q.families ^ bits : bits;
+        if (on) ImGui::PopStyleColor();
+    };
+    group("Wszystkie", kAllFamilies, q.families == kAllFamilies);
+    for (int f = 0; f < static_cast<int>(ItemFamily::Count); ++f) {
+        ImGui::SameLine();
+        const std::uint32_t bit = family_bit(static_cast<ItemFamily>(f));
+        group(label_pl(static_cast<ItemFamily>(f)), bit, q.families != kAllFamilies && (q.families & bit));
+    }
+    if (!more_filters_) return;
+
+    ImGui::SetNextItemWidth(230);
+    if (ImGui::BeginCombo("##category", q.category < 0 ? "Kategoria: wszystkie" : label_pl(static_cast<ItemCategory>(q.category)))) {
+        if (ImGui::Selectable("Kategoria: wszystkie", q.category < 0)) q.category = -1;
+        for (int c = 0; c < static_cast<int>(ItemCategory::Count); ++c)
+            if (ImGui::Selectable(label_pl(static_cast<ItemCategory>(c)), q.category == c)) q.category = c;
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(190);
+    const char* sorts[] = {"Sortuj: nazwa", "Sortuj: kategoria", "Sortuj: cena malejąco", "Sortuj: cena rosnąco",
+                           "Sortuj: waga malejąco"};
+    if (ImGui::Combo("##sort", &sort_, sorts, 5)) q.sort = static_cast<ItemSort>(sort_);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(170);
+    const char* sources[] = {"Źródło: wszystkie", "Źródło: gra", "Źródło: mody"};
+    if (ImGui::Combo("##source", &source_, sources, 3)) q.source = static_cast<ItemSourceFilter>(source_);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110);
     const char* langs[] = {"English", "Polski"};
     if (ImGui::Combo("##lang", &language_, langs, 2)) q.language = language_ ? Language::Polish : Language::English;
-    q.language = language_ ? Language::Polish : Language::English;
+    ImGui::Checkbox("Tylko przedmioty z zadań", &q.quest_only);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(170);
-    const char* sorts[] = {"Sort: name", "Sort: category", "Sort: price (high)", "Sort: price (low)", "Sort: weight (high)"};
-    if (ImGui::Combo("##sort", &sort_, sorts, 5)) q.sort = static_cast<ItemSort>(sort_);
+    ImGui::Checkbox("Tabele testowe twórców gry", &q.include_dev);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(190);
-    const char* sources[] = {"Source: all", "Source: base game", "Source: KCD:MP server mods"};
-    if (ImGui::Combo("##source", &source_, sources, 3)) q.source = static_cast<ItemSourceFilter>(source_);
-
-    for (int f = 0; f < static_cast<int>(ItemFamily::Count); ++f) {
-        if (f) ImGui::SameLine();
-        bool on = (q.families & family_bit(static_cast<ItemFamily>(f))) != 0;
-        if (ImGui::Checkbox(to_string(static_cast<ItemFamily>(f)), &on)) q.families ^= family_bit(static_cast<ItemFamily>(f));
+    ImGui::Checkbox("Narzędzia postaci niezależnych", &q.include_npc_tools);
+    ImGui::TextDisabled("%s", status_.message.c_str());
+    const auto& notes = model_.data()->notes;
+    if (!notes.empty() && ImGui::TreeNode("notes", "Uwagi do danych (%zu)", notes.size())) {
+        for (const auto& n : notes) ImGui::BulletText("%s", n.c_str());
+        ImGui::TreePop();
     }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("All")) q.families = kAllFamilies;
-    ImGui::SameLine();
-    if (ImGui::SmallButton("None")) q.families = 0;
-    ImGui::Checkbox("Quest items only", &q.quest_only);
-    ImGui::SameLine();
-    ImGui::Checkbox("Include developer/test tables", &q.include_dev);
-    ImGui::SameLine();
-    ImGui::Checkbox("Include NPC tools", &q.include_npc_tools);
 }
 
-void ItemBrowserPanel::draw_results() {
-    const auto& data = model_.data();
-    const auto& recs = data->db.records();
+// The item's icon in the given rectangle; its first letters when the game data has none.
+void ItemBrowserPanel::draw_icon(const ItemRecord& r, float x, float y, float size) {
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const std::string* id = r.attr("IconId");
+    const auto uv = icons_ && icon_texture_ && id ? icons_->find(*id) : std::nullopt;
+    if (uv) {
+        d->AddImage(static_cast<ImTextureID>(icon_texture_), ImVec2(x, y), ImVec2(x + size, y + size), ImVec2(uv->u0, uv->v0),
+                    ImVec2(uv->u1, uv->v1));
+        return;
+    }
+    const ImVec4 clip(x + 2, y, x + size - 2, y + size);
+    d->AddText(nullptr, 0.0f, ImVec2(x + 3, y + size / 2 - ImGui::GetFontSize() / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+               r.display_name(model_.query().language).c_str(), nullptr, 0.0f, &clip);
+}
+
+void ItemBrowserPanel::draw_grid() {
+    const auto& recs = model_.data()->db.records();
     const auto& hits = model_.results();
     const Language lang = model_.query().language;
-    ImGui::Text("%zu result(s)", hits.size());
+    ImGui::TextDisabled("Wyniki: %zu   (Ctrl+klik zaznacza wiele)", hits.size());
+    ImGui::BeginChild("grid");
+    constexpr float kCell = 60, kGap = 6, kPad = 4;
+    const int columns = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + kGap) / (kCell + kGap)));
+    const int count = static_cast<int>(hits.size());
+    const ItemRecord* sel = model_.selected_record();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(kGap, kGap));
+    ImGuiListClipper clipper;
+    clipper.Begin((count + columns - 1) / columns, kCell + kGap);
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart * columns; i < std::min(clipper.DisplayEnd * columns, count); ++i) {
+            const ItemRecord& r = recs[hits[static_cast<std::size_t>(i)]];
+            if (i % columns) ImGui::SameLine();
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("cell", ImVec2(kCell, kCell))) {
+                if (ImGui::GetIO().KeyCtrl) model_.toggle_checked(r.id);
+                else model_.select(r.id);
+            }
+            const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+            const bool hovered = ImGui::IsItemHovered();
+            ImDrawList* d = ImGui::GetWindowDrawList();
+            d->AddRectFilled(a, b, ImGui::GetColorU32(hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), 6);
+            draw_icon(r, a.x + kPad, a.y + kPad, kCell - 2 * kPad);
+            if (sel == &r) d->AddRect(a, b, ImGui::GetColorU32(kAccent), 6, 0, 2);
+            if (model_.is_checked(r.id)) {
+                d->AddCircleFilled(ImVec2(b.x - 9, a.y + 9), 6, ImGui::GetColorU32(kGreen));
+                d->AddCircle(ImVec2(b.x - 9, a.y + 9), 6, IM_COL32(0, 0, 0, 255));
+            }
+            if (hovered) ImGui::SetTooltip("%s", r.display_name(lang).c_str());
+            ImGui::PopID();
+        }
+    ImGui::PopStyleVar();
+    ImGui::EndChild();
+}
+
+void ItemBrowserPanel::draw_list() {
+    const auto& recs = model_.data()->db.records();
+    const auto& hits = model_.results();
+    const Language lang = model_.query().language;
+    ImGui::Text("Wyniki: %zu", hits.size());
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV |
                                   ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
     if (!ImGui::BeginTable("items", 6, flags)) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 22);
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-    ImGui::TableSetupColumn("Category", ImGuiTableColumnFlags_WidthStretch, 1.6f);
-    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 1.3f);
-    ImGui::TableSetupColumn("Price", ImGuiTableColumnFlags_WidthFixed, 60);
-    ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthFixed, 70);
+    ImGui::TableSetupColumn("Nazwa", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+    ImGui::TableSetupColumn("Kategoria", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+    ImGui::TableSetupColumn("Typ", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+    ImGui::TableSetupColumn("Cena", ImGuiTableColumnFlags_WidthFixed, 60);
+    ImGui::TableSetupColumn("Źródło", ImGuiTableColumnFlags_WidthFixed, 60);
     ImGui::TableHeadersRow();
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(hits.size()));
@@ -133,69 +219,138 @@ void ItemBrowserPanel::draw_results() {
             bool checked = model_.is_checked(r.id);
             if (ImGui::Checkbox("##chk", &checked)) model_.toggle_checked(r.id);
             ImGui::TableSetColumnIndex(1);
-            if (ImGui::Selectable(r.display_name(lang).c_str(), sel == &r, ImGuiSelectableFlags_SpanAllColumns))
-                model_.select(r.id);
+            if (ImGui::Selectable(r.display_name(lang).c_str(), sel == &r, ImGuiSelectableFlags_SpanAllColumns)) model_.select(r.id);
             ImGui::TableSetColumnIndex(2);
-            ImGui::TextUnformatted(to_string(r.category));
+            ImGui::TextUnformatted(label_pl(r.category));
             ImGui::TableSetColumnIndex(3);
             ImGui::TextUnformatted(r.type_label.c_str());
             ImGui::TableSetColumnIndex(4);
-            ImGui::TextUnformatted(fmt_num(r.price).c_str());
+            ImGui::TextUnformatted(r.price ? price_text(*r.price).c_str() : "–");
             ImGui::TableSetColumnIndex(5);
-            if (r.from_mod) ImGui::TextColored(ImVec4(0.6f, 0.9f, 1.0f, 1.0f), "%s", r.overrides.empty() ? "mod" : "mod*");
-            else ImGui::TextColored(kGrey, "%s", r.dev ? "dev" : "game");
+            if (r.from_mod) ImGui::TextColored(kBlue, "%s", r.overrides.empty() ? "mod" : "mod*");
+            else ImGui::TextColored(kGrey, "%s", r.dev ? "test" : "gra");
             ImGui::PopID();
         }
     }
     ImGui::EndTable();
 }
 
-void ItemBrowserPanel::draw_details() {
+void ItemBrowserPanel::draw_grant_status(const GrantServiceView& v) {
+    IItemGrantService* svc = grant_.load();
+    if (!svc) {
+        ImGui::TextUnformatted("Uruchamianie…");
+        return;
+    }
+    if (!v.available) coloured_text(kOrange, "Niedostępne: " + v.unavailable_reason);
+    if (!error_.empty()) coloured_text(kOrange, error_);
+    if (!v.local && v.available) {
+        if (!v.caps.known) coloured_text(kOrange, v.caps_error.empty() ? "Pytam serwer o zasady…" : v.caps_error);
+        else if (!v.caps.enabled) coloured_text(kOrange, "Serwer: " + v.caps.message);
+        const bool needs_link = v.caps_error.find("/kt_link") != std::string::npos || v.current.code == "not_linked" ||
+                                v.current.code == "link_expired";
+        if (needs_link && !v.link_code.empty()) draw_link_command(v.link_code);
+    }
+    if (v.current.state != GrantState::Idle) coloured_text(grant_colour(v.current.state), describe_grant_result(v.current));
+    if (v.batch.total > 1) ImGui::TextWrapped("%s", describe_batch(v.batch).c_str());
+    if (v.busy && ImGui::SmallButton("Anuluj pozostałe")) svc->cancel_remaining();
+}
+
+void ItemBrowserPanel::draw_add(const ItemRecord& r, const GrantServiceView& v) {
+    IItemGrantService* svc = grant_.load();
+    ImGui::SetNextItemWidth(130);
+    ImGui::InputInt("Ilość", &amount_, 1, 10);
+    amount_ = std::clamp(amount_, 1, v.max_amount);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(170);
+    const char* qualities[] = {"Jakość: domyślna", "Jakość: I", "Jakość: II", "Jakość: III", "Jakość: IV"};
+    ImGui::Combo("##quality", &quality_, qualities, 5);
+    ImGui::Checkbox("Stan przedmiotu", &set_health_);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!set_health_);
+    ImGui::SetNextItemWidth(170);
+    ImGui::SliderInt("##health", &health_, 1, 100, "%d%%");
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!svc || !v.available);
+    ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.55f, 0.27f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.36f, 0.09f, 1.0f));
+    if (ImGui::Button("ADD TO INVENTORY", ImVec2(-1, ImGui::GetFrameHeight() * 1.5f)) && svc)
+        error_ = svc->submit(make_grant_request(r, grant_form(), model_.query().language));
+    ImGui::PopStyleColor(3);
+    ImGui::EndDisabled();
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    add_x_ = (a.x + b.x) / 2;
+    add_y_ = (a.y + b.y) / 2;
+    draw_grant_status(v);
+}
+
+void ItemBrowserPanel::draw_details(SettingsStore* settings) {
     const ItemRecord* r = model_.selected_record();
+    IItemGrantService* svc = grant_.load();
+    const GrantServiceView v = svc ? svc->view() : GrantServiceView{};
     if (!r) {
-        ImGui::TextDisabled("Pick an item on the left.");
+        ImGui::TextDisabled("Wybierz przedmiot z listy po lewej.");
+        draw_grant_status(v);
         return;
     }
     const Language lang = model_.query().language;
-    if (ImGui::Button("Copy ID")) {
-        ImGui::SetClipboardText(model_.copy_text(CopyKind::Id).c_str());
-        copy_feedback_ = "ID copied";
-    }
+    constexpr float kIcon = 96;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + kIcon, at.y + kIcon), ImGui::GetColorU32(ImGuiCol_FrameBg), 6);
+    draw_icon(*r, at.x + 4, at.y + 4, kIcon - 8);
+    ImGui::Dummy(ImVec2(kIcon, kIcon));
     ImGui::SameLine();
-    if (ImGui::Button("Copy definition (XML)")) {
-        ImGui::SetClipboardText(model_.copy_text(CopyKind::Xml).c_str());
-        copy_feedback_ = "XML definition copied";
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Copy JSON")) {
-        ImGui::SetClipboardText(model_.copy_text(CopyKind::Json).c_str());
-        copy_feedback_ = "JSON copied";
+    ImGui::BeginGroup();
+    ImGui::TextWrapped("%s", r->display_name(lang).c_str());
+    ImGui::TextDisabled("%s", r->internal_name.c_str());
+    ImGui::TextDisabled("%s", label_pl(r->category));
+    ImGui::Text("%s gr  |  %s kg", r->price ? price_text(*r->price).c_str() : "–", fmt_num(r->weight).c_str());
+    ImGui::EndGroup();
+    if (const std::string& text = r->description(lang); !text.empty()) ImGui::TextWrapped("%s", text.c_str());
+    ImGui::Spacing();
+    draw_add(*r, v);
+    if (r->quest) coloured_text(kOrange, "Przedmiot z zadania: druga sztuka może zepsuć zadanie.");
+    if (r->dev) coloured_text(kOrange, "Tabela testowa twórców: gra może nie znać tego przedmiotu.");
+
+    if (settings) {
+        const Settings cfg = settings->get();
+        ImGui::BeginDisabled(cfg.presets.empty());
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::BeginCombo("##addpreset", "Dodaj do presetu…")) {
+            for (const auto& p : cfg.presets)
+                if (ImGui::Selectable(p.name.c_str())) {
+                    const PresetItem item = make_preset_item(*r, grant_form(), lang);
+                    settings->update([&](Settings& s) {
+                        if (ItemPreset* t = find_preset(s, p.name)) t->items.push_back(item);
+                    });
+                    copy_feedback_ = "dodano do presetu: " + p.name;
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
     }
     if (!copy_feedback_.empty()) ImGui::TextDisabled("%s", copy_feedback_.c_str());
-    // The direct path: pick, set the amount, click. The result line is what the game / server reported.
-    IItemGrantService* svc = grant_.load();
-    const GrantServiceView gv = svc ? svc->view() : GrantServiceView{};
-    ImGui::SetNextItemWidth(110);
-    ImGui::InputInt("##quick_amount", &grant_amount_);
-    grant_amount_ = std::clamp(grant_amount_, 1, kGrantAbsoluteMaxAmount);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!svc || !gv.available || gv.busy);
-    if (ImGui::Button("ADD TO INVENTORY") && svc) {
-        GrantForm plain;  // amount only: quality and condition set in the Item Giver never apply unseen
-        plain.amount = grant_amount_;
-        grant_error_ = svc->submit(make_grant_request(*r, plain, lang));
+    if (!ImGui::CollapsingHeader("Wszystkie dane przedmiotu")) return;
+    if (ImGui::SmallButton("Kopiuj Item ID")) {
+        ImGui::SetClipboardText(model_.copy_text(CopyKind::Id).c_str());
+        copy_feedback_ = "skopiowano Item ID";
     }
-    ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("More options...")) giver_open_ = true;
-    if (!svc || !gv.available)
-        ImGui::TextWrapped("Unavailable: %s", svc ? gv.unavailable_reason.c_str() : "starting up");
-    else if (!grant_error_.empty()) ImGui::TextColored(kOrange, "%s", grant_error_.c_str());
-    if (gv.current.state != GrantState::Idle) {
-        ImGui::TextWrapped("%s", describe_grant_result(gv.current).c_str());
-        if (gv.local && gv.busy && ImGui::SmallButton("Cancel##quick")) svc->cancel_remaining();
+    if (ImGui::SmallButton("Kopiuj XML")) {
+        ImGui::SetClipboardText(model_.copy_text(CopyKind::Xml).c_str());
+        copy_feedback_ = "skopiowano definicję XML";
     }
-    ImGui::Separator();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Kopiuj JSON")) {
+        ImGui::SetClipboardText(model_.copy_text(CopyKind::Json).c_str());
+        copy_feedback_ = "skopiowano JSON";
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Kopiuj parametry")) {
+        ImGui::SetClipboardText(grant_parameters_text(make_grant_request(*r, grant_form(), lang)).c_str());
+        copy_feedback_ = "skopiowano parametry dodawania";
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", describe_copy_kind(CopyMode::GrantParameters).c_str());
     if (ImGui::BeginTable("details", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch, 2.2f);
@@ -205,263 +360,249 @@ void ItemBrowserPanel::draw_details() {
             ImGui::TextColored(kGrey, "%s", row.label.c_str());
             ImGui::TableSetColumnIndex(1);
             if (row.known) ImGui::TextWrapped("%s", row.value.c_str());
-            else ImGui::TextColored(kOrange, "%s", row.value.c_str());
+            else coloured_text(kOrange, row.value);
         }
         ImGui::EndTable();
     }
-    if (ImGui::TreeNode("attrs", "All attributes (%zu)", r->attributes.size())) {
+    if (ImGui::TreeNode("attrs", "Wszystkie atrybuty (%zu)", r->attributes.size())) {
         for (const auto& a : r->attributes) ImGui::BulletText("%s = %s", a.name.c_str(), a.value.c_str());
         ImGui::TreePop();
     }
 }
 
-void ItemBrowserPanel::draw_giver() {
-    ImGui::SetNextWindowPos(ImVec2(1180, 80), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(520, 640), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("KCD2Trainer-V2 - Item Giver", &giver_open_)) {
-        ImGui::End();
-        return;
-    }
-    const ItemRecord* sel = model_.selected_record();
-    const Language lang = model_.query().language;
+void ItemBrowserPanel::draw_selection_bar(const GrantServiceView& v) {
     IItemGrantService* svc = grant_.load();
-
-    // ---- the selected item (local data; nothing here comes from the server) ----
-    ImGui::SeparatorText("Item");
-    if (!sel) {
-        ImGui::TextDisabled("Pick an item in the Item Browser.");
-    } else if (ImGui::BeginTable("giver_item", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("k", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch, 2.4f);
-        auto row = [](const char* k, const std::string& v, bool known = true) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextColored(kGrey, "%s", k);
-            ImGui::TableSetColumnIndex(1);
-            if (known) ImGui::TextWrapped("%s", v.c_str());
-            else ImGui::TextColored(kOrange, "%s", v.c_str());
-        };
-        row("Icon", "(item icons are not shown in this build)", false);
-        row("Name (PL)", sel->name_pl.empty() ? "(not in the localization data)" : sel->name_pl, !sel->name_pl.empty());
-        row("Name (EN)", sel->name_en.empty() ? "(not in the localization data)" : sel->name_en, !sel->name_en.empty());
-        row("Internal name", sel->internal_name.empty() ? "(not in the item data)" : sel->internal_name,
-            !sel->internal_name.empty());
-        row("ID", sel->id);
-        row("GUID", is_class_guid(sel->id) ? "yes - this ID is the item's class GUID"
-                                           : "no - this ID is not a GUID; it will be refused",
-            is_class_guid(sel->id));
-        row("Category", std::string(to_string(sel->category)) + (sel->type_label.empty() ? "" : " / " + sel->type_label));
-        row("Source", sel->from_mod ? "mod (" + sel->origin + ")" : (sel->dev ? "game (developer/test table)" : "game"));
-        row("Unit weight", sel->weight ? fmt_num(sel->weight) : std::string("(not in the item data)"), sel->weight.has_value());
-        ImGui::EndTable();
-    }
-
-    // ---- copy: four different meanings, said plainly ----
-    if (sel) {
-        if (ImGui::SmallButton("Copy definition")) {
-            ImGui::SetClipboardText(model_.copy_text(CopyKind::Xml).c_str());
-            giver_feedback_ = "definition copied (text, not an item)";
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", describe_copy_kind(CopyMode::Definition).c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Copy grant parameters")) {
-            ImGui::SetClipboardText(grant_parameters_text(make_grant_request(*sel, grant_form(), lang)).c_str());
-            giver_feedback_ = "grant parameters copied (class, amount, quality, condition)";
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", describe_copy_kind(CopyMode::GrantParameters).c_str());
-        if (!giver_feedback_.empty()) ImGui::TextDisabled("%s", giver_feedback_.c_str());
-        ImGui::TextDisabled("%s", describe_copy_kind(CopyMode::FullInstance).c_str());
-    }
-
-    // ---- server side ----
-    ImGui::SeparatorText("Add to inventory");
-    if (!svc) {
-        ImGui::TextWrapped("Starting up...");
-        ImGui::End();
-        return;
-    }
-    const GrantServiceView v = svc->view();
-    if (!v.available) {
-        ImGui::TextColored(kOrange, "Unavailable");
-        ImGui::TextWrapped("%s", v.unavailable_reason.c_str());
-        ImGui::End();
-        return;
-    }
-    if (v.local) {
-        ImGui::TextDisabled("Single Player: the game adds the item to your character.");
-    } else if (!v.caps.known) {
-        ImGui::TextColored(kOrange, "Server rules unknown");
-        ImGui::TextWrapped("%s", v.caps_error.empty() ? "asking the server..." : v.caps_error.c_str());
-        if (v.caps_error.find("/kt_link") != std::string::npos)
-            ImGui::TextWrapped("Link command: /kt_link %s", v.link_code.c_str());
-    } else if (!v.caps.enabled) {
-        ImGui::TextColored(kOrange, "Refused by the server");
-        ImGui::TextWrapped("%s [%s]", v.caps.message.c_str(), v.caps.code.c_str());
-    } else {
-        ImGui::TextDisabled("Server allows: %s, up to %d per request%s%s", v.caps.who == "everyone" ? "every player" : "admins",
-                            v.caps.max_amount, v.caps.quality ? ", quality" : "", v.caps.health ? ", condition" : "");
-    }
-    if (!v.local && ImGui::SmallButton("Refresh server rules")) svc->refresh_capabilities();
-
-    // parameters
-    const int max_amount = v.caps.known && v.caps.max_amount > 0 ? v.caps.max_amount : kGrantAbsoluteMaxAmount;
-    ImGui::SetNextItemWidth(120);
-    ImGui::InputInt("Amount", &grant_amount_);
-    if (grant_amount_ < 1) grant_amount_ = 1;
-    if (grant_amount_ > max_amount) grant_amount_ = max_amount;
-    quality_ok_ = !v.caps.known || v.caps.quality;
-    health_ok_ = !v.caps.known || v.caps.health;
-    ImGui::BeginDisabled(!quality_ok_);
-    ImGui::SetNextItemWidth(170);
-    const char* qualities[] = {"Quality: item's own", "Quality: I", "Quality: II", "Quality: III", "Quality: IV"};
-    ImGui::Combo("##grant_quality", &grant_quality_, qualities, 5);
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(!health_ok_);
-    ImGui::Checkbox("Health / condition", &grant_set_health_);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!grant_set_health_);
-    ImGui::SetNextItemWidth(140);
-    ImGui::SliderInt("##grant_health", &grant_health_, v.local ? 1 : 0, 100, "%d%%");
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
-    if (sel && sel->quest)
-        ImGui::TextColored(kOrange, "%s", v.local ? "Quest item: not added in Single Player (a second copy can break its quest)."
-                                                  : "Quest item: adding it may confuse the quest that tracks it.");
-    if (sel && sel->dev) ImGui::TextColored(kOrange, "Developer/test table item: the game may not know it.");
-
-    const bool blocked = v.busy || (v.caps.known && !v.caps.enabled);
-    const std::size_t checked = model_.checked_count();
-    ImGui::BeginDisabled(blocked || !sel);
-    if (ImGui::Button("Add to Inventory") && sel) {
-        grant_pending_ = make_grant_request(*sel, grant_form(), lang);
-        grant_error_ = validate_grant_request(grant_pending_, v.caps);
-        if (grant_error_.empty()) ImGui::OpenPopup("Confirm: add to inventory");
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(blocked || checked == 0);
-    char multi[64];
-    std::snprintf(multi, sizeof(multi), "Add Multiple (%zu checked)", checked);
-    if (ImGui::Button(multi) && model_.data()) {
-        std::vector<std::string> missing;
-        grant_batch_ = make_grant_batch(model_.data()->db, model_.checked_ids(), grant_form(), lang, missing);
-        grant_error_ = missing.empty() ? std::string() : std::to_string(missing.size()) + " checked id(s) no longer exist - skipped";
-        if (!grant_batch_.empty()) ImGui::OpenPopup("Confirm: add multiple");
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(blocked || !v.last_request);
-    if (ImGui::Button("Repeat Last Grant") && v.last_request) {
-        grant_pending_ = *v.last_request;
-        grant_error_ = validate_grant_request(grant_pending_, v.caps);
-        if (grant_error_.empty()) ImGui::OpenPopup("Confirm: repeat last grant");
-    }
-    ImGui::EndDisabled();
-    if (!grant_error_.empty()) ImGui::TextColored(kOrange, "%s", grant_error_.c_str());
-
-    if (ImGui::BeginPopupModal("Confirm: add to inventory", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted(grant_confirmation_text(grant_pending_, v.character, v.local).c_str());
-        if (ImGui::Button("Add")) {
-            grant_error_ = svc->submit(grant_pending_);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    if (ImGui::BeginPopupModal("Confirm: repeat last grant", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("This is a NEW grant: the item(s) are added AGAIN.");
-        ImGui::TextUnformatted(grant_confirmation_text(grant_pending_, v.character, v.local).c_str());
-        if (ImGui::Button("Add again")) {
-            grant_error_ = svc->submit(grant_pending_);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    if (ImGui::BeginPopupModal("Confirm: add multiple", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        // what is shown is what will be sent: the stored requests, not the live form
-        const ItemGrantRequest& first = grant_batch_.front();
-        ImGui::Text("Add %zu different item(s) one after another, each %dx%s%s?", grant_batch_.size(), first.amount,
-                    first.quality ? ", chosen quality" : "", first.health ? ", chosen condition" : "");
-        std::size_t quest = 0, dev = 0;
-        if (model_.data())
-            for (const auto& q : grant_batch_)
-                if (const ItemRecord* rec = model_.data()->db.find(q.item_id)) {
-                    quest += rec->quest ? 1 : 0;
-                    dev += rec->dev ? 1 : 0;
-                }
-        if (quest) ImGui::TextColored(kOrange, "%zu quest item(s): they can break their quests (refused in Single Player).", quest);
-        if (dev) ImGui::TextColored(kOrange, "%zu developer/test item(s): the game may not know them.", dev);
-        if (!v.local) ImGui::TextDisabled("The server's per-minute limit applies; the batch waits for it. It can be cancelled.");
-        const std::size_t shown = std::min<std::size_t>(grant_batch_.size(), 12);
-        for (std::size_t i = 0; i < shown; ++i) ImGui::BulletText("%s", grant_batch_[i].item_name.c_str());
-        if (grant_batch_.size() > shown) ImGui::TextDisabled("... and %zu more", grant_batch_.size() - shown);
-        if (ImGui::Button("Add all")) {
-            grant_error_ = svc->submit_batch(grant_batch_);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-
-    // ---- results: only what the server reported ----
-    ImGui::SeparatorText("Result");
-    const GrantResult& g = v.current;
-    if (g.state == GrantState::Idle) {
-        ImGui::TextDisabled("No grant yet in this session.");
-    } else {
-        const ImVec4 colour = (g.state == GrantState::Granted) ? ImVec4(0.4f, 1.0f, 0.4f, 1.0f)
-                              : (g.state == GrantState::Refused || g.state == GrantState::GrantedUnconfirmed ||
-                                 g.state == GrantState::NotDelivered)
-                                  ? kOrange
-                              : (g.state == GrantState::Unknown) ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f)
-                                                                 : ImVec4(0.8f, 0.8f, 0.8f, 1.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, colour);
-        ImGui::TextWrapped("%s", describe_grant_result(g).c_str());
-        ImGui::PopStyleColor();
-        if (g.code == "not_linked" || g.code == "link_expired")
-            ImGui::TextWrapped("Link command: /kt_link %s", v.link_code.c_str());
-    }
-    if (v.batch.total > 1) {
-        ImGui::TextWrapped("%s", describe_batch(v.batch).c_str());
-        if (v.busy && ImGui::SmallButton("Cancel remaining")) svc->cancel_remaining();
-    }
-    if (!v.history.empty() && ImGui::TreeNode("grant_history", "Recent grants (%zu)", v.history.size())) {
-        for (const auto& h : v.history) ImGui::BulletText("%s", describe_grant_result(h).c_str());
-        ImGui::TreePop();
-    }
-    ImGui::End();
-}
-
-items::GrantForm ItemBrowserPanel::grant_form() const {
-    GrantForm f;
-    f.amount = grant_amount_;
-    if (quality_ok_ && grant_quality_ > 0) f.quality = grant_quality_;
-    if (health_ok_ && grant_set_health_) f.health = grant_health_;
-    return f;
-}
-
-void ItemBrowserPanel::draw_export_bar() {
     const std::size_t n = model_.checked_count();
-    ImGui::Text("Selected for export: %zu", n);
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("Zaznaczone: %zu", n);
     ImGui::SameLine();
-    if (ImGui::SmallButton("Select all results")) model_.check_all_results();
+    ImGui::BeginDisabled(n == 0 || !svc || !v.available);
+    if (ImGui::Button("Dodaj zaznaczone") && svc) {
+        std::vector<std::string> missing;
+        const auto batch = make_grant_batch(model_.data()->db, model_.checked_ids(), grant_form(), model_.query().language, missing);
+        error_ = svc->submit_batch(batch);
+        if (error_.empty() && !missing.empty())
+            error_ = "pominięto " + std::to_string(missing.size()) + " – nie ma ich już w katalogu";
+    }
+    ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::SmallButton("Clear selection")) model_.clear_checked();
+    ImGui::BeginDisabled(!svc || !v.available || !v.last_request);
+    if (ImGui::Button("Powtórz ostatnie") && svc && v.last_request) error_ = svc->submit(*v.last_request);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Zaznacz wszystkie wyniki")) model_.check_all_results();
+    ImGui::SameLine();
+    if (ImGui::Button("Odznacz")) model_.clear_checked();
     ImGui::SameLine();
     ImGui::BeginDisabled(n == 0);
-    if (ImGui::SmallButton("Export JSON")) model_.export_checked(ExportFormat::Json);
+    if (ImGui::Button("Eksport JSON")) model_.export_checked(ExportFormat::Json);
     ImGui::SameLine();
-    if (ImGui::SmallButton("Export XML")) model_.export_checked(ExportFormat::Xml);
+    if (ImGui::Button("Eksport XML")) model_.export_checked(ExportFormat::Xml);
     ImGui::EndDisabled();
-    const std::string& msg = status_.export_message;
-    if (!msg.empty()) {
+    if (!status_.export_message.empty()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", msg.c_str());
+        ImGui::TextDisabled("%s", status_.export_message.c_str());
     }
+}
+
+void ItemBrowserPanel::draw_presets(SettingsStore* settings) {
+    if (!settings) {
+        ImGui::TextUnformatted("Uruchamianie…");
+        return;
+    }
+    IItemGrantService* svc = grant_.load();
+    const GrantServiceView v = svc ? svc->view() : GrantServiceView{};
+    const Settings cfg = settings->get();
+    const ItemDatabase* db = model_.data() ? &model_.data()->db : nullptr;
+    const Language lang = model_.query().language;
+
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputTextWithHint("##presetname", "Nazwa nowego presetu", preset_name_, sizeof(preset_name_));
+    ImGui::SameLine();
+    const std::string name = preset_name_;
+    bool taken = false;
+    for (const auto& p : cfg.presets) taken = taken || p.name == name;
+    ImGui::BeginDisabled(name.empty() || taken);
+    char label[96];
+    std::snprintf(label, sizeof(label), "Utwórz z zaznaczonych (%zu)###create", model_.checked_count());
+    if (ImGui::Button(label)) {
+        ItemPreset p;
+        p.name = name;
+        if (db)
+            for (const auto& id : model_.checked_ids())
+                if (const ItemRecord* r = db->find(id)) p.items.push_back(make_preset_item(*r, grant_form(), lang));
+        settings->update([&p](Settings& s) { s.presets.push_back(p); });
+        preset_ = name;
+        preset_name_[0] = 0;
+    }
+    ImGui::EndDisabled();
+    if (taken) {
+        ImGui::SameLine();
+        ImGui::TextColored(kOrange, "taka nazwa już istnieje");
+    }
+
+    ImGui::BeginChild("presetlist", ImVec2(260, 0), ImGuiChildFlags_Borders);
+    if (cfg.presets.empty()) ImGui::TextWrapped("Brak presetów. Zaznacz przedmioty w zakładce „Przedmioty” i utwórz pierwszy.");
+    for (const auto& p : cfg.presets)
+        if (ImGui::Selectable((p.name + "  (" + std::to_string(p.items.size()) + ")###" + p.name).c_str(), preset_ == p.name))
+            preset_ = p.name;
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("presetitems", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    const ItemPreset* cur = nullptr;
+    for (const auto& p : cfg.presets)
+        if (p.name == preset_) cur = &p;
+    if (!cur) {
+        ImGui::TextDisabled("Wybierz preset z listy po lewej.");
+        ImGui::EndChild();
+        return;
+    }
+    ImGui::BeginDisabled(!svc || !v.available || cur->items.empty());
+    if (ImGui::Button("ADD TO INVENTORY – cały preset") && svc) error_ = svc->submit_batch(make_preset_requests(db, *cur, lang));
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Usuń preset"))
+        settings->update([this](Settings& s) { std::erase_if(s.presets, [this](const ItemPreset& p) { return p.name == preset_; }); });
+    draw_grant_status(v);
+    if (ImGui::BeginTable("presettable", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Nazwa", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+        ImGui::TableSetupColumn("Ilość", ImGuiTableColumnFlags_WidthFixed, 130);
+        ImGui::TableSetupColumn("Jakość / stan", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 60);
+        ImGui::TableHeadersRow();
+        for (std::size_t i = 0; i < cur->items.size(); ++i) {
+            const PresetItem& it = cur->items[i];
+            const auto change = [&](const std::function<void(std::vector<PresetItem>&)>& f) {
+                settings->update([&](Settings& s) {
+                    ItemPreset* p = find_preset(s, preset_);
+                    if (p && i < p->items.size() && p->items[i] == it) f(p->items);
+                });
+            };
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            const ItemRecord* r = db ? db->find(it.id) : nullptr;
+            ImGui::TextUnformatted(r ? r->display_name(lang).c_str() : (it.name + " (nie ma w katalogu)").c_str());
+            ImGui::TableSetColumnIndex(1);
+            int amount = it.amount;
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputInt("##amount", &amount, 1, 10))
+                change([&](std::vector<PresetItem>& items) { items[i].amount = std::max(1, amount); });
+            ImGui::TableSetColumnIndex(2);
+            ImGui::Text("%s / %s", it.quality ? std::to_string(*it.quality).c_str() : "domyślna",
+                        it.health ? (std::to_string(*it.health) + "%").c_str() : "nowy");
+            ImGui::TableSetColumnIndex(3);
+            if (ImGui::SmallButton("Usuń"))
+                change([&](std::vector<PresetItem>& items) { items.erase(items.begin() + static_cast<std::ptrdiff_t>(i)); });
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
+}
+
+void ItemBrowserPanel::draw_history(OperationHistory* history) {
+    if (!history) {
+        ImGui::TextUnformatted("Uruchamianie…");
+        return;
+    }
+    const auto entries = history->entries();
+    ImGui::Text("Operacje: %zu", entries.size());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Wyczyść historię")) history->clear();
+    if (!ImGui::BeginTable("history", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Czas", ImGuiTableColumnFlags_WidthFixed, 160);
+    ImGui::TableSetupColumn("Wynik", ImGuiTableColumnFlags_WidthFixed, 110);
+    ImGui::TableSetupColumn("Operacja", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableHeadersRow();
+    for (const auto& e : entries) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextUnformatted(e.time.c_str());
+        ImGui::TableSetColumnIndex(1);
+        if (e.result == HistoryResult::Ok) ImGui::TextColored(kGreen, "wykonano");
+        else if (e.result == HistoryResult::Failed) ImGui::TextColored(kOrange, "nie wykonano");
+        else ImGui::TextColored(kBlue, "bez pewności");
+        ImGui::TableSetColumnIndex(2);
+        ImGui::TextWrapped("%s", e.text.c_str());
+    }
+    ImGui::EndTable();
+}
+
+std::string ItemBrowserPanel::item_name(const std::string& id) const {
+    const auto snap = repo_.snapshot();
+    const ItemRecord* r = snap ? snap->db.find(id) : nullptr;
+    return r ? r->display_name(Language::Polish) : std::string();
+}
+
+const std::vector<std::pair<std::string, std::string>>& ItemBrowserPanel::herbs() {
+    const auto snap = repo_.snapshot();
+    if (snap != herbs_from_) {
+        herbs_from_ = snap;
+        herbs_.clear();
+        if (snap)
+            for (const ItemRecord& r : snap->db.records())
+                if (r.category == ItemCategory::Herb && !r.quest && !r.dev) herbs_.emplace_back(r.id, r.display_name(Language::Polish));
+        std::sort(herbs_.begin(), herbs_.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    }
+    return herbs_;
+}
+
+void ItemBrowserPanel::draw_own_inventory(const MultiplayerState& state, std::uint64_t icon_texture) {
+    icon_texture_ = icon_texture;
+    if (state.inventory_state != ProbeState::Ok || !state.inventory) {
+        coloured_text(kOrange, state.inventory_reason.empty() ? "Czekam na odpowiedź serwera…" : state.inventory_reason);
+        if (!state.link_code.empty() && state.vitals_state != ProbeState::Ok) draw_link_command(state.link_code);
+        return;
+    }
+    ImGui::SetNextItemWidth(320);
+    ImGui::InputTextWithHint("##own", "Szukaj w moim ekwipunku", own_filter_, sizeof(own_filter_));
+    const auto snap = repo_.snapshot();
+    const auto rows = build_inventory_view(*state.inventory, snap ? &snap->db : nullptr, Language::Polish, own_filter_);
+    ImGui::SameLine();
+    ImGui::TextDisabled("Pozycje: %zu z %zu", rows.size(), state.inventory->total);
+    if (state.inventory->total > state.inventory->entries.size()) ImGui::TextDisabled("Serwer przysłał tylko część listy.");
+    if (!ImGui::BeginTable("own_inventory", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 34);
+    ImGui::TableSetupColumn("Nazwa", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Ilość", ImGuiTableColumnFlags_WidthFixed, 80);
+    ImGui::TableSetupColumn("Stan", ImGuiTableColumnFlags_WidthFixed, 80);
+    ImGui::TableSetupColumn("Jakość", ImGuiTableColumnFlags_WidthFixed, 80);
+    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 90);
+    ImGui::TableHeadersRow();
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(rows.size()), 34);
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const InventoryRow& r = rows[static_cast<std::size_t>(i)];
+            ImGui::TableNextRow(0, 34);
+            ImGui::TableSetColumnIndex(0);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            if (r.record) draw_icon(*r.record, at.x, at.y, 28);
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextUnformatted(r.name.c_str());
+            ImGui::TableSetColumnIndex(2);
+            ImGui::Text("%d", r.entry.amount);
+            ImGui::TableSetColumnIndex(3);
+            if (r.entry.condition >= 0) ImGui::Text("%d%%", r.entry.condition);
+            else ImGui::TextUnformatted("–");
+            ImGui::TableSetColumnIndex(4);
+            if (r.entry.quality > 0) ImGui::Text("%d", r.entry.quality);
+            else ImGui::TextUnformatted("–");
+            ImGui::TableSetColumnIndex(5);
+            if (r.entry.worn) ImGui::TextColored(kGreen, "założone");
+        }
+    ImGui::EndTable();
+}
+
+GrantForm ItemBrowserPanel::grant_form() const {
+    GrantForm f;
+    f.amount = amount_;
+    if (quality_ > 0) f.quality = quality_;
+    if (set_health_) f.health = health_;
+    return f;
 }
 
 }  // namespace kt::render

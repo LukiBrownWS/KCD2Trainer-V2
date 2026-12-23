@@ -1,14 +1,14 @@
 #include "render/dx12_renderer.hpp"
 
+#include "items/item_icons.hpp"
 #include "render/dx12_hook.hpp"
 #include "render/item_browser_panel.hpp"
-#include "render/mp_panel.hpp"
 #include "render/ui_font.hpp"
-#include "render/player_state_panel.hpp"
-#include "render/proof_of_life.hpp"
 #include "render/win32_input.hpp"
 
 #include "core/log.hpp"
+
+#include <cstring>
 
 #include <chrono>
 #include <cstdio>
@@ -555,7 +555,7 @@ bool Dx12Renderer::reinit_gpu_resources(HWND hwnd, ID3D12CommandQueue* queue, ID
     }
 
     D3D12_DESCRIPTOR_HEAP_DESC srv_heap_desc{};
-    srv_heap_desc.NumDescriptors = 1;  // exactly one: the ImGui font atlas.
+    srv_heap_desc.NumDescriptors = 2;  // the ImGui font atlas, the item icons.
     srv_heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     srv_heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     hr = device_->CreateDescriptorHeap(&srv_heap_desc, IID_ID3D12DescriptorHeap, reinterpret_cast<void**>(&srv_heap_));
@@ -654,6 +654,7 @@ bool Dx12Renderer::ensure_imgui_context_and_win32_backend(HWND hwnd, std::string
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
         kt::render::add_ui_font(io);  // Stage 3: Polish/Czech item names need Latin Extended-A glyphs
+        kt::render::apply_theme();
         imgui_context_initialized_ = true;
     }
 
@@ -737,6 +738,8 @@ void Dx12Renderer::release_gpu_resources() {
         dx12_backend_initialized_ = false;
     }
 
+    release_item_icons();
+
     if (fence_event_) {
         CloseHandle(fence_event_);
         fence_event_ = nullptr;
@@ -793,32 +796,37 @@ bool Dx12Renderer::is_exclusive_fullscreen() const {
 
 void Dx12Renderer::set_player_state_source(const IDataSource* source) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    player_state_source_ = source;
+    ui_.player_state = source;
 }
 
 const IDataSource* Dx12Renderer::player_state_source_for_test() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    return player_state_source_;
+    return ui_.player_state;
+}
+
+void Dx12Renderer::set_ui_services(const std::function<void(kt::render::UiServices&)>& change) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    change(ui_);
 }
 
 void Dx12Renderer::set_item_browser(kt::render::ItemBrowserPanel* panel) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    item_browser_ = panel;
+    ui_.items = panel;
 }
 
 kt::render::ItemBrowserPanel* Dx12Renderer::item_browser_for_test() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    return item_browser_;
+    return ui_.items;
 }
 
 void Dx12Renderer::set_multiplayer_source(const MultiplayerDataSource* source) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    multiplayer_source_ = source;
+    ui_.multiplayer = source;
 }
 
 const MultiplayerDataSource* Dx12Renderer::multiplayer_source_for_test() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    return multiplayer_source_;
+    return ui_.multiplayer;
 }
 
 // Fix-loop round 1: GetFullscreenState() failing now defaults to true (cannot determine -> assume
@@ -1008,6 +1016,89 @@ void Dx12Renderer::srv_free(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDL
     // One static descriptor, reused for the lifetime of the ImGui context - nothing to free.
 }
 
+void Dx12Renderer::release_item_icons() {
+    ui_.icon_texture = 0;
+    if (icon_texture_) icon_texture_->Release();
+    if (icon_upload_) icon_upload_->Release();
+    icon_texture_ = icon_upload_ = nullptr;
+    icon_upload_fence_ = 0;
+    icon_upload_failed_ = false;
+}
+
+// Called while command_list_ is recording this frame, before anything is drawn. Does nothing until the
+// items worker has read the icons, and at most one upload per device. A failure costs only the icons.
+void Dx12Renderer::upload_item_icons() {
+    if (icon_upload_ && icon_upload_fence_ && fence_->GetCompletedValue() >= icon_upload_fence_) {
+        icon_upload_->Release();
+        icon_upload_ = nullptr;
+    }
+    if (icon_texture_ || icon_upload_failed_ || !ui_.items) return;
+    const auto atlas = ui_.items->icon_atlas();
+    if (!atlas) return;
+    const auto failed = [this](const char* what, HRESULT hr) {
+        release_item_icons();
+        icon_upload_failed_ = true;
+        kt::log::warn(std::string("Dx12Renderer: item icons not shown - ") + what + " failed (HRESULT " +
+                      std::to_string(static_cast<long>(hr)) + ")");
+    };
+
+    D3D12_RESOURCE_DESC tex{};
+    tex.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    tex.Width = items::IconAtlas::kWidth;
+    tex.Height = atlas->height;
+    tex.DepthOrArraySize = 1;
+    tex.MipLevels = 1;
+    tex.Format = DXGI_FORMAT_BC7_UNORM;
+    tex.SampleDesc.Count = 1;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    HRESULT hr = device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &tex, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                  IID_ID3D12Resource, reinterpret_cast<void**>(&icon_texture_));
+    if (FAILED(hr)) return failed("creating the texture", hr);
+
+    D3D12_RESOURCE_DESC buf{};
+    buf.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buf.Width = atlas->bc7.size();
+    buf.Height = buf.DepthOrArraySize = buf.MipLevels = 1;
+    buf.SampleDesc.Count = 1;
+    buf.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    hr = device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buf, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                          IID_ID3D12Resource, reinterpret_cast<void**>(&icon_upload_));
+    if (FAILED(hr)) return failed("creating the upload buffer", hr);
+    void* mapped = nullptr;
+    const D3D12_RANGE nothing_read{0, 0};
+    hr = icon_upload_->Map(0, &nothing_read, &mapped);
+    if (FAILED(hr)) return failed("mapping the upload buffer", hr);
+    std::memcpy(mapped, atlas->bc7.data(), atlas->bc7.size());
+    icon_upload_->Unmap(0, nullptr);
+
+    static_assert(items::IconAtlas::kRowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT == 0);
+    D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+    from.pResource = icon_upload_;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    from.PlacedFootprint.Footprint = {tex.Format, items::IconAtlas::kWidth, atlas->height, 1, items::IconAtlas::kRowPitch};
+    to.pResource = icon_texture_;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    command_list_->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    D3D12_RESOURCE_BARRIER ready{};
+    ready.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    ready.Transition.pResource = icon_texture_;
+    ready.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    ready.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    ready.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    command_list_->ResourceBarrier(1, &ready);
+
+    const UINT step = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu = srv_heap_->GetCPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu = srv_heap_->GetGPUDescriptorHandleForHeapStart();
+    cpu.ptr += step;
+    gpu.ptr += step;
+    device_->CreateShaderResourceView(icon_texture_, nullptr, cpu);
+    ui_.icon_texture = gpu.ptr;
+    kt::log::info("Dx12Renderer: " + std::to_string(atlas->cells.size()) + " item icons uploaded");
+}
+
 void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
     if (!gpu_initialized_ || !command_list_ || back_buffers_.empty()) return;
 
@@ -1056,7 +1147,7 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     // Problem A cursor handling (real-game report): drive ImGuiIO::MouseDrawCursor from the same
-    // menu-open read used for draw_proof_of_life() below - a single read, so the cursor-visibility
+    // menu-open read used for drawing the window below - a single read, so the cursor-visibility
     // decision and the draw decision can never diverge within one frame. Never ShowCursor()/
     // ClipCursor() here - see desired_mouse_draw_cursor()'s own doc comment in win32_input.hpp for
     // why.
@@ -1065,25 +1156,11 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
     // Drawn here, inside draw_frame() (i.e. inside handle_before_present()), not after the real
     // Present call: anything drawn after Present lands in the next back buffer and is overwritten
     // by the game's own next frame, so it would never be visible.
-    if (menu_open) {
-        kt::render::draw_proof_of_life(frame_count_, status_);
-        // Stage 2B: draw_frame() runs here already holding state_mutex_ (see
-        // handle_before_present() above), so player_state_source_ is read directly, without
-        // re-locking (this mutex is non-recursive). The panel itself never touches the data
-        // source or the game - it only draws the PlayerState value fetched right here.
-        // Stage 2B MP: in a KCD:MP session the Multiplayer panel replaces the SP panel - the MP
-        // snapshot is a copy taken under the poller's own mutex; nothing here does I/O.
-        if (multiplayer_source_) {
-            kt::render::draw_multiplayer_panel(multiplayer_source_->get_multiplayer_state());
-        } else {
-            const PlayerState player_state =
-                player_state_source_ ? player_state_source_->get_player_state()
-                                     : PlayerState{false, 0.0, 0.0, "player-state source not wired up"};
-            kt::render::draw_player_state_panel(player_state);
-        }
-        // Stage 3: the Item Browser (local game data only - same in SP and KCD:MP sessions).
-        if (item_browser_) item_browser_->draw();
-    }
+    // draw_frame() runs here already holding state_mutex_ (see handle_before_present() above), so ui_ is
+    // read directly. The window only draws snapshots and queues work - no game access, no I/O.
+    // frame() runs with the menu closed too: key binds, ESP, crosshair, notices.
+    if (menu_open) upload_item_icons();
+    main_window_.frame(ui_, menu_toggle_, frame_count_, status_);
     ImGui::Render();
     // Finding C2: publish this frame's want-capture flags for the window thread's should_swallow()
     // to read via atomics, instead of that thread ever reading ImGui::GetIO() itself.
@@ -1111,6 +1188,7 @@ void Dx12Renderer::draw_frame(IDXGISwapChain* swap_chain) {
             // Record what this submission will reach, so a later draw_frame() for this same
             // back-buffer index knows to wait_for_frame_fence() before Reset()-ing its allocator.
             frame_fence_values_[index] = value;
+            if (icon_upload_ && icon_upload_fence_ == 0) icon_upload_fence_ = value;
         }
     }
 }

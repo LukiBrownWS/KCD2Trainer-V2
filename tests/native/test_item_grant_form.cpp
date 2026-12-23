@@ -54,8 +54,28 @@ TEST(grant_form_batch_keeps_order_and_reports_missing_ids) {
 }
 
 TEST(grant_form_copy_kinds_are_described_honestly) {
-    CHECK(describe_copy_kind(CopyMode::Definition).find("not an item") != std::string::npos);
-    CHECK(describe_copy_kind(CopyMode::GrantParameters).find("class, amount, quality and condition") != std::string::npos);
-    CHECK(describe_copy_kind(CopyMode::NewInstance).find("new") != std::string::npos);
-    CHECK(describe_copy_kind(CopyMode::FullInstance).find("not supported") != std::string::npos);
+    CHECK(describe_copy_kind(CopyMode::Definition).find("a nie przedmiot") != std::string::npos);
+    CHECK(describe_copy_kind(CopyMode::GrantParameters).find("klasę, ilość, jakość i stan") != std::string::npos);
+    CHECK(describe_copy_kind(CopyMode::NewInstance).find("nowy") != std::string::npos);
+    CHECK(describe_copy_kind(CopyMode::FullInstance).find("nie jest obsługiwane") != std::string::npos);
+}
+
+TEST(grant_form_presets_keep_each_entry_and_unknown_items) {
+    kt::ItemPreset p;
+    p.name = "p";
+    p.items = {{"e0db7ff2-cde0-455f-9af8-ce4f39055196", "stara nazwa", 3, std::optional<int>(2), std::optional<int>(50)},
+                {"gone", "Znikły", 1, std::nullopt, std::nullopt}};
+    const auto d = db();
+    const auto q = make_preset_requests(&d, p, Language::English);
+    CHECK_EQ(q.size(), static_cast<std::size_t>(2));
+    CHECK(q[0].amount == 3 && q[0].quality == 2 && q[0].health == 50);
+    CHECK(q[0].item_name != "stara nazwa");
+    CHECK_EQ(q[1].item_name, std::string("Znikły"));
+    CHECK_EQ(make_preset_requests(nullptr, p, Language::English).size(), static_cast<std::size_t>(2));
+    GrantForm back_form;
+    back_form.amount = 3;
+    back_form.quality = 2;
+    back_form.health = 50;
+    const kt::PresetItem back = make_preset_item(*d.find("e0db7ff2-cde0-455f-9af8-ce4f39055196"), back_form, Language::English);
+    CHECK(back.amount == 3 && back.quality == 2 && back.health == 50 && back.id == p.items[0].id);
 }

@@ -505,3 +505,70 @@ kcdmp-companion-kt_vitals-2.1.0.zip: 5644b15cb38fb2c5aa8581afdfd51a9999c81cb6018
 - Recenzja: 0 Critical, 2 Important (podwójne utworzenie po wyjątku lub reentrancji, ukryte ustawienia
   jakości) i 8 Minor. Naprawione poza jednym: przycisk w MP celowo nie pyta o potwierdzenie.
 - Testy na atrapie kanału i mocku API Lua. **W grze nie uruchomione.**
+
+## 2026-12-22 — Funkcje gracza (partia 1-3 z planu Stage 2B)
+
+- Port z V1 `10_player.lua`; różnice: martwa postać nie jest leczona, akcje odczytują wynik.
+- Buff nieśmiertelności `44e1ccc9-...` potwierdzony w `buff.xml` (nietrwały); nakładany ponownie po wczytaniu.
+- Testy na atrapach. **W grze nie uruchomione.**
+
+## 2026-12-22 — Standalone Item Giver (`KCD2Trainer-V2-ItemGiver.exe`)
+
+- **Cel:** samodzielny program konsolowy dodający przedmioty do KCD2:MP bez wstrzykiwania DLL.
+- **Nowe pliki:** `src/tools/item_giver_main.cpp` (~300 linii), target CMake `KCD2TrainerV2ItemGiver`.
+- **Architektura:** reużycie `kt_v2_portable` (ItemRepository, ServerGrantAdapter,
+  MultiplayerItemGrantService, WinHttpClient, ItemSearchIndex) — zero duplikacji logiki.
+- **Naprawione pre-existing problemy w niezacommitowanym kodzie:**
+  - `src/net/json.cpp`: zniekształcone sekwencje ucieczki (`\\`, `\n`, `\u00`).
+  - `tests/native/test_item_grant_form.cpp`: GCC 16.2.0 aggregate init z `std::optional<int>`;
+    `ItemPreset`/`PresetItem` bez kwalifikatora `kt::`.
+  - `tests/native/test_mp_item_grant.cpp`: `GrantCapabilities{}` zamiast `int` w `validate_grant_request`.
+  - `tests/native/test_sp_item_grant.cpp`: tekst wyników przetłumaczony na PL (`Dodano` zamiast
+    `Added`); quality clamp w SP zamiast odrzucenia (3 granted, nie 2).
+- **Zależności exe:** `KERNEL32`, `WINHTTP`, `bcrypt`, UCRT API sets — zero MinGW runtime.
+- **Wyniki:** 369 testów natywnych, 0 awarii; `check_distribution: OK`.
+- **W grze/na serwerze nie uruchomione.**
+
+## 2026-12-22 — Naprawa dodawania przedmiotów (MP i SP) i ekran przedmiotów w stylu BSP
+
+- **Przyczyna:** wersja robocza uznawała każdą sesję za SP, więc w KCD:MP szła przez zablokowany `kt_out`
+  (5478 × `no_channel`). Szczegóły: `KNOWN_ISSUES.md`, „Regresja blokad MP”.
+- **Dodawanie w MP:** wrócił `kt_grant`; własny wątek i klient HTTP (nieodpowiadający status serwera
+  wstrzymywał dodawanie o sekundy); usunięte wyścigi przy anulowaniu i zmianie adresu companiona.
+- **Dodawanie w SP:** zliczanie przez `GetCountOfClass`, jak w `Scripts/Utils/ItemUtils.lua` gry (liczy
+  sztuki: `CheckMoneyAmount` porównuje je z kwotą), tabela ekwipunku jako zapas; seria przerywana, gdy
+  odmowa dotyczy całej sesji.
+- **Lua po przejściu SP → MP:** `PlayerStatePoller` też sprawdza sesję (znalezisko recenzji, Critical).
+- **Ekran przedmiotów:** D12. Ikony BC7 także z mipmapami: 3741 z 3755.
+- **Recenzja niezależna:** 1 Critical i 5 Low; druga runda bez nowych błędów, 3 Low sprzed zmian.
+  Zostają: brak bariery wyjątków na ścieżce Present, brak obsługi nieudanego startu wątku dodawania
+  (jest tylko w logu). Ostatnie poprawki (wyścigi w `mp_item_grant.cpp`) nie były recenzowane.
+- **Wyniki:** czysty build `build-final`, 379 testów natywnych, Lua 36 + 100 + 14 + 9,
+  `check_distribution: OK`. Kliknięcia w prawdziwym DLL (okno testowe D3D12, atrapa `kt_grant`): dodano 1 i 2
+  szt., odmowa pokazana. **W grze nie uruchomione.**
+- **Awarie gry z 22.12:** `bspkcd2.dll+0x16438d` (BSP). Ten sam rejon padał też bez V2.
+- **Uwaga:** okno testowe raz nadpisało prawdziwy `trainer.log` (`timeout` z MSYS2 gubi `KT_APPDATA`).
+
+SHA256:
+```
+KCD2Trainer-V2.exe: c6ec0b0ebc65283190bd6f4743745249149cceea464e86a07dde5443831446fc
+KCD2Trainer-V2.dll: a64497fbd77dbb736bd4799b7f09c7cf888f920a9faf97454db0735a9d5bef0c
+KCD2Trainer-V2-ItemGiver.exe: c175b0290ab24821f654588f9cd4ce2bcde51c1a220d2d494edd2e03675a63b7
+```
+
+## 2026-12-23 — Funkcje i okno według zrzutów BSP, ekwipunek w KCD:MP
+
+- **Zakres:** D13; stan w `PROJECT_STATE.md`, braki w `KNOWN_ISSUES.md`. Companion `kt_vitals` 2.2.0.
+- **Recenzja niezależna:** 0 Critical, 1 Important (klawisz menu, którym nie da się go otworzyć), 1 Minor
+  (wyładowanie bez wczytanej postaci zostawiało zmienione wartości gry). Oba naprawione testem najpierw,
+  poprawki sprawdzone ponownie.
+- **Wyniki:** czysty build `build-final`, 413 testów natywnych, Lua 52 + 100 + 14 + 9 + 50 + 57,
+  `check_distribution: OK`. Okno testowe D3D12: strony, zapis profilu, celownik, wyładowanie,
+  ekwipunek MP z atrapą companiona. **W grze nie uruchomione.**
+
+SHA256:
+```
+KCD2Trainer-V2.exe: 0c60d0feae08155815c601f1dd086fac4ccbbb4686ade5860b0fef8c9331c2c9
+KCD2Trainer-V2.dll: 1fe2fe3141c0e5eb146a5f74eacbb6fde5cec35e44cef4c527555c69124cc046
+KCD2Trainer-V2-ItemGiver.exe: a03117db6008b20a127b8b5c81f1fa04185b35a797dd545c21f0b656dc488ec4
+```

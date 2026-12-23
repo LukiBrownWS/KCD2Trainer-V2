@@ -3,6 +3,8 @@
 #include "test.hpp"
 
 #include <deque>
+#include <functional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,7 @@ public:
     net::HttpResponse get(const std::string& host, std::uint16_t port, const std::string& path,
                           const std::vector<net::HttpHeader>& headers, int) override {
         sent.push_back({"GET", host, path, "", port, headers});
+        if (on_get) std::exchange(on_get, nullptr)();
         return next(caps);
     }
     net::HttpResponse post(const std::string& host, std::uint16_t port, const std::string& path,
@@ -35,6 +38,7 @@ public:
     }
     std::vector<Sent> sent;
     std::deque<net::HttpResponse> caps, grants;
+    std::function<void()> on_get;  // runs once, while the request is "on the wire"
     std::size_t posts() const {
         std::size_t n = 0;
         for (const auto& s : sent) n += s.method == "POST";
@@ -101,30 +105,20 @@ TEST(grant_guid_and_request_validation) {
     CHECK(is_class_guid("A1B2C3D4-0000-4000-8000-00000000000F"));
     CHECK(!is_class_guid("sword"));
     CHECK(!is_class_guid("a1b2c3d4-0000-4000-8000-00000000000"));
-    GrantCapabilities caps;  // unknown yet: only the absolute limits apply
-    CHECK(validate_grant_request(req(1), caps).empty());
-    CHECK(!validate_grant_request(req(0), caps).empty());
-    CHECK(!validate_grant_request(req(5001), caps).empty());
+    CHECK(validate_grant_request(req(1)).empty());
+    CHECK(validate_grant_request(req(5000)).empty());
+    CHECK(!validate_grant_request(req(0)).empty());
+    CHECK(!validate_grant_request(req(5001)).empty());
+    CHECK(validate_grant_request(req(5001), 1000000).empty());
     ItemGrantRequest q = req();
     q.quality = 5;
-    CHECK(validate_grant_request(q, caps).find("quality") != std::string::npos);
+    CHECK(validate_grant_request(q).find("jakość") != std::string::npos);
     q = req();
     q.health = 101;
-    CHECK(validate_grant_request(q, caps).find("condition") != std::string::npos);
+    CHECK(validate_grant_request(q).find("stan") != std::string::npos);
     q = req();
     q.item_id = "not-a-guid";
-    CHECK(validate_grant_request(q, caps).find("GUID") != std::string::npos);
-    caps.known = true;
-    caps.enabled = true;
-    caps.max_amount = 50;
-    caps.quality = false;
-    CHECK(validate_grant_request(req(51), caps).find("50") != std::string::npos);
-    q = req();
-    q.quality = 2;
-    CHECK(validate_grant_request(q, caps).find("quality") != std::string::npos);
-    caps.enabled = false;
-    caps.message = "the server operator has not enabled item grants";
-    CHECK(validate_grant_request(req(), caps).find("not enabled") != std::string::npos);
+    CHECK(validate_grant_request(q).find("GUID") != std::string::npos);
 }
 
 TEST(grant_body_is_the_v1_protocol) {
@@ -153,13 +147,13 @@ TEST(grant_reply_interpretation) {
     CHECK(g.state == GrantState::GrantedUnconfirmed);
     g = interpret_grant_reply(ok(200, granted(r.request_id, 2, true, "ffffffff-ffff-4fff-8fff-ffffffffffff")), r);
     CHECK(!g.matches_definition);  // the server resolved a different class: flagged, not hidden
-    CHECK(describe_grant_result(g).find("different") != std::string::npos);
+    CHECK(describe_grant_result(g).find("inną niż wybrana") != std::string::npos);
     g = interpret_grant_reply(ok(200, granted("ffffffffffffffff", 2)), r);
     CHECK(g.state == GrantState::Unknown);  // a reply for another request is not this request's answer
     g = interpret_grant_reply(ok(403, R"({"v":1,"ok":false,"status":"refused","code":"not_admin","message":"only server admins may add items here"})"), r);
     CHECK(g.state == GrantState::Refused);
     CHECK_EQ(g.code, std::string("not_admin"));
-    CHECK(describe_grant_result(g).find("only server admins") != std::string::npos);
+    CHECK(describe_grant_result(g).find("tylko administratorzy") != std::string::npos);
     g = interpret_grant_reply(ok(403, R"({"v":1,"error":"not_linked"})"), r);
     CHECK(g.state == GrantState::Refused);
     CHECK_EQ(g.code, std::string("not_linked"));
@@ -212,7 +206,7 @@ TEST(grant_service_amount_validation_happens_before_sending) {
     Rig rig;
     rig.http.caps.push_back(ok(200, kCapsOn));
     rig.run(1);
-    CHECK(rig.svc.submit(req(51)).find("50") != std::string::npos);
+    CHECK(rig.svc.submit(req(5001)).find("5000") != std::string::npos);
     CHECK(rig.svc.submit(req(0)).find("1") != std::string::npos);
     ItemGrantRequest bad = req();
     bad.item_id = "sword";
@@ -221,21 +215,21 @@ TEST(grant_service_amount_validation_happens_before_sending) {
     CHECK_EQ(rig.http.posts(), static_cast<std::size_t>(0));
 }
 
-TEST(grant_service_rejects_duplicates_while_busy_and_too_fast) {
+TEST(grant_service_clicks_while_busy_are_queued_each_with_its_own_id) {
     Rig rig;
     rig.http.caps.push_back(ok(200, kCapsOn));
+    rig.run(1);
     rig.http.grants.push_back(ok(200, granted("00000000000000a1", 1)));
-    rig.run(1);
-    CHECK(rig.svc.submit(req()).empty());
-    CHECK(rig.svc.submit(req()).find("in progress") != std::string::npos);  // double click
-    rig.svc.tick(rig.now += 0.1);
-    CHECK(rig.svc.submit(req()).find("wait") != std::string::npos);  // right after completion
-    rig.now += 2.0;
-    rig.http.grants.clear();
     rig.http.grants.push_back(ok(200, granted("00000000000000a2", 1)));
+    rig.http.grants.push_back(ok(200, granted("00000000000000a3", 1)));
     CHECK(rig.svc.submit(req()).empty());
-    rig.run(1);
-    CHECK_EQ(rig.http.posts(), static_cast<std::size_t>(2));
+    CHECK(rig.svc.submit(req()).empty());
+    CHECK(rig.svc.submit_batch({req()}).empty());
+    CHECK_EQ(rig.svc.view().batch.total, 3);
+    rig.run(10);
+    CHECK_EQ(rig.http.posts(), static_cast<std::size_t>(3));
+    CHECK_EQ(rig.svc.view().batch.granted, 3);
+    CHECK(!rig.svc.view().busy);
 }
 
 TEST(grant_service_lost_reply_is_retried_with_the_same_request_id) {
@@ -271,7 +265,7 @@ TEST(grant_service_gives_up_honestly_after_max_attempts) {
     const auto v = rig.svc.view();
     CHECK(v.current.state == GrantState::Unknown);
     CHECK(!v.busy);
-    CHECK(describe_grant_result(v.current).find("check your inventory") != std::string::npos);
+    CHECK(describe_grant_result(v.current).find("sprawdź ekwipunek") != std::string::npos);
     CHECK_EQ(rig.http.posts(), static_cast<std::size_t>(kGrantMaxAttempts));
 }
 
@@ -309,7 +303,7 @@ TEST(grant_service_server_refusals_are_shown_with_the_reason) {
     CHECK(rig.svc.submit(req()).empty());
     rig.run(1);
     CHECK(rig.svc.view().current.state == GrantState::Refused);
-    CHECK(describe_grant_result(rig.svc.view().current).find("not in the world") != std::string::npos);
+    CHECK(describe_grant_result(rig.svc.view().current).find("nie ma teraz w świecie") != std::string::npos);
 }
 
 TEST(grant_service_unavailable_without_configuration) {
@@ -317,8 +311,8 @@ TEST(grant_service_unavailable_without_configuration) {
     MultiplayerItemGrantService no_port(http, classify_session(true, L"x.exe -KcdMp_connect h:1"), MpConfig{}, "01Z0ZABJPX",
                                         [] { return std::string("0000000000000001"); });
     CHECK(!no_port.view().available);
-    CHECK(no_port.view().unavailable_reason.find("companion_port") != std::string::npos);
-    CHECK(no_port.submit(req()).find("companion_port") != std::string::npos);
+    CHECK(no_port.view().unavailable_reason.find("port companiona") != std::string::npos);
+    CHECK(no_port.submit(req()).find("port companiona") != std::string::npos);
     MpConfig c;
     c.companion_port = 27880;
     MultiplayerItemGrantService no_code(http, classify_session(true, L"x.exe -KcdMp_connect h:1"), c, "",
@@ -331,25 +325,29 @@ TEST(grant_service_unavailable_without_configuration) {
     CHECK(http.sent.empty());
 }
 
-TEST(grant_service_capabilities_disabled_blocks_submit_with_the_operator_reason) {
+TEST(grant_service_the_server_decides_not_the_trainer) {
     Rig rig;
     rig.http.caps.push_back(ok(200, R"({"v":1,"grant":{"enabled":false,"code":"grant_disabled","message":"the server operator has not enabled item grants","max_amount":100}})"));
     rig.run(1);
-    CHECK(rig.svc.submit(req()).find("not enabled") != std::string::npos);
-    CHECK_EQ(rig.http.posts(), static_cast<std::size_t>(0));
+    rig.http.grants.push_back(ok(403, R"({"v":1,"ok":false,"status":"refused","code":"grant_disabled","message":"off","request_id":"00000000000000a1"})"));
+    CHECK(rig.svc.submit(req(200)).empty());
+    rig.run(2);
+    CHECK_EQ(rig.http.posts(), static_cast<std::size_t>(1));
+    CHECK(rig.svc.view().current.state == GrantState::Refused);
+    CHECK(describe_grant_result(rig.svc.view().current).find("operator serwera wyłączył") != std::string::npos);
 }
 
-TEST(grant_confirmation_text_names_item_amount_and_options) {
-    ItemGrantRequest r = req(3);
-    r.quality = 4;
-    r.health = 80;
-    const std::string t = grant_confirmation_text(r, "Henry");
-    CHECK(t.find("3") != std::string::npos);
-    CHECK(t.find("Hunting Sword") != std::string::npos);
-    CHECK(t.find(kSword) != std::string::npos);
-    CHECK(t.find("IV") != std::string::npos);
-    CHECK(t.find("80") != std::string::npos);
-    CHECK(t.find("Henry") != std::string::npos);
+TEST(grant_service_companion_address_can_change_while_running) {
+    Rig rig(MpConfig{});
+    CHECK(!rig.svc.view().available);
+    rig.run(1);
+    CHECK(rig.http.sent.empty());
+    rig.http.caps.push_back(ok(200, kCapsOn));
+    rig.svc.set_companion(Rig::config());
+    CHECK(rig.svc.view().available);
+    rig.run(1);
+    CHECK(rig.svc.view().caps.known);
+    CHECK(!rig.http.sent.empty());
 }
 
 TEST(grant_unconfirmed_and_give_error_are_not_called_added) {
@@ -361,8 +359,8 @@ TEST(grant_unconfirmed_and_give_error_are_not_called_added) {
                                    r);
     CHECK(g.state == GrantState::GrantedUnconfirmed);
     const std::string text = describe_grant_result(g);
-    CHECK(text.find("NOT confirmed") != std::string::npos);
-    CHECK(text.find("Added") == std::string::npos);
+    CHECK(text.find("NIE potwierdzono") != std::string::npos);
+    CHECK(text.find("Dodano") == std::string::npos);
     g = interpret_grant_reply(ok(500, R"({"v":1,"ok":false,"status":"unknown","code":"give_error","message":"the server's GivePlayerItem failed; check your inventory","request_id":"00000000000000a1"})"), r);
     CHECK(g.state == GrantState::Unknown);
     CHECK_EQ(g.code, std::string("give_error"));
@@ -434,8 +432,8 @@ TEST(grant_jasper_x5_end_to_end_with_fake_companion) {
     CHECK_EQ(v.current.after, 5LL);
     CHECK(v.current.server_unit_weight && *v.current.server_unit_weight == 0.55);
     const std::string text = describe_grant_result(v.current);
-    CHECK(text.find("Added 5x Jasper") != std::string::npos);
-    CHECK(text.find("(0 -> 5)") != std::string::npos);
+    CHECK(text.find("Dodano 5× Jasper") != std::string::npos);
+    CHECK(text.find("(0 → 5)") != std::string::npos);
     CHECK(text.find("2.75") != std::string::npos);  // 5 x 0.55 - a cross-check, not the confirmation
     const Sent& s = rig.http.sent.back();
     CHECK(s.body.find(R"("amount":5)") != std::string::npos);
@@ -451,7 +449,7 @@ TEST(grant_bodies_for_amounts_qualities_and_conditions) {
                 r.quality = q;
                 r.health = h;
                 r.request_id = "0123456789abcdef";
-                CHECK(validate_grant_request(r, GrantCapabilities{}).empty());
+                CHECK(validate_grant_request(r).empty());
                 net::JsonValue v;
                 std::string err;
                 CHECK(net::parse_json(build_grant_body(r), v, err));
@@ -473,7 +471,7 @@ TEST(grant_no_connection_is_not_delivered_and_timeout_is_unknown) {
     auto v = rig.svc.view();
     CHECK(v.current.state == GrantState::NotDelivered);
     CHECK_EQ(v.current.code, std::string("no_connection"));
-    CHECK(describe_grant_result(v.current).find("nothing was added") != std::string::npos);
+    CHECK(describe_grant_result(v.current).find("niczego nie dodano") != std::string::npos);
 
     Rig t;
     t.http.caps.push_back(ok(200, kCapsOn));
@@ -484,7 +482,7 @@ TEST(grant_no_connection_is_not_delivered_and_timeout_is_unknown) {
     v = t.svc.view();
     CHECK(v.current.state == GrantState::Unknown);
     CHECK_EQ(v.current.code, std::string("timeout"));
-    CHECK(describe_grant_result(v.current).find("timed out") != std::string::npos);
+    CHECK(describe_grant_result(v.current).find("przekroczono czas") != std::string::npos);
 }
 
 TEST(grant_link_expired_is_a_refusal_with_the_link_hint) {
@@ -527,19 +525,16 @@ TEST(grant_batch_runs_sequentially_with_a_report) {
     for (const auto& s : rig.http.sent)
         if (s.method == "POST") ids.push_back(s.body.substr(s.body.find("request_id") + 13, 16));
     CHECK(ids.size() == 3 && ids[0] != ids[1] && ids[1] != ids[2]);  // every grant its own request id
-    CHECK(describe_batch(v.batch).find("2 granted") != std::string::npos);
+    CHECK(describe_batch(v.batch).find("dodane 2") != std::string::npos);
 }
 
-TEST(grant_batch_limits_and_busy) {
+TEST(grant_batch_large_series_and_empty_selection) {
     Rig rig;
     rig.http.caps.push_back(ok(200, kCapsOn));
     rig.run(1);
-    std::vector<ItemGrantRequest> big(kGrantMaxBatch + 1, req(1));
-    CHECK(rig.svc.submit_batch(big).find(std::to_string(kGrantMaxBatch)) != std::string::npos);
-    CHECK(rig.svc.submit_batch({}).find("nothing") != std::string::npos);
-    rig.http.grants.push_back({false, 0, "", "timed out (12002)"});
-    CHECK(rig.svc.submit(req()).empty());
-    CHECK(rig.svc.submit_batch({req(1)}).find("in progress") != std::string::npos);
+    CHECK(rig.svc.submit_batch({}).find("nic nie zaznaczono") != std::string::npos);
+    CHECK(rig.svc.submit_batch(std::vector<ItemGrantRequest>(300, req(1))).empty());
+    CHECK_EQ(rig.svc.view().batch.total, 300);
 }
 
 TEST(grant_parameters_text_is_parameters_not_an_inventory_instance) {
@@ -620,7 +615,7 @@ TEST(grant_no_answer_is_never_presented_as_an_added_item) {
     for (const auto& c : cases) {
         const GrantResult g = interpret_grant_reply(c, r);
         CHECK(g.state != GrantState::Granted);
-        CHECK(describe_grant_result(g).find("Added") == std::string::npos);
+        CHECK(describe_grant_result(g).find("Dodano") == std::string::npos);
     }
     // and end to end: a request whose replies are all lost finishes as Unknown, never Granted
     Rig rig;
@@ -642,7 +637,7 @@ TEST(grant_confirmation_requires_exactly_the_ordered_increase) {
                     kSword + R"(","amount":5,"confirmed":true,"before":0,"after":6})"),
         r);
     CHECK(g.state == GrantState::GrantedUnconfirmed);
-    CHECK(describe_grant_result(g).find("Added") == std::string::npos);
+    CHECK(describe_grant_result(g).find("Dodano") == std::string::npos);
 }
 
 TEST(grant_repeat_last_follows_the_last_request_actually_sent_in_a_batch) {
@@ -673,7 +668,7 @@ TEST(grant_refusal_after_a_lost_reply_is_never_shown_as_nothing_added) {
         rig.run(300);
         const auto v = rig.svc.view();
         CHECK(v.current.state == GrantState::Unknown);
-        CHECK(describe_grant_result(v.current).find("check your inventory") != std::string::npos);
+        CHECK(describe_grant_result(v.current).find("sprawdź ekwipunek") != std::string::npos);
     }
     // but a refusal the server REPLAYS for this request id is its real outcome
     Rig rig;
@@ -726,7 +721,7 @@ TEST(grant_batch_can_be_cancelled_and_stops_on_session_wide_failures) {
         CHECK(!r2.svc.view().busy);
         CHECK_EQ(r2.svc.view().batch.not_sent, 2);
         CHECK_EQ(r2.http.posts(), static_cast<std::size_t>(1));
-        CHECK(describe_batch(r2.svc.view().batch).find("2 not sent") != std::string::npos);
+        CHECK(describe_batch(r2.svc.view().batch).find("niewysłane 2") != std::string::npos);
     }
     Rig down;
     down.http.caps.push_back(ok(200, kCapsOn));
@@ -763,8 +758,8 @@ TEST(grant_cancel_covers_an_item_waiting_on_the_quota) {
     rig.run(3);
     CHECK(rig.svc.view().busy);
     const std::string waiting = describe_grant_result(rig.svc.view().current);
-    CHECK(waiting.find("per-minute limit") != std::string::npos);
-    CHECK(waiting.find("attempt 0") == std::string::npos);
+    CHECK(waiting.find("limit serwera na minutę") != std::string::npos);
+    CHECK(waiting.find("próba 0") == std::string::npos);
     const std::size_t posts = rig.http.posts();
     rig.svc.cancel_remaining();
     rig.run(100);
@@ -773,4 +768,50 @@ TEST(grant_cancel_covers_an_item_waiting_on_the_quota) {
     CHECK_EQ(v.batch.not_sent, 1);
     CHECK_EQ(v.batch.granted, 1);
     CHECK_EQ(rig.http.posts(), posts);
+}
+
+// The click on "cancel" can land between the server's answer and the moment it is recorded. The clock is
+// read exactly there, so it stands in for the UI thread.
+TEST(grant_cancel_while_an_answer_is_being_recorded_does_not_hide_an_added_item) {
+    FakeCompanion http;
+    http.caps = {ok(200, kCapsOn)};
+    const std::string quota = R"({"v":1,"ok":false,"status":"refused","code":"quota","message":"limit"})";
+    http.grants = {ok(429, quota), ok(200, granted("0000000000000001", 1))};
+    double now = 100;
+    int ids = 0;
+    bool cancel = false;
+    MultiplayerItemGrantService* self = nullptr;
+    MultiplayerItemGrantService svc(http, classify_session(true, L"KingdomCome.exe -KcdMp_connect 10.0.0.1:7777"), Rig::config(),
+                                    "01Z0ZABJPX", [&ids] { return "000000000000000" + std::to_string(++ids); }, nullptr,
+                                    [&] {
+                                        if (cancel) self->cancel_remaining();
+                                        return now;
+                                    });
+    self = &svc;
+    CHECK(svc.submit_batch({req(1), req(1)}).empty());
+    svc.tick(now += 1);
+    CHECK(svc.view().current.state == GrantState::Retrying);
+    cancel = true;
+    for (int i = 0; i < 300 && svc.view().busy; ++i) svc.tick(now += 1);
+    const auto v = svc.view();
+    CHECK(!v.busy);
+    CHECK(v.current.state == GrantState::Granted);
+    CHECK_EQ(v.batch.granted, 1);
+    CHECK_EQ(v.batch.not_sent, 1);
+    CHECK_EQ(v.history.size(), std::size_t(1));  // recorded once, as what it was
+}
+
+TEST(grant_rules_of_the_previous_companion_are_dropped_when_the_address_changes_meanwhile) {
+    Rig rig;
+    rig.http.caps = {ok(200, kCapsOn), ok(404, "{}")};
+    rig.http.on_get = [&rig] {
+        MpConfig other = Rig::config();
+        other.companion_port = 27999;
+        rig.svc.set_companion(other);
+    };
+    rig.svc.tick(rig.now += 1);
+    CHECK(!rig.svc.view().caps.known);
+    rig.svc.tick(rig.now += 1);  // asked again at once, at the new address
+    CHECK_EQ(rig.http.sent.back().port, 27999u);
+    CHECK(!rig.svc.view().caps_error.empty());
 }

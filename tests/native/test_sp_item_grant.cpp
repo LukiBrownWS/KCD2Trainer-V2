@@ -17,26 +17,30 @@ const char* kJasper = "e0db7ff2-cde0-455f-9af8-ce4f39055196";
 struct FakeGame final : IScriptChannel {
     std::string out;
     long long have = 2;
-    int creates = 0, give = 5;
+    int creates = 0, give = 5, lua_calls = 0;
+    bool unreadable = false;  // the inventory cannot be counted
     int show_after_counts = 0;  // counts that still see the old amount (deferred add)
     std::string flag = "ok";
-    bool ready = true, player = true, dies = false;
+    bool ready = true, player = true, dies = false, each_create_adds = false;
     std::string last_create;
     std::function<void()> on_create;
     bool ensure_out_cvar() override { return ready; }
     bool exec_lua(const std::string& c, const char*) override {
+        ++lua_calls;
         if (c == "System.SetCVar('kt_out', 'ready')") return out = "ready", true;
         if (!player) return out = "no_player", true;
+        if (unreadable) return out = "count_failed", true;
         if (c.find("CreateItem") != std::string::npos) {
             ++creates;
             last_create = c;
             if (on_create) on_create();
             if (dies) return out = "started," + std::to_string(have), false;
             out = "created," + std::to_string(have) + "," + flag;
+            if (each_create_adds) have += give;
             return true;
         }
         if (show_after_counts-- > 0) return out = "count," + std::to_string(have), true;
-        out = "count," + std::to_string(have + (creates ? give : 0));
+        out = "count," + std::to_string(have + (each_create_adds ? 0 : creates ? give : 0));
         return true;
     }
     std::string read_out() override { return out; }
@@ -65,6 +69,27 @@ ItemGrantRequest jasper(int amount = 5) {
 }
 }  // namespace
 
+// KCD:MP: only the server adds items (DECISIONS.md D7, D9).
+TEST(sp_grant_runs_no_lua_in_a_multiplayer_session) {
+    Rig mp;
+    mp.sp = false;
+    CHECK(mp.svc.submit(jasper()).empty());
+    mp.run(1);
+    CHECK_EQ(mp.svc.view().current.code, std::string("not_single_player"));
+    CHECK_EQ(mp.game.lua_calls, 0);
+    Rig unreadable;  // no item can be added without counting: one refusal, not one per item
+    unreadable.game.unreadable = true;
+    CHECK(unreadable.svc.submit_batch({jasper(), jasper(), jasper()}).empty());
+    unreadable.run(2);
+    CHECK_EQ(unreadable.svc.view().batch.refused, 1);
+    CHECK_EQ(unreadable.svc.view().batch.not_sent, 2);
+    Rig late;  // the session turns out to be KCD:MP after the create
+    late.game.on_create = [&late] { late.sp = false; };
+    CHECK(late.svc.submit(jasper()).empty());
+    late.run(1);
+    CHECK(late.svc.view().current.state == GrantState::Unknown);
+}
+
 TEST(sp_grant_adds_and_confirms_by_the_inventory_count) {
     Rig rig;
     CHECK(rig.svc.submit(jasper()).empty());
@@ -78,7 +103,7 @@ TEST(sp_grant_adds_and_confirms_by_the_inventory_count) {
     CHECK_EQ(rig.game.creates, 1);
     CHECK(rig.game.last_create.find("CreateItem(id, 1.000000, 5)") != std::string::npos);
     const std::string t = describe_grant_result(v.current);
-    CHECK(t.find("Added 5x Jaspis") != std::string::npos);
+    CHECK(t.find("Dodano 5") != std::string::npos);
     CHECK(t.find("server") == std::string::npos);
     CHECK(rig.logs.size() == 2 && rig.logs[0].find("creating") != std::string::npos &&
           rig.logs[1].find("granted") != std::string::npos);
@@ -88,10 +113,36 @@ TEST(sp_grant_waits_for_a_late_item_but_never_creates_twice) {
     Rig rig;
     rig.game.show_after_counts = 5;
     CHECK(rig.svc.submit(jasper()).empty());
-    CHECK(!rig.svc.submit(jasper()).empty());  // double click
     rig.run(5);
     CHECK(rig.svc.view().current.state == GrantState::Granted);
     CHECK_EQ(rig.game.creates, 1);
+}
+
+TEST(sp_grant_clicks_while_busy_are_queued_not_refused) {
+    Rig rig;
+    CHECK(rig.svc.submit(jasper()).empty());
+    CHECK(rig.svc.submit(jasper()).empty());
+    CHECK(rig.svc.submit_batch({jasper(), jasper()}).empty());
+    CHECK_EQ(rig.svc.view().batch.total, 4);
+    rig.game.each_create_adds = true;
+    rig.run(5);
+    CHECK_EQ(rig.game.creates, 4);
+    CHECK_EQ(rig.svc.view().batch.granted, 4);
+    CHECK_EQ(rig.svc.view().history.size(), std::size_t(4));
+    CHECK(rig.svc.submit(jasper()).empty());  // idle again: a new count starts
+    CHECK_EQ(rig.svc.view().batch.total, 1);
+}
+
+TEST(sp_grant_large_batches_and_amounts_are_accepted) {
+    Rig rig;
+    rig.game.each_create_adds = true;
+    CHECK(rig.svc.submit_batch(std::vector<ItemGrantRequest>(300, jasper())).empty());
+    rig.run(60);
+    CHECK_EQ(rig.svc.view().batch.granted, 300);
+    rig.game.give = 20000;
+    CHECK(rig.svc.submit(jasper(20000)).empty());  // the server's 5000 per call is not a Single Player limit
+    rig.run(2);
+    CHECK(rig.svc.view().current.state == GrantState::Granted);
 }
 
 TEST(sp_grant_no_false_success) {
@@ -118,7 +169,7 @@ TEST(sp_grant_no_false_success) {
     CHECK_EQ(dies.game.creates, 1);
 }
 
-TEST(sp_grant_refuses_without_channel_player_or_in_multiplayer) {
+TEST(sp_grant_refuses_without_channel_or_player) {
     Rig a;
     a.game.ready = false;
     CHECK(a.svc.submit(jasper()).empty());
@@ -128,17 +179,33 @@ TEST(sp_grant_refuses_without_channel_player_or_in_multiplayer) {
     b.game.player = false;
     CHECK(b.svc.submit(jasper()).empty());
     b.run(1);
-    // the ready probe is answered, the create chunk reports no player
     CHECK_EQ(b.svc.view().current.code, std::string("no_player"));
-    Rig c;
-    c.sp = false;
-    CHECK(c.svc.submit(jasper()).empty());
-    c.run(1);
-    CHECK_EQ(c.svc.view().current.code, std::string("not_single_player"));
-    CHECK_EQ(a.game.creates + b.game.creates + c.game.creates, 0);
+    CHECK_EQ(a.game.creates + b.game.creates, 0);
     Rig d;
     d.svc.set_unavailable("hook failed");
     CHECK_EQ(d.svc.submit(jasper()), std::string("hook failed"));
+}
+
+// Real log of 2026-12-22: 5478 queued items were each refused with the same no_channel.
+TEST(sp_grant_series_stops_when_the_refusal_concerns_every_item) {
+    const auto stops = [](Rig& rig, const char* code) {
+        CHECK(rig.svc.submit_batch(std::vector<ItemGrantRequest>(300, jasper())).empty());
+        rig.run(2);
+        const auto v = rig.svc.view();
+        CHECK_EQ(v.current.code, std::string(code));
+        CHECK_EQ(v.batch.refused, 1);
+        CHECK_EQ(v.batch.not_sent, 299);
+        CHECK_EQ(v.history.size(), std::size_t(1));
+        CHECK(!v.busy);
+        CHECK_EQ(rig.game.creates, 0);
+    };
+    Rig channel, player, mp;
+    channel.game.ready = false;
+    stops(channel, "no_channel");
+    player.game.player = false;
+    stops(player, "no_player");
+    mp.sp = false;
+    stops(mp, "not_single_player");
 }
 
 TEST(sp_grant_never_creates_twice_on_an_exception_or_reentry) {
@@ -163,29 +230,18 @@ TEST(sp_grant_never_creates_twice_on_an_exception_or_reentry) {
     CHECK(nested.svc.view().current.state == GrantState::Granted);
 }
 
-TEST(sp_grant_stops_running_lua_when_the_session_turns_multiplayer) {
-    Rig rig;
-    rig.game.on_create = [&rig] { rig.sp = false; };
-    CHECK(rig.svc.submit(jasper()).empty());
-    rig.run(1);
-    CHECK(rig.svc.view().current.state == GrantState::Unknown);
-}
-
 TEST(sp_grant_validation_batch_cancel_and_expiry) {
     Rig rig;
     ItemGrantRequest q = jasper();
-    q.quest = true;
-    CHECK(rig.svc.submit(q).find("quest") != std::string::npos);
-    q = jasper();
-    q.quality = 3;  // max_quality defaults to 1
-    CHECK(rig.svc.submit(q).find("quality") != std::string::npos);
+    q.quality = 3;  // max_quality defaults to 1 → SP clamps to 1, submit succeeds
+    CHECK(rig.svc.submit(q).empty());
     CHECK(!rig.svc.submit(jasper(0)).empty());
     ItemGrantRequest bad = jasper();
     bad.item_id = "x') os.exit() --";
     CHECK(!rig.svc.submit(bad).empty());
     CHECK(rig.svc.submit_batch({jasper(), bad, jasper()}).empty());
     rig.run(10);
-    CHECK_EQ(rig.svc.view().batch.granted, 2);
+    CHECK_EQ(rig.svc.view().batch.granted, 3);
     CHECK_EQ(rig.svc.view().batch.refused, 1);
 
     Rig paused;  // clicked, then the game did not run for a minute

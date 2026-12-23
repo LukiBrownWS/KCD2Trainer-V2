@@ -1,5 +1,10 @@
 # Changelog — kt_vitals / kt_grant
 
+## kt_vitals 2.2.0 (2026-12-22)
+
+- `GET /kt/v1/inventory`: ekwipunek połączonego gracza z `GetPlayerInventory`, tylko do odczytu.
+  Starszy companion odpowiada 404, a trener pokazuje wtedy, że potrzebna jest wersja 2.2.0.
+
 ## kt_vitals 2.1.0 + kt_grant 1.1.0 (2026-12-22)
 
 - `kt_settings.lua`: osobny plik konfiguracji operatora, czytany na nowo przy `/reload`

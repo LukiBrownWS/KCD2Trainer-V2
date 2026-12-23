@@ -368,3 +368,46 @@ Patrz `WORKLOG.md`, wpis „2026-12-22 — Stage 2B MP”. Hashe wpisuje się po
 
 Przycisk „ADD TO INVENTORY” w Item Browser; szczegóły: D11, `KNOWN_ISSUES.md`. W KCD:MP nadal tylko
 przez `kt_grant` operatora.
+
+## Funkcje gracza (Single Player) — zaimplementowane, NIE potwierdzone w grze (2026-12-22)
+
+God mode, nieskończona stamina, brak głodu, zmęczenia i upojenia, leczenie, uzupełnienie potrzeb:
+`engine/player_features.*`, okno „Player”. W KCD:MP nieaktywne (tam wartości prowadzi serwer).
+
+## Standalone Item Giver (KCD:MP) — `KCD2Trainer-V2-ItemGiver.exe` (2026-12-22)
+
+Samodzielny program konsolowy do dodawania przedmiotów przez API KCD:MP — bez wstrzykiwania DLL,
+bez overlay'u, bez D3D12. Wymaga: uruchomionego serwera KCD:MP z zainstalowanym `kt_grant`,
+katalogu gry (Tables.pak), kodu `/kt_link`.
+
+**Użycie:** `KCD2Trainer-V2-ItemGiver.exe --game-dir “C:\...\KCD2” --server host:port --companion-port 5580 --link-code ABCDE12345`
+
+**Komendy:** `search <tekst>`, `list`, `info <id>`, `give <id> [ilość] [jakość] [stan]`, `caps`,
+`link <kod>`, `help`, `quit`.
+
+**Zależności:** wyłącznie systemowe DLL (`KERNEL32`, `WINHTTP`, `bcrypt`, UCRT API sets) — zero
+zależności MinGW runtime. Linkuje się ze wspólną biblioteką `kt_v2_portable`.
+
+**Status:** zbudowany, testy przechodzą, `check_distribution` OK. **NIE przetestowany na
+prawdziwym serwerze KCD:MP z graczem.**
+
+## Ekran przedmiotów w stylu BSP + naprawa MP — zaimplementowane, NIE potwierdzone w grze (2026-12-22)
+
+- **Ekwipunek → Przedmioty:** siatka ikon albo lista, grupy, „Przedmioty z zadań”, „Więcej filtrów”,
+  karta przedmiotu (ikona, nazwa, cena w groszach, waga, opis), dymek po dodaniu. Szczegóły: D12.
+- **Sprawdzone w oknie testowym D3D12** (prawdziwy DLL i pliki gry): ikony, karta, wyszukiwanie, grupy,
+  lista, zakładki w trybie SP i MP, otwieranie i zamykanie menu.
+- **KCD:MP:** Postać i Świat są nieaktywne z podanym powodem. Przedmioty wymagają `kt_grant` na serwerze.
+- **Do sprawdzenia w grze:** dodawanie przedmiotów i funkcje postaci w Single Player.
+
+## Okno i funkcje według BSP — zaimplementowane, NIE potwierdzone w grze (2026-12-23)
+
+- **Single Player:** obrażenia (ignorowanie trafień, mnożniki, jeden cios, upadki), przetrwanie i leczenie
+  dolegliwości, mycie, naprawa, tempo potrzeb, doświadczenie, zdolności, rzemiosło, ESP postaci i łupów,
+  zioła z daleka, celownik.
+- **Oba tryby:** nowe okno, wyszukiwarka, ulubione, klawisze, szybki pasek, motyw, skala, profile, wyładowanie.
+- **KCD:MP:** „Mój ekwipunek” (`kt_vitals` 2.2.0) i lista funkcji z powodami. Funkcje postaci i ESP są
+  tam niedostępne (D7).
+- **Sprawdzone:** testy natywne i Lua na atrapach; w oknie testowym D3D12 strony okna, zapis profilu,
+  celownik, wyładowanie, ekwipunek MP z atrapą companiona.
+- **Do sprawdzenia w grze:** wszystkie funkcje Single Player, ESP, klawisze i szybki pasek.

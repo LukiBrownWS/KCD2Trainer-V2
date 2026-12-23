@@ -19,9 +19,11 @@ enum class ItemSourceFilter { All, BaseGame, ServerMods };
 struct ItemQuery {
     std::string text;  // every whitespace-separated word must occur (any order) in the record's names/id
     std::uint32_t families = kAllFamilies;
+    int category = -1;               // one ItemCategory, -1 = every one
     bool include_dev = false;        // item__test.xml / item__autotests.xml
     bool include_npc_tools = false;  // NPCTool records (not player items)
     bool quest_only = false;
+    bool hide_quest = false;         // quest_only wins
     ItemSourceFilter source = ItemSourceFilter::All;
     ItemSort sort = ItemSort::Name;
     Language language = Language::English;  // for sorting by name

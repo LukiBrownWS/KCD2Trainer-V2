@@ -26,11 +26,13 @@ enum class ItemCategory : std::uint8_t {
 };
 
 // The browser's top-level filter groups.
-enum class ItemFamily : std::uint8_t { Weapons, Armor, Clothing, Food, Potions, Materials, Documents, Other, Count };
+enum class ItemFamily : std::uint8_t { Weapons, Armor, Clothing, Food, Potions, Materials, Usable, Documents, Other, Count };
 
 ItemFamily family_of(ItemCategory c);
 const char* to_string(ItemCategory c);
 const char* to_string(ItemFamily f);
+const char* label_pl(ItemCategory c);  // UI names
+const char* label_pl(ItemFamily f);
 
 struct ItemRecord {
     std::string id;             // GUID-like Id attribute

@@ -1,0 +1,115 @@
+-- Runs the exact Lua of the damage, survival, progress and crafting features against a MOCKED game API (not the game).
+local dir = arg[1]
+local fails, n = 0, 0
+local function check(c, w) n = n + 1 if not c then fails = fails + 1 print("  FAIL " .. w) end end
+local cv, st, near, buffs, removed, xp
+local function guid_map() return setmetatable({}, { __index = function() return 0 end }) end
+local function actor(id, health, over)
+  local a = { id = id, h = health, actor = {} }
+  a.soul = { GetState = function() return a.h end, DealDamage = function(_, stamina, dmg) a.h = math.max(0, a.h - dmg) a.dealt = (a.dealt or 0) + dmg end }
+  for k, v in pairs(over or {}) do a[k] = v end
+  return a
+end
+local function world()
+  cv = { kt_out = "", wh_rpg_UnlockAll = 0, wh_pl_BlacksmithPerfectStroke = 0, wh_pl_BlacksmithWorkpieceCannotBreak = 0,
+    wh_pl_BlacksmithDisableHeatLoss = 0, wh_pl_BlacksmithQualityLossMultiplier = 1, wh_pl_SharpeningEffDecMult = 1.5, wh_pl_SharpeningEffIncMult = 0.4 }
+  st = { health = 80, stamina = 50, hunger = 60, exhaust = 70, alcoholism = 50 }
+  near, buffs, removed, KT2F, KT2Q = {}, guid_map(), guid_map(), nil, nil
+  xp = { weapon_sword = { 5, 0.10 }, strength = { 7, 0.50 } }
+  local function level(_, k) return xp[k] and xp[k][1] end
+  local function progress(_, k) return xp[k] and xp[k][2] end
+  local function add(_, k, v) xp[k][2] = xp[k][2] + v / 200 if xp[k][2] >= 1 then xp[k] = { xp[k][1] + 1, xp[k][2] - 1 } end end
+  local soul = { GetState = function(_, k) return st[k] end, SetState = function(_, k, v) st[k] = v end, HealBleeding = function() end,
+    GetDerivedStat = function() return 150 end,
+    AddBuff = function(_, g) buffs[g] = buffs[g] + 1 end, RemoveAllBuffsByGuid = function(_, g) buffs[g] = 0 removed[g] = removed[g] + 1 end,
+    GetSkillLevel = level, GetStatLevel = level, GetSkillProgress = progress, GetStatProgress = progress, AddSkillXP = add, AddStatXP = add }
+  player = { id = "me", soul = soul, player = {}, GetWorldPos = function() return { x = 0, y = 0, z = 0 } end,
+    actor = { GetMaxHealth = function() return 100 end, WashDirtAndBlood = function() end, WashItems = function() end } }
+  System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v elseif cv[k] then cv[k] = tonumber(v) end end,
+    GetCVar = function(k) return cv[k] end, GetEntitiesInSphere = function() return near end }
+end
+local function run(name, at)
+  local f = assert(io.open(dir .. "/sp_" .. name .. ".lua", "rb")) local code = f:read("a") f:close()
+  if at then code = code:gsub("local now = 77%.0000", "local now = " .. at) end
+  cv.kt_out = "" assert(load(code, name))() return cv.kt_out
+end
+local ok = "ok;|"
+
+world() -- damage taken: half of a hit comes back, a pause does not count as a hit
+check(run("damage.taken", 10) == ok, "damage.taken: " .. cv.kt_out)
+st.health = 40 run("damage.taken", 10.05) check(st.health == 60, "half refunded: " .. st.health)
+st.health = 20 run("damage.taken", 20) check(st.health == 20, "after a pause nothing is refunded")
+st.health = 0 run("damage.taken", 20.05) check(st.health == 0, "the dead stay dead")
+world() run("damage.ignore_hits", 1) st.health = 30 run("damage.ignore_hits", 1.05) check(st.health == 80, "ignored hit")
+
+world() -- the game's own values come back even in the main menu, where there is no character
+run("crafting.easy_smithing", 5) check(cv.wh_pl_BlacksmithPerfectStroke == 1, "smithing on")
+player = nil
+check(run("crafting.easy_smithing.off", 6) == "no_player;|", "off without a character: " .. cv.kt_out)
+check(cv.wh_pl_BlacksmithPerfectStroke == 0 and cv.wh_pl_BlacksmithQualityLossMultiplier == 1, "values are back")
+
+world() -- damage dealt x2, one-hit kill; dog, horse and the player are left alone
+near = { actor("npc", 100), actor("dog", 100, { dog = {} }), actor("me", 100), { id = "rock" }, actor("horse", 50, { horse = {} }) }
+check(run("damage.multiplier", 1) == ok, "multiplier: " .. cv.kt_out)
+near[1].h, near[2].h, near[3].h = 70, 70, 70 run("damage.multiplier", 1.05)
+check(near[1].h == 40 and near[2].h == 70 and near[3].h == 70, "doubled: " .. near[1].h)
+run("damage.multiplier", 1.1) check(near[1].h == 40, "our own damage is not multiplied again")
+run("damage.one_hit_kill", 2) near[1].h = 39 run("damage.one_hit_kill", 2.05) check(near[1].h == 0, "one hit kills")
+near[4] = actor("bad", 100) near[4].soul.DealDamage = function() error("x") end
+run("damage.one_hit_kill", 2.1) near[4].h = 90
+check(run("damage.one_hit_kill", 2.15) == "ok;|damage.one_hit_kill|", "a refused DealDamage is an error: " .. cv.kt_out)
+
+world() -- needs at half speed
+run("player.needs_rate", 1) st.hunger, st.exhaust = 50, 80 run("player.needs_rate", 2)
+check(st.hunger == 55 and st.exhaust == 80, "half the hunger, sleeping still restores: " .. st.hunger)
+
+world() -- experience x2, whatever unit progress is in; no feedback from what was added
+check(run("progress.skill_xp", 1) == ok, "xp: " .. cv.kt_out)
+xp.weapon_sword[2] = 0.15 run("progress.skill_xp", 2)
+check(math.abs(xp.weapon_sword[2] - 0.20) < 1e-6 and xp.strength[2] == 0.50, "doubled experience: " .. xp.weapon_sword[2])
+run("progress.skill_xp", 3) check(math.abs(xp.weapon_sword[2] - 0.20) < 1e-6, "added experience is not doubled again")
+player.soul.GetSkillLevel, player.soul.GetStatLevel = nil, nil
+check(run("progress.skill_xp", 4) == "ok;|progress.skill_xp|", "missing API is an error")
+
+world() -- console variables: set, kept, put back
+for _, id in ipairs({ "progress.unlock_abilities", "crafting.easy_smithing", "crafting.safe_sharpening", "crafting.sharpening_speed" }) do
+  check(run(id, 1) == ok, id .. ": " .. cv.kt_out)
+end
+check(cv.wh_rpg_UnlockAll == 1 and cv.wh_pl_BlacksmithPerfectStroke == 1 and cv.wh_pl_BlacksmithQualityLossMultiplier == 0, "set")
+check(cv.wh_pl_SharpeningEffDecMult == 0 and math.abs(cv.wh_pl_SharpeningEffIncMult - 1.2) < 1e-6, "sharpening x3")
+run("crafting.sharpening_speed", 3) check(math.abs(cv.wh_pl_SharpeningEffIncMult - 1.2) < 1e-6, "not multiplied again")
+for _, id in ipairs({ "progress.unlock_abilities", "crafting.easy_smithing", "crafting.safe_sharpening", "crafting.sharpening_speed" }) do
+  check(run(id .. ".off", 5) == ok, id .. " off: " .. cv.kt_out)
+end
+check(cv.wh_rpg_UnlockAll == 0 and cv.wh_pl_BlacksmithQualityLossMultiplier == 1 and cv.wh_pl_SharpeningEffDecMult == 1.5
+  and math.abs(cv.wh_pl_SharpeningEffIncMult - 0.4) < 1e-6, "originals are back")
+System.SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end
+check(run("progress.unlock_abilities", 9) == "ok;|progress.unlock_abilities|", "a protected variable is an error")
+
+world() -- effects
+local fall = "4bc0b081-a57e-4e6e-8297-6d9db58b39b2"
+run("player.no_fall_damage", 1) run("player.no_fall_damage", 4) check(buffs[fall] == 1, "one fall buff")
+run("player.no_fall_damage.off", 5) check(buffs[fall] == 0, "fall buff gone")
+run("player.immune_ailments", 6) check(removed["0c903899-fcc9-4cf2-9ee3-1130ac08b0fc"] > 0 and removed["690ed604-ebe9-448a-b87c-b9d1df82a527"] == 0, "ailments, not drunkenness")
+for _, id in ipairs({ "wash", "stop_bleeding", "heal_injuries", "cure_poison", "sober_up", "cure_alcoholism", "remove_overeating", "cure_plague", "cure_all" }) do
+  check(run(id):sub(1, 5) == "sent;", id .. ": " .. cv.kt_out)
+end
+check(st.alcoholism == 0, "alcoholism") player.soul.RemoveAllBuffsByGuid = nil
+check(run("cure_plague"):sub(1, 5) == "fail;", "refused cure: " .. cv.kt_out)
+
+world() -- repair keeps the quality, skips what is not in the table, deletes only after the new item is there
+local A, B = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"
+local items, nextid, refuse = {}, 10, false
+local function put(class, health, amount) items[nextid] = { id = nextid, class = class, health = health, amount = amount or 1 } nextid = nextid + 1 end
+put(A:upper(), 0.35) put(A, 0.6) put(B, 0.2) put("cccccccc-0000-4000-8000-000000000003", 0.1)
+ItemManager = { GetItem = function(h) return items[h] end }
+player.inventory = { GetInventoryTable = function() local t = {} for k in pairs(items) do t[#t + 1] = k end return t end,
+  GetCountOfClass = function(_, c) local k = 0 for _, i in pairs(items) do if i.class:lower() == c:lower() then k = k + i.amount end end return k end,
+  CreateItem = function(_, c, h, m) if not refuse then put(c, h, m) end end, DeleteItem = function(_, id) items[id] = nil end }
+check(run("repair_table") == "loaded" and KT2Q[A] == 4 and KT2Q[B] == 1, "table: " .. cv.kt_out)
+refuse = true check(run("repair_all"):sub(1, 5) == "fail;" and items[10] and items[12], "nothing is lost when the game refuses: " .. cv.kt_out)
+refuse = false check(run("repair_all"):sub(1, 5) == "done;", "repair: " .. cv.kt_out)
+local h = {} for _, i in pairs(items) do h[#h + 1] = i.class:sub(1, 1):lower() .. string.format("%.2f", i.health) end table.sort(h)
+check(table.concat(h, " ") == "a0.60 a0.60 b1.00 c0.10", "after the repair: " .. table.concat(h, " "))
+check(run("repair_all"):find("nic nie wymaga", 1, true), "second repair: " .. cv.kt_out)
+print(string.format("%d checks, %d failures", n, fails)) os.exit(fails == 0 and 0 or 1)

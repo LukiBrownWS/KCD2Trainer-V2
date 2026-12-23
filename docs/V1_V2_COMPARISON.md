@@ -82,3 +82,12 @@ odnosi sukces. Pełna lista prób i ich wyników: `KNOWN_ISSUES.md`.
 | MP | kopiowanie `/give` do schowka (usunięte jako mylące) + opcjonalny `kt_items` `/kt_give` (admin) | `kt_grant` (companion serwera): `POST /kt/v1/grant` → `GivePlayerItem`, polityka operatora (admins/everyone), idempotentny `request_id`, potwierdzenie z `GetPlayerInventory` |
 | Wynik | `GrantStatus` z ręcznym potwierdzeniem przy braku odpowiedzi | `GrantState`: Granted/GrantedUnconfirmed/Refused/Unknown, zawsze z powodem; ponowienia tym samym `request_id` |
 | Przeniesiono koncepcję | „brak odpowiedzi ≠ porażka” (`AwaitingConfirmation`) | `Unknown` + automatyczne bezpieczne ponowienia zamiast ręcznego potwierdzania |
+
+## ESP i funkcje gracza (2026-12-23)
+
+| | V1 | V2 |
+|---|---|---|
+| Rzutowanie | `overlay/projection.hpp` | ten sam wzór w `render/projection.hpp` |
+| Rodzaje obiektów | `entity_kind` w Lua | rozszerzone: drapieżniki, skrzynie, ciała, zioła, drzwi, zamki |
+| Odczyt | cała lista w jednej odpowiedzi | części, znacznik końca, krótsze porcje po uciętej odpowiedzi |
+| Wyłączenie funkcji | `disable` przywraca wartość raz | przywracanie ponawiane, do 20 prób |

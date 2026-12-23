@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <utility>
 
 namespace kt::items {
 namespace {
@@ -68,7 +69,44 @@ void add_optional(std::vector<DetailRow>& rows, const ItemRecord& r, const char*
     add(rows, label, kNoData, false);
 }
 
+// The rows are built in English; the Polish UI gets its own labels and notes.
+void translate(std::vector<DetailRow>& rows) {
+    static const std::pair<const char*, const char*> kLabels[] = {
+        {"Name", "Nazwa"}, {"Internal name", "Nazwa wewnętrzna"}, {"ID", "Item ID"}, {"Category", "Kategoria"},
+        {"Record kind", "Rodzaj rekordu"}, {"Type", "Typ"}, {"Source", "Źródło"}, {"Overrides", "Zastępuje"},
+        {"Note", "Uwaga"}, {"Quest item", "Przedmiot z zadania"}, {"Price", "Cena"}, {"Weight", "Waga"},
+        {"Max quality", "Najwyższa jakość"}, {"Description", "Opis"}, {"Data issue", "Problem z danymi"},
+        {"Attack", "Atak"}, {"Attack mod (stab)", "Modyfikator ataku (kłute)"}, {"Attack mod (slash)", "Modyfikator ataku (cięte)"},
+        {"Attack mod (smash)", "Modyfikator ataku (obuchowe)"}, {"Defence", "Obrona"}, {"Power", "Moc"},
+        {"Strength required", "Wymagana siła"}, {"Agility required", "Wymagana zwinność"},
+        {"Durability (MaxStatus)", "Wytrzymałość (MaxStatus)"}, {"Charisma", "Charyzma"}, {"Attack (stab)", "Atak (kłute)"},
+        {"Attack (slash)", "Atak (cięte)"}, {"Attack (smash)", "Atak (obuchowe)"}, {"Power modifier", "Modyfikator mocy"},
+        {"Defence (stab)", "Obrona (kłute)"}, {"Defence (slash)", "Obrona (cięte)"}, {"Defence (smash)", "Obrona (obuchowe)"},
+        {"Noise", "Hałas"}, {"Visibility", "Widoczność"}, {"Conspicuousness", "Rzucanie się w oczy"},
+        {"Clothing model", "Model ubioru"}, {"Health benefit", "Zdrowie"}, {"Nutrition benefit", "Najedzenie"},
+        {"Refresh benefit", "Energia"}, {"Alcohol content", "Zawartość alkoholu"}, {"Decay time", "Czas psucia się"},
+        {"Buff id", "Efekt (buff)"}, {"Latin name", "Nazwa łacińska"}, {"Poisonous", "Trujące"},
+        {"Weapon charges", "Użycia na broni"}, {"Ammo applications", "Użycia na amunicji"}};
+    static const std::pair<const char*, const char*> kNotes[] = {
+        {"(not in the item data)", "(brak w danych gry)"}, {"(not in the localization data)", "(brak w tłumaczeniach)"},
+        {"(EN - no PL entry)", "(EN – brak polskiej nazwy)"}, {"(no localized name)", "(brak nazwy w tłumaczeniach)"},
+        {"(not a number)", "(to nie jest liczba)"}, {"(unreadable)", "(nieczytelne)"},
+        {" groschen", " gr"}, {"the definition from ", "definicję z: "}, {"developer/test table - not normally obtainable", "tabela testowa twórców – normalnie niedostępny"}};
+    for (DetailRow& r : rows) {
+        if (r.label == "Quest item") r.value = "tak";
+        for (const auto& [en, pl] : kLabels)
+            if (r.label == en) {
+                r.label = pl;
+                break;
+            }
+        for (const auto& [en, pl] : kNotes)
+            if (const auto at = r.value.find(en); at != std::string::npos) r.value.replace(at, std::string(en).size(), pl);
+    }
+}
+
 }  // namespace
+
+std::string price_text(double table_price) { return num(std::round(table_price * 10) / 100); }
 
 std::vector<DetailRow> build_item_details(const ItemRecord& r, Language lang) {
     std::vector<DetailRow> rows;
@@ -87,7 +125,8 @@ std::vector<DetailRow> build_item_details(const ItemRecord& r, Language lang) {
     for (const auto& o : r.overrides) add(rows, "Overrides", "the definition from " + o);
     if (r.dev) add(rows, "Note", "developer/test table - not normally obtainable");
     if (r.quest) add(rows, "Quest item", "yes");
-    add_optional(rows, r, "Price", "Price", r.price);
+    if (r.price) add(rows, "Price", price_text(*r.price) + " groschen");
+    else add_optional(rows, r, "Price", "Price", r.price);
     add_optional(rows, r, "Weight", "Weight", r.weight);
     if (r.max_quality) add(rows, "Max quality", std::to_string(*r.max_quality));
     else if (const std::string* raw = r.attr("MaxQuality")) add(rows, "Max quality", "\"" + *raw + "\" (unreadable)", false);
@@ -117,6 +156,11 @@ std::vector<DetailRow> build_item_details(const ItemRecord& r, Language lang) {
     else if (!desc_other.empty()) add(rows, "Description", desc_other + fallback_note);
     else add(rows, "Description", "(not in the localization data)", false);
     for (const auto& issue : r.issues) add(rows, "Data issue", issue, false);
+    if (lang == Language::Polish) {
+        for (DetailRow& row : rows)
+            if (row.label == "Category") row.value = label_pl(r.category);
+        translate(rows);
+    }
     return rows;
 }
 

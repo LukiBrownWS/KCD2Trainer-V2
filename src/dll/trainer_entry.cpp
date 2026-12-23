@@ -1,11 +1,15 @@
 #include "dll/trainer_entry.hpp"
 
 #include <atomic>
+#include <shellapi.h>
+
 #include <chrono>
+#include <cstdio>
 #include <mutex>
 #include <optional>
 #include <string>
 
+#include "config/settings.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
 #include "data/data_source.hpp"
@@ -13,7 +17,10 @@
 #include "data/mp_item_grant.hpp"
 #include "data/mp_poller.hpp"
 #include "data/mp_session.hpp"
+#include "engine/esp_scan.hpp"
 #include "engine/attach_retry.hpp"
+#include "engine/player_features.hpp"
+#include "engine/sp_game_actions.hpp"
 #include "engine/sp_item_grant.hpp"
 #include "items/item_repository.hpp"
 #include "items/item_sources.hpp"
@@ -31,13 +38,16 @@
 namespace kt {
 namespace {
 
+constexpr const char* kMultiplayerReason = "to sesja KCD:MP – postać i świat prowadzi serwer, a nie klient gry";
+
 HANDLE g_mutex = nullptr;
 // Stage 2B: declaration order matters here (all three live in this one translation unit, so this
 // is plain initialization order, not the cross-TU static-init-order fiasco) - g_engine must exist
 // before g_player_state_poller binds a reference to it, which must exist before g_sp_source is
 // constructed holding a pointer to it.
 GameEngine g_engine;
-PlayerStatePoller g_player_state_poller(g_engine, /*poll_interval_seconds=*/0.5);
+PlayerStatePoller g_player_state_poller(g_engine, /*poll_interval_seconds=*/0.5,
+                                        [] { return detect_session().mode == GameMode::SinglePlayer; });
 SinglePlayerDataSource g_sp_source(&g_player_state_poller);
 // Stage 2B MP: built in InitializeTrainer() only when the session is a KCD:MP one (heap, never
 // deleted - same lifetime reasoning as g_renderer below: a worker thread may still be inside an
@@ -52,6 +62,7 @@ std::atomic<bool> g_stop{false};
 // unload has already removed hooks (review I5 TOCTOU).
 std::mutex g_hook_install_mutex;
 HANDLE g_mp_worker_done = nullptr;  // signalled when the MP worker's own code has finished
+HANDLE g_grant_worker_done = nullptr;  // the same for the item-grant worker
 // Stage 3: the Item Browser's data (local files only - no GameEngine attach, same in SP and MP).
 // Heap, never deleted (same lifetime reasoning as g_renderer).
 items::ItemRepository* g_items = nullptr;
@@ -64,8 +75,44 @@ HANDLE g_items_worker_done = nullptr;
 Dx12Renderer* g_renderer = nullptr;
 FeatureRegistry g_registry;
 
-// Single Player "Add to inventory" (heap, never deleted). Null in KCD:MP sessions.
+// Single Player "Add to inventory" (heap, never deleted). Null in KCD:MP sessions (g_grant instead).
 SinglePlayerItemGrantService* g_sp_grant = nullptr;
+// Same lifetime. In KCD:MP they exist only so the tabs can say why they are unavailable.
+PlayerFeatures* g_player_features = nullptr;
+SinglePlayerGameActions* g_sp_actions = nullptr;
+
+// One configuration and one history for both modes (heap, never deleted). Their files are read and
+// written by the items worker only.
+SettingsStore* g_settings = nullptr;
+OperationHistory* g_history = nullptr;
+LiveOptions* g_options = nullptr;  // the menu's options and key binds (heap, never deleted)
+EspScanner* g_esp = nullptr;       // Single Player only; in KCD:MP it says why it does nothing
+std::atomic<bool> g_panic_started{false};
+
+double now_seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::string local_time_text() {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    return buf;
+}
+
+void record_grant(const GrantResult& g) {
+    g_history->add(g.state == GrantState::Granted ? HistoryResult::Ok
+                   : g.state == GrantState::Unknown || g.state == GrantState::GrantedUnconfirmed ? HistoryResult::Unsure
+                                                                                                 : HistoryResult::Failed,
+                   describe_grant_result(g));
+}
+void record_action(const GameAction& a, const ActionNote& n) {
+    g_history->add(n.outcome == ActionOutcome::Done   ? HistoryResult::Ok
+                   : n.outcome == ActionOutcome::Sent ? HistoryResult::Unsure
+                                                      : HistoryResult::Failed,
+                   describe_action(a) + " – " + n.text);
+}
 
 // Runs once per frame on the game's real main thread, inside CharacterManager::Update, once
 // tick_hook.hpp's main_tick_hook_install() has patched its vtable slot (see InitializeTrainer()
@@ -73,23 +120,22 @@ SinglePlayerItemGrantService* g_sp_grant = nullptr;
 // draw_frame() later reads from a different thread (see dx12_renderer.cpp's
 // player_state_source_ use, under state_mutex_).
 void on_main_tick() {
-    using namespace std::chrono;
-    const double now_seconds = duration<double>(steady_clock::now().time_since_epoch()).count();
-    g_player_state_poller.poll_if_due(now_seconds);
-    if (g_sp_grant) g_sp_grant->on_main_tick(now_seconds);
+    const double now = now_seconds();
+    g_player_state_poller.poll_if_due(now);
+    if (g_sp_grant) g_sp_grant->on_main_tick(now);
+    if (g_player_features) g_player_features->on_main_tick(now);
+    if (g_sp_actions) g_sp_actions->on_main_tick(now);
+    if (g_esp) g_esp->on_main_tick(now);
 }
 
-// The multiplayer worker: the only place HTTP happens. Never the game's main thread, never an
+// The multiplayer workers: the only places HTTP happens. Never the game's main thread, never an
 // ImGui callback. Stops when g_stop is set (UnloadTrainerHooksOnly()). Known limit (latent: nothing
 // in this project calls FreeLibrary on this DLL; process exit skips unload entirely): an explicit
 // unload waits only a bounded time for this thread, and an in-flight WinHTTP call can outlast it
 // (timeouts are per phase) - see docs/KNOWN_ISSUES.md.
 DWORD WINAPI mp_worker(LPVOID) {
-    using namespace std::chrono;
     while (!g_stop.load()) {
-        const double now_seconds = duration<double>(steady_clock::now().time_since_epoch()).count();
-        g_mp_poller->tick(now_seconds);
-        if (g_grant) g_grant->tick(now_seconds);  // Stage 5: item grants share this worker (HTTP only here)
+        g_mp_poller->tick(now_seconds());
         Sleep(100);
     }
     // Signalled as the last thing this DLL's code does on this thread: waiting on this event
@@ -97,6 +143,71 @@ DWORD WINAPI mp_worker(LPVOID) {
     // explicit FreeLibrary already holds).
     SetEvent(g_mp_worker_done);
     return 0;
+}
+
+// Item grants have a worker (and an HTTP client) of their own: a server that does not answer the status
+// query blocks the poller for seconds, and every "Add to inventory" waited behind it.
+DWORD WINAPI grant_worker(LPVOID) {
+    while (!g_stop.load()) {
+        g_grant->tick(now_seconds());
+        Sleep(50);
+    }
+    SetEvent(g_grant_worker_done);  // last, as in mp_worker
+    return 0;
+}
+
+// False = not started (GetLastError()); `done` is then null, so the unload has nothing to wait for.
+bool start_worker(LPTHREAD_START_ROUTINE fn, HANDLE& done) {
+    done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!done) return false;
+    if (HANDLE t = CreateThread(nullptr, 0, fn, nullptr, 0, nullptr)) {
+        CloseHandle(t);
+        return true;
+    }
+    const DWORD error = GetLastError();
+    CloseHandle(done);
+    done = nullptr;
+    SetLastError(error);
+    return false;
+}
+
+// The panic key: every function off, the game's own values back, then every hook removed. A thread of
+// its own: the request comes from the Present thread, which the hook removal waits for. The DLL stays
+// loaded without doing anything (FreeLibrary deadlocks, see UnloadTrainerHooksOnly()).
+DWORD WINAPI panic_worker(LPVOID) {
+    log::info("panic: switching every function off");
+    if (g_esp) g_esp->set_unavailable("trainer jest wyładowywany");
+    if (g_player_features) {
+        g_player_features->all_off();
+        for (int i = 0; i < 60 && !g_player_features->at_rest(); ++i) Sleep(50);
+        if (!g_player_features->at_rest()) log::warn("panic: some game values were not put back within 3 s");
+    }
+    UnloadTrainerHooksOnly();
+    return 0;
+}
+void start_panic() {
+    if (g_panic_started.exchange(true)) return;
+    if (HANDLE t = CreateThread(nullptr, 0, panic_worker, nullptr, 0, nullptr)) CloseHandle(t);
+    else log::error("panic: thread not started (" + std::to_string(GetLastError()) + ")");
+}
+
+DWORD WINAPI open_logs_worker(LPVOID) {
+    ShellExecuteW(nullptr, L"open", paths::logs_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return 0;
+}
+
+// What "repair everything" may replace: weapons and wearables of the catalogue, never quest items.
+std::vector<RepairableItem> repairable_items() {
+    std::vector<RepairableItem> out;
+    const auto snap = g_items ? g_items->snapshot() : nullptr;
+    if (!snap) return out;
+    using C = items::ItemCategory;
+    for (const items::ItemRecord& r : snap->db.records()) {
+        const bool wears_out = r.category == C::MeleeWeapon || r.category == C::Shield || r.category == C::RangedWeapon ||
+                               r.category == C::Armor || r.category == C::Clothing;
+        if (wears_out && !r.quest && !r.dev) out.push_back({r.id, r.max_quality.value_or(1)});
+    }
+    return out;
 }
 
 // Stage 3: loads the item data (Tables.pak, localization, KCD:MP server mods) once, then writes
@@ -120,6 +231,14 @@ DWORD WINAPI items_worker(LPVOID) {
     return 0;
 }
 
+void flush_stores() {
+    std::string error;
+    g_settings->flush(error);
+    if (!error.empty()) log::warn(error);
+    g_history->flush(error);
+    if (!error.empty()) log::warn(error);
+}
+
 void items_worker_body() {
     const items::ItemLoadPlan plan = items::discover_item_sources();
     log::info("items: loading (Tables.pak" + std::string(plan.loc_en.path.empty() ? "" : ", English_xml.pak") +
@@ -132,6 +251,14 @@ void items_worker_body() {
         log::info("items: " + st.message + "; " + std::to_string(snap ? snap->notes.size() : 0) + " data note(s)");
     } else {
         log::warn("items: item browser unavailable - " + st.message);
+    }
+    if (st.state == items::RepoState::Ready) {
+        // icons are optional: a failure here must not take the loaded items away
+        try {
+            log::info("items: " + g_items->load_icons(plan, items::file_pak_opener(), [] { return g_stop.load(); }));
+        } catch (const std::exception& e) {
+            log::warn(std::string("items: icons not loaded - ") + e.what());
+        }
     }
     const items::ExportWriter writer = [](const std::string& name, const std::string& text, std::string& shown,
                                           std::string& why) {
@@ -157,19 +284,10 @@ void items_worker_body() {
             g_items->report_export_error(std::string("export failed: internal error (") + e.what() + ")");
             log::error(std::string("items: export exception - ") + e.what());
         }
+        flush_stores();
         Sleep(200);
     }
-}
-
-MpConfig load_mp_config() {
-    const std::wstring path = paths::app_dir() + L"\\mp.ini";
-    std::string text;
-    if (!paths::read_file(path, text)) {
-        paths::write_file_atomic(path, default_mp_ini_text());  // a commented template; configures nothing
-        log::info("mp: no mp.ini yet - wrote a commented template (no companion configured)");
-        return MpConfig{};
-    }
-    return parse_mp_config(text);
+    flush_stores();
 }
 
 // Stage 2B MP: detection + (in KCD:MP) the server-side data layer. Returns the session it found.
@@ -182,7 +300,7 @@ SessionInfo start_session_layer() {
               (session.endpoint ? "present" : "absent") + ")");
     if (session.mode != GameMode::Multiplayer) return session;
 
-    const MpConfig config = load_mp_config();
+    const MpConfig config = g_settings->get().mp_config();
     log::info(std::string("mp: companion_port ") +
               (config.companion_port ? std::to_string(config.companion_port) : std::string("not set")) +
               "; the client's script system is NOT used in KCD:MP sessions (its Lua guard limits every "
@@ -194,25 +312,30 @@ SessionInfo start_session_layer() {
     g_mp_source = new MultiplayerDataSource(g_mp_poller);
     // Stage 5: item grants through the same companion and link code. Bound to this session's server
     // and -KcdMp_name; unavailable (with the reason) when no companion is configured.
-    g_grant = new MultiplayerItemGrantService(*g_http, session, config, code, [] { return random_request_id(); },
+    g_grant = new MultiplayerItemGrantService(*new net::WinHttpClient(), session, config, code, [] { return random_request_id(); },
                                               [](const std::string& line) { log::info(line); });
+    g_grant->set_result_sink(record_grant);
     if (g_item_browser) g_item_browser->set_grant_service(g_grant);
+    g_renderer->set_ui_services([](render::UiServices& ui) {
+        ui.apply_companion = [](const MpConfig& c) {
+            g_mp_poller->set_companion(c);
+            g_grant->set_companion(c);
+        };
+        ui.want_inventory = [] { g_mp_poller->want_inventory(); };
+    });
     {
         const GrantServiceView gv = g_grant->view();
         log::info(std::string("grant: ") + (gv.available ? "item grants via the kt_grant companion are configured "
                                                            "(the server decides whether they are allowed)"
                                                          : "unavailable - " + gv.unavailable_reason));
     }
-    g_mp_worker_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    HANDLE worker = g_mp_worker_done ? CreateThread(nullptr, 0, mp_worker, nullptr, 0, nullptr) : nullptr;
-    if (worker) {
-        CloseHandle(worker);
+    if (!start_worker(grant_worker, g_grant_worker_done))
+        log::error("grant: worker not started (" + std::to_string(GetLastError()) + ") - items cannot be added");
+    if (start_worker(mp_worker, g_mp_worker_done)) {
         log::info("mp: worker started (server status every 10 s, companion every 1 s)");
     } else {
         log::error("mp: worker not started (" + std::to_string(GetLastError()) +
                    ") - the Multiplayer panel stays pending");
-        if (g_mp_worker_done) CloseHandle(g_mp_worker_done);
-        g_mp_worker_done = nullptr;  // nothing to wait for at unload
     }
     return session;
 }
@@ -234,6 +357,15 @@ void InitializeTrainer(HMODULE module) {
     paths::ensure_dirs();
     log::open(paths::logs_dir() + L"\\trainer.log");
     log::info("KCD2Trainer-V2 attaching");
+    g_settings = new SettingsStore(paths::settings_file());
+    log::info(g_settings->load(paths::app_dir() + L"\\mp.ini"));
+    g_options = new LiveOptions();
+    {
+        const Settings cfg = g_settings->get();
+        g_options->load(cfg.profiles[static_cast<std::size_t>(cfg.profile)]);
+    }
+    g_history = new OperationHistory(paths::app_dir() + L"\\history.json", local_time_text);
+    if (const std::string line = g_history->load(); !line.empty()) log::warn(line);
 
     g_registry = build_default_registry();
 
@@ -244,6 +376,16 @@ void InitializeTrainer(HMODULE module) {
     // available at this exact moment. Retry up to 5 times on a 200ms sleep (1s total) on this same
     // init thread (already off the loader lock - see src/dll/entry.cpp) to cover that narrow race.
     g_renderer = new Dx12Renderer();
+    g_renderer->set_ui_services([](render::UiServices& ui) {
+        ui.settings = g_settings;
+        ui.history = g_history;
+        ui.registry = &g_registry;
+        ui.options = g_options;
+        ui.panic = start_panic;
+        ui.open_log_folder = [] {
+            if (HANDLE t = CreateThread(nullptr, 0, open_logs_worker, nullptr, 0, nullptr)) CloseHandle(t);
+        };
+    });
     constexpr int kInstallAttempts = 5;
     constexpr DWORD kInstallRetryDelayMs = 200;
     bool install_ok = false;
@@ -298,14 +440,29 @@ void InitializeTrainer(HMODULE module) {
     // no client Lua (see start_session_layer()).
     bool engine_attached = false;
     bool tick_hook_installed = false;
-    if (!multiplayer) {
-        g_sp_grant = new SinglePlayerItemGrantService(
-            g_engine, [] { return detect_session().mode == GameMode::SinglePlayer; },
-            [] {
-                return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-            },
-            [](const std::string& line) { log::info(line); });
-        if (g_item_browser) g_item_browser->set_grant_service(g_sp_grant);
+    bool became_multiplayer = false;
+    {
+        const auto is_sp = [] { return detect_session().mode == GameMode::SinglePlayer; };
+        const auto to_log = [](const std::string& line) { log::info(line); };
+        if (!multiplayer) {
+            g_sp_grant = new SinglePlayerItemGrantService(g_engine, is_sp, now_seconds, to_log);
+            g_sp_grant->set_result_sink(record_grant);
+            if (g_item_browser) g_item_browser->set_grant_service(g_sp_grant);
+        }
+        g_player_features = new PlayerFeatures(g_engine, is_sp, to_log);
+        g_sp_actions = new SinglePlayerGameActions(g_engine, *g_player_features, is_sp, now_seconds, to_log, record_action);
+        g_sp_actions->set_repairable_items(repairable_items);
+        g_esp = new EspScanner(g_engine, is_sp, to_log);
+        if (multiplayer) {
+            const std::string why = kMultiplayerReason;
+            g_esp->set_unavailable(why);
+            g_player_features->set_unavailable(why);
+            g_sp_actions->set_unavailable(why);
+        }
+        g_renderer->set_ui_services([](render::UiServices& ui) {
+            ui.actions = g_sp_actions;
+            ui.esp = g_esp;
+        });
     }
     {
         constexpr int kAttachAttempts = 180;
@@ -338,6 +495,7 @@ void InitializeTrainer(HMODULE module) {
             if (g_stop.load()) {
                 log::info("tick_hook: not installed - unload already requested");
             } else if (now_session.mode == GameMode::Multiplayer) {
+                became_multiplayer = true;
                 log::warn("tick_hook: not installed - the session now looks like KCD:MP (KcdMp_client.dll "
                           "loaded after injection); client-side Lua stays off");
             } else {
@@ -356,8 +514,12 @@ void InitializeTrainer(HMODULE module) {
     }
 
     if (g_sp_grant) {
-        g_sp_grant->set_unavailable(tick_hook_installed ? ""
-                                                        : "the game engine hook is not installed - see trainer.log");
+        const std::string why = tick_hook_installed ? "" : became_multiplayer ? kMultiplayerReason : "nie udało się podłączyć do silnika gry – szczegóły w trainer.log";
+        g_sp_grant->set_unavailable(why);
+        g_player_features->set_unavailable(why);
+        g_sp_actions->set_unavailable(why);
+        g_esp->set_unavailable(why);
+        if (tick_hook_installed) render::apply_game_toggles(*g_options, *g_sp_actions);  // what the profile had on
         log::info(std::string("grant(sp): Add to inventory ") + (tick_hook_installed ? "ready" : "unavailable"));
     }
 
@@ -416,6 +578,9 @@ void UnloadTrainerHooksOnly() {
     }
     if (g_mp_worker_done && WaitForSingleObject(g_mp_worker_done, 5000) != WAIT_OBJECT_0) {
         log::warn("mp: worker did not stop within 5 s; proceeding with the unload anyway");
+    }
+    if (g_grant_worker_done && WaitForSingleObject(g_grant_worker_done, 5000) != WAIT_OBJECT_0) {
+        log::warn("grant: worker did not stop within 5 s; proceeding with the unload anyway");
     }
     log::info("KCD2Trainer-V2 detaching: hooks removed; GPU/ImGui state intentionally not released");
     log::close();

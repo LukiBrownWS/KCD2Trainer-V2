@@ -244,12 +244,25 @@ private:
 
 }  // namespace
 
-bool parse_json(std::string_view input, JsonValue& out, std::string& error) {
+std::string json_quote(std::string_view text) {
+    static const char* hex = "0123456789abcdef";
+    std::string o = "\"";
+    for (const char ch : text) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (c == '"' || c == '\\') (o += '\\') += ch;
+        else if (c == '\n') o += "\\n";
+        else if (c < 0x20) ((o += "\\u00") += hex[c >> 4]) += hex[c & 15];
+        else o += ch;
+    }
+    return o + "\"";
+}
+
+bool parse_json(std::string_view input, JsonValue& out, std::string& error, std::size_t max_bytes) {
     error.clear();
     out = JsonValue{};
-    if (input.size() > kMaxJsonBytes) {
+    if (input.size() > max_bytes) {
         error = "JSON document too large (" + std::to_string(input.size()) + " bytes, limit " +
-                std::to_string(kMaxJsonBytes) + ")";
+                std::to_string(max_bytes) + ")";
         return false;
     }
     if (input.empty()) {

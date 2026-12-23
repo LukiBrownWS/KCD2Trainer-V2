@@ -1,0 +1,498 @@
+#include "engine/sp_game_actions.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <vector>
+
+#include "engine/buffs.hpp"
+
+namespace kt {
+namespace {
+
+constexpr const char* kRevealMapPerk = "34e03c47-de53-482f-b3f5-555e7e36d70c";
+
+std::string num(double v) {
+    char buf[64];
+    const auto r = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, 4);
+    return r.ec == std::errc() ? std::string(buf, r.ptr) : std::string("0");
+}
+
+// num(): "12.5" whatever the CRT locale says; everything a reply carries goes through it.
+const char* kPrologue =
+    "local function out(s) System.SetCVar('kt_out', s) end\n"
+    "local p = player\n"
+    "if type(p) ~= 'table' or p.id == nil or p.soul == nil then out('no_player') return end\n"
+    "local s = p.soul\n"
+    "local function num(v)\n"
+    "  v = tonumber(v)\n"
+    "  if v == nil then return '' end\n"
+    "  return (string.gsub(string.format('%.2f', v), ',', '.'))\n"
+    "end\n";
+
+const char* kTeleportHelpers =
+    "local function ground(x, y, from)\n"
+    "  local g\n"
+    "  pcall(function()\n"
+    "    local hits = {}\n"
+    "    local n = Physics.RayWorldIntersection({ x = x, y = y, z = from }, { x = 0, y = 0, z = -2000 }, 1, ent_all, p.id, nil, hits)\n"
+    "    if n and n > 0 and hits[1] and tonumber(hits[1].dist) then g = from - tonumber(hits[1].dist) end\n"
+    "  end)\n"
+    "  local ok, t = pcall(System.GetTerrainElevation, { x = x, y = y, z = 0 })\n"
+    "  t = ok and tonumber(t) or nil\n"
+    "  if t and (g == nil or t > g) then g = t end\n"
+    "  return g\n"
+    "end\n"
+    // on horseback the player sits on the horse and moving the player does nothing
+    "local function ridden()\n"
+    "  local ok, mounted = pcall(function() return p.human:IsMounted() end)\n"
+    "  if not ok or not mounted or mounted == 0 then return p end\n"
+    "  for _, e in pairs(System.GetEntitiesInSphere(p:GetWorldPos(), 4) or {}) do\n"
+    "    local okr, rider = pcall(function() return e.horse and e.horse:HasRider() end)\n"
+    "    if okr and rider and rider ~= 0 then return e end\n"
+    "  end\n"
+    "  return nil\n"
+    "end\n"
+    "local function place(x, y, z)\n"
+    "  if z == nil then return fail('nie znaleziono podłoża w tym miejscu') end\n"
+    "  local e = ridden()\n"
+    "  if e == nil then return fail('jedziesz konno, ale nie znaleziono wierzchowca – zsiądź i spróbuj ponownie') end\n"
+    "  e:SetWorldPos({ x = x, y = y, z = z })\n"
+    "  local n = e:GetWorldPos()\n"
+    "  local dx, dy = n.x - x, n.y - y\n"
+    "  if dx * dx + dy * dy > 4 then return fail('gra nie przeniosła postaci') end\n"
+    "  done('pozycja ' .. num(n.x) .. ', ' .. num(n.y) .. ', ' .. num(n.z))\n"
+    "end\n";
+
+// state = the soul's name for it; limit = Lua expression of its maximum
+std::string set_state(const char* state, const std::string& limit, double value) {
+    return "local limit = " + limit +
+           "\n"
+           "local before = tonumber(s:GetState('" + state + "'))\n" +
+           (std::string(state) == "health" ? "if before and before <= 0 then return fail('postać nie żyje') end\n" : "") +
+           "local v = math.min(" + num(value) + ", limit)\n"
+           "s:SetState('" + state + "', v)\n"
+           "local now = tonumber(s:GetState('" + state + "'))\n"
+           "if now and math.abs(now - v) <= 1 then done('teraz ' .. num(now) .. ' z ' .. num(limit))\n"
+           "else fail('gra nie przyjęła wartości (teraz ' .. num(now) .. ')') end\n";
+}
+
+const char* kMaxHealth = "(function() local ok, v = pcall(function() return tonumber(p.actor:GetMaxHealth()) end) if ok and v and v > 0 then return v end return 100 end)()";
+const char* kMaxStamina = "(function() local ok, v = pcall(function() return tonumber(s:GetDerivedStat('mst')) end) if ok and v and v > 0 then return v end return 100 end)()";
+
+std::string set_level(bool stat, const std::string& name, double level) {
+    const std::string get = stat ? "GetStatLevel" : "GetSkillLevel", set = stat ? "AdvanceToStatLevel" : "AdvanceToSkillLevel";
+    return "local want = " + std::to_string(static_cast<int>(level)) + "\n"
+           "local before = tonumber(s:" + get + "('" + name + "'))\n"
+           "if before == nil then return fail('gra nie zna: " + name + "') end\n"
+           "if want < before then return fail('gra pozwala tylko podnosić poziom (teraz ' .. before .. ')') end\n"
+           "if want > before then s:" + set + "('" + name + "', want) end\n"
+           "local now = tonumber(s:" + get + "('" + name + "')) or before\n"
+           "if now >= want then done('poziom ' .. before .. ' → ' .. now) else fail('poziom się nie zmienił (' .. now .. ')') end\n";
+}
+
+template <class Table>
+std::string lua_list(const Table& t) {
+    std::string o = "{";
+    for (const auto& e : t) o += "'" + std::string(e.id) + "',";
+    return o + "}";
+}
+
+// The game does not say which effects are active, so the result is "sent", never "done".
+std::string cure(const std::vector<const char*>& buffs, const std::string& extra) {
+    return "local ok, bad = 0, nil\n"
+           "for _, g in ipairs(" + lua_buff_list(buffs) + ") do\n"
+           "  local fine, err = pcall(s.RemoveAllBuffsByGuid, s, g)\n"
+           "  if fine then ok = ok + 1 else bad = err end\n"
+           "end\n" + extra +
+           "if ok == 0 then fail('gra odrzuciła usunięcie efektów: ' .. tostring(bad)) else sent('wysłano do gry – sprawdź ikony efektów') end\n";
+}
+
+std::string body(const GameAction& a) {
+    switch (a.kind) {
+        case ActionKind::SetHealth: return set_state("health", kMaxHealth, a.a);
+        case ActionKind::SetStamina: return set_state("stamina", kMaxStamina, a.a);
+        case ActionKind::SetEnergy: return set_state("exhaust", "100", a.a);
+        case ActionKind::SetNourishment: return set_state("hunger", "100", a.a);
+        case ActionKind::Heal:
+            return "local mh, ms = " + std::string(kMaxHealth) + ", " + kMaxStamina +
+                   "\n"
+                   "if (tonumber(s:GetState('health')) or 0) <= 0 then return fail('postać nie żyje') end\n"
+                   "s:SetState('health', mh)\ns:SetState('stamina', ms)\n"
+                   "for part = 1, 6 do pcall(s.HealBleeding, s, 1, part) end\n"
+                   "local h = tonumber(s:GetState('health')) or 0\n"
+                   "if h >= mh - 1 then done('zdrowie ' .. num(h) .. ' z ' .. num(mh)) else fail('gra nie przyjęła wartości (zdrowie ' .. num(h) .. ')') end\n";
+        case ActionKind::RestoreNeeds:
+            return "s:SetState('hunger', 100)\ns:SetState('exhaust', 100)\n"
+                   "local h, e = tonumber(s:GetState('hunger')) or 0, tonumber(s:GetState('exhaust')) or 0\n"
+                   "if h >= 99 and e >= 99 then done('najedzenie ' .. num(h) .. ', energia ' .. num(e)) "
+                   "else fail('gra nie przyjęła wartości (najedzenie ' .. num(h) .. ', energia ' .. num(e) .. ')') end\n";
+        case ActionKind::SetStat: return set_level(true, a.text, a.a);
+        case ActionKind::SetSkill: return set_level(false, a.text, a.a);
+        case ActionKind::RaiseAll:
+            return "local want, raised, failed = " + std::to_string(static_cast<int>(a.a)) +
+                   ", 0, 0\n"
+                   "local function raise(names, get, set)\n"
+                   "  for _, n in ipairs(names) do\n"
+                   "    local ok, before = pcall(s[get], s, n)\n"
+                   "    before = ok and tonumber(before) or nil\n"
+                   "    if before and before < want then\n"
+                   "      pcall(s[set], s, n, want)\n"
+                   "      if (tonumber(s[get](s, n)) or 0) >= want then raised = raised + 1 else failed = failed + 1 end\n"
+                   "    end\n"
+                   "  end\n"
+                   "end\n"
+                   "raise(" + lua_list(kStats) + ", 'GetStatLevel', 'AdvanceToStatLevel')\n"
+                   "raise(" + lua_list(kSkills) + ", 'GetSkillLevel', 'AdvanceToSkillLevel')\n"
+                   "if failed == 0 then done('podniesiono: ' .. raised) else fail('podniesiono: ' .. raised .. ', bez zmiany: ' .. failed) end\n";
+        case ActionKind::TeleportTo:
+            return "place(" + num(a.a) + ", " + num(a.b) + ", " +
+                   (a.has_z ? num(a.c)
+                            : "(function() local g = ground(" + num(a.a) + ", " + num(a.b) + ", 1000) return g and g + 0.2 end)()") +
+                   ")\n";
+        case ActionKind::TeleportForward:
+            return "local pos, dir = p:GetWorldPos(), p:GetWorldDir()\n"
+                   "local len = math.sqrt(dir.x * dir.x + dir.y * dir.y)\n"
+                   "if len < 0.01 then return fail('nieznany kierunek patrzenia') end\n"
+                   "local x, y = pos.x + dir.x / len * " + num(a.a) + ", pos.y + dir.y / len * " + num(a.a) + "\n"
+                   "local g = ground(x, y, pos.z + 2.5)\n"
+                   "place(x, y, g and g + 0.2 or pos.z)\n";
+        case ActionKind::TeleportMarker:
+            return "local m = KT2MAP and KT2MAP.marker\n"
+                   "if not m then return fail('brak znacznika – postaw własny znacznik na mapie świata przy otwartym trenerze') end\n"
+                   "local g = ground(m.x, m.y, 1000)\n"
+                   "place(m.x, m.y, g and g + 0.2)\n";
+        // the game's clock only moves forward
+        case ActionKind::SetHour:
+            return "local want = " + num(a.a) + " % 24\n"
+                   "local delta = (want - tonumber(Calendar.GetWorldHourOfDay())) % 24\n"
+                   "if delta > 1 / 60 then Calendar.SetWorldTime(tonumber(Calendar.GetWorldTime()) + math.floor(delta * 3600 + 0.5)) end\n"
+                   "local now = tonumber(Calendar.GetWorldHourOfDay())\n"
+                   "local off = math.abs(now - want)\n"
+                   "if math.min(off, 24 - off) < 0.1 then done('jest godzina ' .. num(now)) else fail('gra nie zmieniła czasu (godzina ' .. num(now) .. ')') end\n";
+        case ActionKind::SkipHours:
+            return "local before = tonumber(Calendar.GetWorldTime())\n"
+                   "local step = math.floor(" + num(a.a) + " * 3600 + 0.5)\n"
+                   "Calendar.SetWorldTime(before + step)\n"
+                   "if tonumber(Calendar.GetWorldTime()) - before >= step - 60 then done('jest godzina ' .. num(Calendar.GetWorldHourOfDay())) else fail('gra nie zmieniła czasu') end\n";
+        case ActionKind::SetTimeRatio:
+            return "Calendar.SetWorldTimeRatio(" + num(a.a) + ")\n"
+                   "local now = tonumber(Calendar.GetWorldTimeRatio())\n"
+                   "if now and math.abs(now - " + num(a.a) + ") < 0.5 then done('tempo ' .. num(now)) else fail('gra nie przyjęła tempa (teraz ' .. num(now) .. ')') end\n";
+        case ActionKind::SetWeather:
+            return "local ratio = tonumber(Calendar.GetWorldTimeRatio()) or 15\n"
+                   "EnvironmentModule.BlendTimeOfDay('" + a.text + "', math.floor(" + num(a.a) + " * ratio), true)\n"
+                   "sent('wysłano do gry – gra nie podaje nazwy bieżącej pogody')\n";
+        case ActionKind::SetRain:
+            return "System.SetCVar('wh_env_RainIntensityOverride', '" + num(a.a < 0 ? -1 : a.a) + "')\n"
+                   "pcall(EnvironmentModule.RebuildClouds)\npcall(EnvironmentModule.ForceImmediateWeatherUpdate)\n"
+                   "local now = tonumber(System.GetCVar('wh_env_RainIntensityOverride'))\n"
+                   "if now and math.abs(now - " + num(a.a < 0 ? -1 : a.a) + ") < 0.02 then done('ustawiono') else fail('gra nie przyjęła wartości') end\n";
+        case ActionKind::RevealMap:
+            return "s:AddPerk('" + std::string(kRevealMapPerk) + "')\nsent('wysłano do gry – sprawdź mapę')\n";
+        case ActionKind::SaveGame:
+            return "Game.SaveGameViaResting()\nsent('zlecono zapis – sprawdź listę zapisów')\n";
+        case ActionKind::Wash:
+            return "p.actor:WashDirtAndBlood(1)\nlocal ok = pcall(p.actor.WashItems, p.actor, 1)\n"
+                   "sent(ok and 'umyto postać i ubranie' or 'umyto postać, gra odrzuciła mycie ubrania')\n";
+        // An item's health holds its quality and its condition (see sp_item_health): only the condition is
+        // raised. The game has no Lua call for it, so the item is replaced; the old one goes only after the
+        // new one is there.
+        case ActionKind::RepairAll:
+            return "local bands = { { 0, 1 }, { 0, 1 / 3, 1 }, { 0, 1 / 6, 0.5, 1 }, { 0, 0.1, 0.3, 0.6, 1 } }\n"
+                   "local inv, todo, fixed, failed = p.inventory, {}, 0, 0\n"
+                   "for _, h in pairs(inv:GetInventoryTable() or {}) do\n"
+                   "  local ok, it = pcall(ItemManager.GetItem, h)\n"
+                   "  local class = ok and type(it) == 'table' and string.lower(tostring(it.class)) or ''\n"
+                   "  local b, hp = bands[KT2Q[class] or 0], ok and type(it) == 'table' and tonumber(it.health) or nil\n"
+                   "  if b and hp then\n"
+                   "    local top = 1\n"
+                   "    for i = 2, #b do if hp <= b[i] + 0.000001 then top = b[i] break end end\n"
+                   "    if hp < top - 0.005 then todo[#todo + 1] = { id = it.id or h, class = it.class, top = top, n = tonumber(it.amount) or 1 } end\n"
+                   "  end\n"
+                   "end\n"
+                   "for _, t in ipairs(todo) do\n"
+                   "  local ok, new = pcall(function()\n"
+                   "    local before = tonumber(inv:GetCountOfClass(t.class))\n"
+                   "    inv:CreateItem(t.class, t.top, t.n)\n"
+                   "    return before ~= nil and tonumber(inv:GetCountOfClass(t.class)) == before + t.n\n"
+                   "  end)\n"
+                   "  if ok and new and pcall(inv.DeleteItem, inv, t.id, -1) then fixed = fixed + 1 else failed = failed + 1 end\n"
+                   "end\n"
+                   "if failed > 0 then fail('naprawiono: ' .. fixed .. ', nie udało się: ' .. failed .. ' – sprawdź ekwipunek')\n"
+                   "elseif fixed == 0 then done('nic nie wymaga naprawy')\n"
+                   "else done('naprawiono: ' .. fixed .. ' – to, co było założone, załóż ponownie') end\n";
+        case ActionKind::StopBleeding:
+            return cure(kBleedingBuffs, "for part = 1, 6 do pcall(s.HealBleeding, s, 1, part) end\n");
+        case ActionKind::HealInjuries: return cure(kInjuryBuffs, "");
+        case ActionKind::CurePoison: return cure(kPoisonBuffs, "");
+        case ActionKind::SoberUp: return cure(kDrunkBuffs, "");
+        case ActionKind::CureAlcoholism: return cure(kAlcoholismBuffs, "s:SetState('alcoholism', 0)\n");
+        case ActionKind::RemoveOvereating: return cure(kOvereatingBuffs, "");
+        case ActionKind::CurePlague: return cure(kPlagueBuffs, "");
+        case ActionKind::CureAll: {
+            std::vector<const char*> all = all_ailment_buffs();
+            all.insert(all.end(), kDrunkBuffs.begin(), kDrunkBuffs.end());
+            all.insert(all.end(), kAlcoholismBuffs.begin(), kAlcoholismBuffs.end());
+            return cure(all, "for part = 1, 6 do pcall(s.HealBleeding, s, 1, part) end\ns:SetState('alcoholism', 0)\n");
+        }
+        case ActionKind::Fly:
+        case ActionKind::Count: break;
+    }
+    return "fail('niedostępne w Single Player')\n";
+}
+
+std::vector<std::string> split(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    std::size_t from = 0;
+    for (;;) {
+        const auto at = s.find(sep, from);
+        out.push_back(s.substr(from, at == std::string::npos ? at : at - from));
+        if (at == std::string::npos) return out;
+        from = at + 1;
+    }
+}
+std::optional<double> to_number(const std::string& s) {
+    double v = 0;
+    const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (s.empty() || r.ec != std::errc() || r.ptr != s.data() + s.size() || !std::isfinite(v)) return std::nullopt;
+    return v;
+}
+template <std::size_t N>
+void levels(const std::string& s, std::array<int, N>& out) {
+    const auto parts = split(s, '/');
+    for (std::size_t i = 0; i < N && i < parts.size(); ++i)
+        if (const auto v = to_number(parts[i])) out[i] = static_cast<int>(*v);
+}
+
+}  // namespace
+
+std::string build_sp_action_chunk(const GameAction& a) {
+    return std::string(kPrologue) +
+           "local function done(t) out('done;' .. t) end\n"
+           "local function sent(t) out('sent;' .. t) end\n"
+           "local function fail(t) out('fail;' .. t) end\n" +
+           (a.kind == ActionKind::TeleportTo || a.kind == ActionKind::TeleportForward || a.kind == ActionKind::TeleportMarker
+                ? kTeleportHelpers
+                : "") +
+           "out('started')\n"
+           "local ok, err = pcall(function()\n" +
+           body(a) +
+           "end)\n"
+           "if not ok then fail('gra zgłosiła błąd: ' .. tostring(err)) end\n";
+}
+
+std::string build_sp_repair_table_chunk(const RepairableItem* first, std::size_t count, bool start) {
+    std::string c = start ? "KT2Q = {}\n" : "KT2Q = KT2Q or {}\n";
+    c += "for g, q in string.gmatch('";
+    for (std::size_t i = 0; i < count; ++i) {
+        for (char ch : first[i].id) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || ch == '-') c += ch;
+        }
+        c += ":" + std::to_string(std::min(std::max(first[i].max_quality, 1), 4)) + ",";
+    }
+    return c + "', '([%x%-]+):(%d)') do KT2Q[g] = tonumber(q) end\nSystem.SetCVar('kt_out', 'loaded')\n";
+}
+
+std::string build_sp_state_chunk() {
+    // The map reports its cursor when the player puts a marker on it: that point is the teleport target.
+    return std::string(kPrologue) +
+           "if KT2MAP == nil and UIAction and UIAction.RegisterElementListener then\n"
+           "  KT2MAP = {}\n"
+           "  function KT2MAP:OnElement(element, instance, event, args)\n"
+           "    if type(args) ~= 'table' or args[0] ~= 'ui_apse_checkpoint_add' then return end\n"
+           "    local okx, x = pcall(UIAction.CallFunction, 'ApseMap', instance, 'GetCurrentCursorPosX')\n"
+           "    local oky, y = pcall(UIAction.CallFunction, 'ApseMap', instance, 'GetCurrentCursorPosY')\n"
+           "    if okx and oky and tonumber(x) and tonumber(y) then KT2MAP.marker = { x = tonumber(x), y = tonumber(y) } end\n"
+           "  end\n"
+           "  pcall(UIAction.RegisterElementListener, KT2MAP, 'ApseMap', -1, '', 'OnElement')\n"
+           "end\n"
+           "local r = 'state'\n"
+           "local function put(k, f) local ok, v = pcall(f) if ok then v = num(v) if v ~= '' then r = r .. ';' .. k .. '=' .. v end end end\n"
+           "local function list(k, names, get)\n"
+           "  local t = {}\n"
+           "  for i, n in ipairs(names) do\n"
+           "    local ok, v = pcall(s[get], s, n)\n"
+           "    t[i] = ok and tonumber(v) and tostring(math.floor(tonumber(v))) or ''\n"
+           "  end\n"
+           "  r = r .. ';' .. k .. '=' .. table.concat(t, '/')\n"
+           "end\n"
+           "put('h', function() return s:GetState('health') end)\n"
+           "put('mh', function() return p.actor:GetMaxHealth() end)\n"
+           "put('s', function() return s:GetState('stamina') end)\n"
+           "put('ms', function() return s:GetDerivedStat('mst') end)\n"
+           "put('e', function() return s:GetState('exhaust') end)\n"
+           "put('n', function() return s:GetState('hunger') end)\n"
+           "pcall(function()\n"
+           "  local w = p:GetWorldPos()\n"
+           "  r = r .. ';x=' .. num(w.x) .. ';y=' .. num(w.y) .. ';z=' .. num(w.z)\n"
+           "end)\n"
+           "put('hour', function() return Calendar.GetWorldHourOfDay() end)\n"
+           "put('ratio', function() return Calendar.GetWorldTimeRatio() end)\n"
+           "put('rain', function() return EnvironmentModule.GetRainIntensity() end)\n"
+           "if KT2MAP and KT2MAP.marker then r = r .. ';mx=' .. num(KT2MAP.marker.x) .. ';my=' .. num(KT2MAP.marker.y) end\n"
+           "list('st', " + lua_list(kStats) + ", 'GetStatLevel')\n"
+           "list('sk', " + lua_list(kSkills) + ", 'GetSkillLevel')\n"
+           "out(r)\n";
+}
+
+bool parse_sp_state(const std::string& reply, GameStateSnapshot& out) {
+    out = GameStateSnapshot{};
+    if (reply != "state" && reply.compare(0, 6, "state;") != 0) return false;
+    for (const std::string& part : split(reply, ';')) {
+        const auto eq = part.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = part.substr(0, eq), v = part.substr(eq + 1);
+        if (k == "st") levels(v, out.stats);
+        else if (k == "sk") levels(v, out.skills);
+        else if (const auto n = to_number(v)) {
+            if (k == "h") out.health = n;
+            else if (k == "mh") out.max_health = n;
+            else if (k == "s") out.stamina = n;
+            else if (k == "ms") out.max_stamina = n;
+            else if (k == "e") out.energy = n;
+            else if (k == "n") out.nourishment = n;
+            else if (k == "x") out.x = n;
+            else if (k == "y") out.y = n;
+            else if (k == "z") out.z = n;
+            else if (k == "hour") out.hour = n;
+            else if (k == "ratio") out.ratio = n;
+            else if (k == "rain") out.rain = n;
+            else if (k == "mx") out.marker_x = n;
+            else if (k == "my") out.marker_y = n;
+        }
+    }
+    out.max_energy = 100;
+    out.max_nourishment = 100;
+    out.known = true;
+    return true;
+}
+
+SinglePlayerGameActions::SinglePlayerGameActions(IScriptChannel& channel, PlayerFeatures& toggles,
+                                                 std::function<bool()> is_single_player, std::function<double()> clock,
+                                                 std::function<void(const std::string&)> log, ResultFn on_result)
+    : channel_(channel), toggles_(toggles), is_single_player_(std::move(is_single_player)), clock_(std::move(clock)),
+      log_(std::move(log)), on_result_(std::move(on_result)) {
+    state_.reason = "czekam na silnik gry";
+    state_.supported = ((1u << kActionKinds) - 1u) & ~(1u << static_cast<int>(ActionKind::Fly));
+    state_.toggles_supported = (1u << kPlayerToggles) - 1u;
+}
+
+void SinglePlayerGameActions::set_unavailable(std::string reason) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.available = reason.empty();
+    state_.reason = std::move(reason);
+}
+
+GameActionsView SinglePlayerGameActions::view() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        last_view_ = clock_();
+    }
+    return peek();
+}
+
+GameActionsView SinglePlayerGameActions::peek() const {
+    const PlayerFeaturesView t = toggles_.view();
+    std::lock_guard<std::mutex> lock(mutex_);
+    GameActionsView v = state_;
+    v.on = t.on;
+    v.toggle_note = t.toggle_note;
+    v.value = t.value;
+    return v;
+}
+
+std::string SinglePlayerGameActions::submit(const GameAction& a) {
+    if (std::string why = validate_action(a); !why.empty()) return why;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!state_.available) return state_.reason;
+    if (!state_.supports(a.kind)) return "niedostępne w Single Player";
+    queue_.push_back({a, clock_()});
+    state_.notes[static_cast<std::size_t>(a.kind)] = {ActionOutcome::Queued, "czeka na grę…"};
+    return {};
+}
+
+void SinglePlayerGameActions::set_toggle(PlayerToggle t, bool on) { toggles_.set_toggle(t, on); }
+void SinglePlayerGameActions::set_toggle_value(PlayerToggle t, double value) { toggles_.set_value(t, value); }
+void SinglePlayerGameActions::set_repairable_items(std::function<std::vector<RepairableItem>()> source) {
+    repairable_ = std::move(source);
+}
+
+std::string SinglePlayerGameActions::run(const std::string& chunk) {
+    if (!channel_.ensure_out_cvar()) return {};
+    channel_.write_out("");
+    channel_.exec_lua(chunk, "@KCD2Trainer-V2/game_actions");
+    return channel_.read_out();
+}
+
+void SinglePlayerGameActions::finish(const GameAction& a, ActionOutcome outcome, std::string text) {
+    const ActionNote note{outcome, std::move(text)};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        state_.notes[static_cast<std::size_t>(a.kind)] = note;
+    }
+    if (log_)
+        log_("action(sp): " + std::string(action_id(a.kind)) + " - " +
+             (outcome == ActionOutcome::Done ? "done" : outcome == ActionOutcome::Sent ? "sent" : "failed: " + note.text));
+    if (on_result_) on_result_(a, note);
+}
+
+void SinglePlayerGameActions::on_main_tick(double now) {
+    if (in_call_) return;
+    struct Guard {
+        bool& f;
+        explicit Guard(bool& x) : f(x) { f = true; }
+        ~Guard() { f = false; }
+    } guard(in_call_);
+
+    std::optional<Pending> next;
+    bool read = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!state_.available) return;
+        if (!queue_.empty()) {
+            next = queue_.front();
+            queue_.pop_front();  // taken: an action runs at most once
+        } else if (now - last_view_ < kSpStateIdleSeconds && now >= next_state_) {
+            read = true;
+        }
+    }
+    if (!next && !read) return;
+    if (!is_single_player_()) {  // KCD:MP: no client script (DECISIONS.md D7)
+        next_state_ = now + kSpStateIntervalSeconds;
+        if (next) finish(next->action, ActionOutcome::Failed, "to sesja KCD:MP – postać i świat prowadzi serwer");
+        return;
+    }
+    if (next) {
+        const GameAction& a = next->action;
+        if (now - next->at > kSpActionExpireSeconds)
+            return finish(a, ActionOutcome::Failed, "pominięto: gra była zatrzymana albo się wczytywała");
+        if (a.kind == ActionKind::RepairAll) {
+            const std::vector<RepairableItem> items = repairable_ ? repairable_() : std::vector<RepairableItem>{};
+            if (items.empty()) return finish(a, ActionOutcome::Failed, "katalog przedmiotów nie jest jeszcze wczytany");
+            constexpr std::size_t kPart = 400;
+            for (std::size_t i = 0; i < items.size(); i += kPart)
+                if (run(build_sp_repair_table_chunk(&items[i], std::min(kPart, items.size() - i), i == 0)) != "loaded")
+                    return finish(a, ActionOutcome::Failed, "gra nie przyjęła listy przedmiotów");
+        }
+        const std::string reply = run(build_sp_action_chunk(a));
+        next_state_ = 0;  // show the new values right away
+        if (reply.compare(0, 5, "done;") == 0) return finish(a, ActionOutcome::Done, reply.substr(5));
+        if (reply.compare(0, 5, "sent;") == 0) return finish(a, ActionOutcome::Sent, reply.substr(5));
+        if (reply.compare(0, 5, "fail;") == 0) return finish(a, ActionOutcome::Failed, reply.substr(5));
+        if (reply == "no_player")
+            return finish(a, ActionOutcome::Failed, "żadna postać nie jest wczytana – najpierw wczytaj zapis");
+        return finish(a, ActionOutcome::Failed,
+                      reply == "started" ? "skrypt przerwał pracę – sprawdź stan postaci" : "gra nie wykonała skryptu");
+    }
+    const std::string reply = run(build_sp_state_chunk());
+    next_state_ = now + kSpStateIntervalSeconds;
+    GameStateSnapshot s;
+    const bool ok = parse_sp_state(reply, s);
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.state = s;
+    state_.waiting = !ok;
+}
+
+}  // namespace kt

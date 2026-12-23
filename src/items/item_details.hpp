@@ -15,6 +15,9 @@ struct DetailRow {
     bool known = true;  // false: shown as missing/unreadable
 };
 
+// The tables hold prices in tenths of a groschen: Price="13" is 1.3 in the game's inventory.
+std::string price_text(double table_price);
+
 std::vector<DetailRow> build_item_details(const ItemRecord& r, Language lang);
 
 }  // namespace kt::items

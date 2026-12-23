@@ -5,7 +5,7 @@ using namespace kt;
 
 TEST(default_registry_has_88_ported_entries_plus_17_new_ones_plus_the_stage_2b_slice) {
     FeatureRegistry reg = build_default_registry();
-    CHECK_EQ(reg.all().size(), std::size_t(88 + 17 + 1 + 1 + 1 + 1));  // + items.browser (Stage 3), mp.item_grant (Stage 5)
+    CHECK_EQ(reg.all().size(), std::size_t(88 + 17 + 1 + 1 + 1 + 1 + 8));  // + items.browser (Stage 3), mp.item_grant (Stage 5), 8 switches V1 lacks
 }
 
 TEST(adding_a_duplicate_id_is_rejected) {
@@ -20,7 +20,9 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     CHECK_EQ(reg.count(FeatureStatus::Implemented), std::size_t(0));
     // player.state_panel (SP) + mp.session_info + mp.own_character_info (Stage 2B MP)
     // + items.browser + mp.item_catalog (Stage 3)
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(7));  // + mp.item_grant (Stage 5)
+    // + mp.item_grant (Stage 5) + mp.own_inventory_browser + mp.function_availability_diagnostics
+    // + the Single Player switches, actions, ESP and crosshair
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(49));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
@@ -53,8 +55,10 @@ TEST(stage_2b_mp_slices_are_tested_multiplayer_entries_naming_their_sources) {
     CHECK(own->status == FeatureStatus::Tested);
     CHECK(own->profile == Profile::Multiplayer);
     CHECK(own->reason.find("kt_vitals") != std::string::npos);
-    // still nothing else in the MP group moved
-    CHECK(reg.find("mp.own_inventory_browser")->status == FeatureStatus::NotImplemented);
+    CHECK(reg.find("mp.own_inventory_browser")->status == FeatureStatus::Tested);
+    CHECK(reg.find("mp.function_availability_diagnostics")->status == FeatureStatus::Tested);
+    // no documented server call changes the field of view of the player's own camera
+    CHECK(reg.find("mp.camera_fov")->status == FeatureStatus::Unavailable);
 }
 
 TEST(stage_3_item_browser_is_tested_for_both_profiles) {

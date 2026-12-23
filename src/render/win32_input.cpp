@@ -22,7 +22,6 @@ namespace kt::render {
 namespace {
 
 // Documented winuser.h virtual-key codes (see the matching note in input_toggle.cpp/test_input_toggle.cpp).
-constexpr int kVkInsert = 0x2D;
 constexpr int kVkEscape = 0x1B;
 
 // Published only from the Present thread (publish_want_capture_flags(), called right after
@@ -839,8 +838,8 @@ bool should_swallow(UINT msg, WPARAM wparam, bool want_capture_mouse, bool want_
         return is_legacy_mouse_capture_active(menu_open, want_capture_mouse);
     }
     if (is_keyboard_message(msg)) {
-        if (wparam == static_cast<WPARAM>(kVkInsert) || wparam == static_cast<WPARAM>(kVkEscape)) {
-            return false;  // INSERT/ESC are MenuToggle's own, never ImGui-want-capture-gated
+        if (wparam == static_cast<WPARAM>(toggle.open_key()) || wparam == static_cast<WPARAM>(kVkEscape)) {
+            return false;  // the menu key and ESC are MenuToggle's own, never ImGui-want-capture-gated
         }
         return want_capture_keyboard;
     }

@@ -7,6 +7,7 @@
 namespace kt {
 namespace {
 const char* kVitalsPath = "/kt/v1/vitals";
+const char* kInventoryPath = "/kt/v1/inventory";
 
 const char* state_name(ProbeState s) {
     switch (s) {
@@ -19,31 +20,37 @@ const char* state_name(ProbeState s) {
 }
 }  // namespace
 
+bool valid_companion_host(std::string_view host) {
+    if (host.empty() || host.size() > 253) return false;
+    for (char ch : host)
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' ||
+              ch == '-' || ch == ':'))
+            return false;
+    return true;
+}
+
 MpConfig parse_mp_config(std::string_view text) {
     MpConfig c;
     const auto kv = parse_kv_config(text);
     if (auto it = kv.find("companion_port"); it != kv.end()) c.companion_port = parse_port(it->second);
-    if (auto it = kv.find("companion_host"); it != kv.end()) {
-        bool ok = !it->second.empty() && it->second.size() <= 253;
-        for (char ch : it->second)
-            ok = ok && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' ||
-                        ch == '-' || ch == ':');
-        if (ok) c.companion_host = it->second;
-    }
+    if (auto it = kv.find("companion_host"); it != kv.end() && valid_companion_host(it->second))
+        c.companion_host = it->second;
     return c;
 }
 
-std::string default_mp_ini_text() {
-    return "# KCD2Trainer-V2 - multiplayer (KCD:MP) settings. Read once when the trainer starts.\n"
-           "#\n"
-           "# companion_port: the TCP port of the kt_vitals companion on the server you play on.\n"
-           "# Only a server whose operator installed kcdmp-companion/kt_vitals has one - ask the operator.\n"
-           "# Empty = no companion: the Multiplayer panel then shows only the server status.\n"
-           "companion_port =\n"
-           "#\n"
-           "# companion_host: only if the companion runs on a different host than the game server.\n"
-           "# Empty = the host from KCD:MP's -KcdMp_connect argument.\n"
-           "companion_host =\n";
+CompanionTarget resolve_companion(const SessionInfo& session, const MpConfig& config, const std::string& link_code) {
+    CompanionTarget t;
+    t.port = config.companion_port;
+    t.host = !config.companion_host.empty() ? config.companion_host
+             : session.endpoint             ? session.endpoint->host
+                                            : std::string();
+    if (session.mode != GameMode::Multiplayer) t.unavailable = "to nie jest sesja KCD:MP";
+    else if (t.port == 0) t.unavailable = "port companiona nie jest ustawiony – podaj go w zakładce Multiplayer";
+    else if (link_code.empty()) t.unavailable = "brak kodu połączenia (błąd systemowego generatora losowego)";
+    else if (t.host.empty())
+        t.unavailable = "adres companiona jest nieznany – gra nie została uruchomiona z -KcdMp_connect; podaj go w "
+                        "zakładce Multiplayer";
+    return t;
 }
 
 MultiplayerPoller::MultiplayerPoller(net::IHttpClient& http, SessionInfo session, MpConfig config,
@@ -53,26 +60,25 @@ MultiplayerPoller::MultiplayerPoller(net::IHttpClient& http, SessionInfo session
     state_.kcdmp_module_loaded = session_.kcdmp_module_loaded;
     state_.endpoint_known = session_.endpoint.has_value();
     state_.link_code = std::move(link_code);
-    state_.session_reason = "not polled yet";
-    state_.vitals_reason = "not polled yet";
+    state_.session_reason = "jeszcze nie odczytano";
     if (!state_.endpoint_known) {
         state_.session_state = ProbeState::NotConfigured;
-        state_.session_reason =
-            "server address unknown: the game was not started with KCD:MP's -KcdMp_connect argument";
+        state_.session_reason = "adres serwera jest nieznany: gra nie została uruchomiona z argumentem -KcdMp_connect";
     }
-    if (config_.companion_port == 0) {
-        state_.vitals_state = ProbeState::NotConfigured;
-        state_.vitals_reason =
-            "companion not configured: set companion_port in %LOCALAPPDATA%\\KCD2Trainer-V2\\mp.ini (the server "
-            "operator must run the kt_vitals companion - KCD:MP gives a client no authorised way to read its "
-            "server-side health/stamina on its own)";
-    } else if (state_.link_code.empty()) {
-        state_.vitals_state = ProbeState::NotConfigured;
-        state_.vitals_reason = "no link code (the system random generator failed) - the companion cannot be linked";
-    } else if (!state_.endpoint_known && config_.companion_host.empty()) {
-        state_.vitals_state = ProbeState::NotConfigured;
-        state_.vitals_reason = "companion host unknown: no -KcdMp_connect address and no companion_host in mp.ini";
-    }
+    set_companion(config_);
+}
+
+void MultiplayerPoller::set_companion(const MpConfig& config) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    target_ = resolve_companion(session_, config, state_.link_code);
+    state_.vitals_state = target_.unavailable.empty() ? ProbeState::Pending : ProbeState::NotConfigured;
+    state_.vitals_reason = target_.unavailable.empty() ? "jeszcze nie odczytano" : target_.unavailable;
+    state_.vitals = VitalsReply{};
+    state_.inventory_state = state_.vitals_state;
+    state_.inventory_reason = state_.vitals_reason;
+    state_.inventory.reset();
+    inventory_mirrors_vitals_ = true;
+    ++target_generation_;
 }
 
 MultiplayerState MultiplayerPoller::snapshot() const {
@@ -95,6 +101,7 @@ void MultiplayerPoller::tick(double now) {
         started_ = true;
         next_status_ = now;
         next_vitals_ = now;
+        next_inventory_ = now;
     }
     if (session_.endpoint && now >= next_status_) {
         poll_status();
@@ -106,6 +113,7 @@ void MultiplayerPoller::tick(double now) {
         vitals_configured = state_.vitals_state != ProbeState::NotConfigured;
     }
     if (vitals_configured && now >= next_vitals_) poll_vitals(now);
+    if (now >= next_inventory_ && inventory_wanted_.exchange(false)) poll_inventory(now);
 }
 
 void MultiplayerPoller::poll_status() {
@@ -117,8 +125,8 @@ void MultiplayerPoller::poll_status() {
     int self_listed = -1;
     if (!resp.transport_ok) {
         st = ProbeState::Failed;
-        reason = "status endpoint unreachable: " + resp.error +
-                 " (the server may run with [server] http_status = false, or its port is not reachable over TCP)";
+        reason = "serwer nie podaje statusu: " + resp.error +
+                 " (może mieć wyłączone [server] http_status albo zamknięty port TCP)";
     } else {
         server = parse_server_status(resp.status, resp.body);
         if (server.ok) {
@@ -146,50 +154,115 @@ void MultiplayerPoller::poll_status() {
 }
 
 void MultiplayerPoller::poll_vitals(double now) {
-    const std::string host = !config_.companion_host.empty() ? config_.companion_host : session_.endpoint->host;
     std::string code;
+    CompanionTarget target;
+    unsigned generation;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         code = state_.link_code;
+        target = target_;
+        generation = target_generation_;
     }
     const net::HttpResponse resp =
-        http_.get(host, config_.companion_port, kVitalsPath, {{"X-KT-Link", code}}, config_.timeout_ms);
+        http_.get(target.host, target.port, kVitalsPath, {{"X-KT-Link", code}}, config_.timeout_ms);
     ProbeState st = ProbeState::Failed;
     std::string reason;
     VitalsReply v;
     double next = now + config_.vitals_interval_seconds;
     if (!resp.transport_ok) {
-        reason = "companion unreachable: " + resp.error + " (is kt_vitals loaded on the server and its TCP port open?)";
+        reason = "companion nie odpowiada: " + resp.error + " (serwer musi mieć wgrany kt_vitals i otwarty jego port TCP)";
         next = now + std::max(config_.vitals_interval_seconds, config_.failure_backoff_seconds);
     } else {
         v = parse_vitals_reply(resp.status, resp.body);
         switch (v.outcome) {
             case VitalsOutcome::Ok: st = ProbeState::Ok; break;
             case VitalsOutcome::NotInWorld:
-                reason = "linked, but the server reports your character is not in the world (loading, or not spawned)";
+                reason = "połączono, ale serwer zgłasza, że Twojej postaci nie ma w świecie gry (wczytywanie?)";
                 break;
             case VitalsOutcome::NotLinked:
                 // The code itself is shown by the panel from the snapshot, never put in a reason
                 // (reasons are logged).
-                reason = "not linked yet: type the /kt_link command shown below in the game chat (the companion "
-                         "refused the code)";
+                reason = "brak połączenia: wpisz na czacie gry komendę /kt_link pokazaną poniżej";
                 break;
             case VitalsOutcome::RateLimited:
-                reason = "the companion refused the request: rate limited";
+                reason = "companion odrzucił zapytanie: za dużo zapytań na sekundę";
                 next = now + std::max(config_.vitals_interval_seconds, config_.failure_backoff_seconds);
                 break;
-            case VitalsOutcome::ProtocolError: reason = "companion protocol error: " + v.detail; break;
+            case VitalsOutcome::ProtocolError: reason = "błąd protokołu companiona: " + v.detail; break;
         }
         if (st != ProbeState::Ok) v = VitalsReply{v.outcome};  // no stale numbers on any non-Ok outcome
     }
     next_vitals_ = next;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (generation != target_generation_) return;  // re-configured meanwhile
         state_.vitals_state = st;
         state_.vitals_reason = reason;
         state_.vitals = v;
+        if (st != ProbeState::Ok) {  // same link, same reason; and never a stale list
+            state_.inventory_state = st;
+            state_.inventory_reason = reason;
+            state_.inventory.reset();
+            inventory_mirrors_vitals_ = true;
+        } else if (inventory_mirrors_vitals_) {  // linked (again): ask at once
+            inventory_mirrors_vitals_ = false;
+            next_inventory_ = now;
+            state_.inventory_state = ProbeState::Pending;
+            state_.inventory_reason = "jeszcze nie odczytano";
+        }
     }
     publish_change("vitals", st, reason, last_vitals_log_);
+}
+
+// Asked only while the vitals probe says "linked and in the world": without that it could only repeat
+// the same refusal, and every request counts against the companion's per-address limit.
+void MultiplayerPoller::poll_inventory(double now) {
+    std::string code;
+    CompanionTarget target;
+    unsigned generation;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (state_.vitals_state != ProbeState::Ok) return;
+        code = state_.link_code;
+        target = target_;
+        generation = target_generation_;
+    }
+    const net::HttpResponse resp =
+        http_.get(target.host, target.port, kInventoryPath, {{"X-KT-Link", code}}, config_.timeout_ms);
+    ProbeState st = ProbeState::Failed;
+    std::string reason;
+    std::shared_ptr<const OwnInventory> inventory;
+    double next = now + config_.inventory_interval_seconds;
+    if (!resp.transport_ok) {
+        reason = "companion nie odpowiada: " + resp.error;
+    } else {
+        InventoryReply r = parse_inventory_reply(resp.status, resp.body);
+        switch (r.outcome) {
+            case InventoryOutcome::Ok:
+                st = ProbeState::Ok;
+                inventory = std::make_shared<const OwnInventory>(std::move(r.inventory));
+                break;
+            case InventoryOutcome::NotInWorld: reason = "serwer zgłasza, że Twojej postaci nie ma w świecie gry"; break;
+            case InventoryOutcome::NotLinked: reason = "brak połączenia: wpisz na czacie gry komendę /kt_link"; break;
+            case InventoryOutcome::RateLimited: reason = "companion odrzucił zapytanie: za dużo zapytań na sekundę"; break;
+            case InventoryOutcome::NotSupported:
+                reason = resp.status == 404 ? "companion na serwerze nie podaje ekwipunku – operator musi wgrać kt_vitals 2.2.0 lub nowszy"
+                                            : "ten serwer nie ma funkcji GetPlayerInventory";
+                next = now + config_.unsupported_backoff_seconds;
+                break;
+            case InventoryOutcome::ProtocolError: reason = "błąd protokołu companiona: " + r.detail; break;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (generation != target_generation_) return;  // re-configured meanwhile: ask the new one at once
+        next_inventory_ = next;
+        inventory_mirrors_vitals_ = false;
+        state_.inventory_state = st;
+        state_.inventory_reason = reason;
+        state_.inventory = std::move(inventory);
+    }
+    publish_change("inventory", st, reason, last_inventory_log_);
 }
 
 }  // namespace kt

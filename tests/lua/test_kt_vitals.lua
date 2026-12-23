@@ -39,6 +39,7 @@ local function mock()
   api.GetPlayerStamina = function(pid) return api.players[pid].stamina end
   api.GetPlayerMaxStamina = function() return 100 end
   api.JsonEncode = encode
+  api.Log = function() end
   return api
 end
 
@@ -183,6 +184,76 @@ do -- http_response framing
   local r = M.http_response(403, "{}")
   check(r:find("^HTTP/1%.1 403 Forbidden\r\n"), "status line")
   check(r:find("Content%-Length: 2\r\n\r\n{}$"), "content length and body")
+end
+
+do -- GET /kt/v1/inventory: the linked player's own records, compact rows
+  local function deep(v)
+    if type(v) == "table" then
+      local parts = {}
+      if #v > 0 or next(v) == nil then
+        for _, x in ipairs(v) do parts[#parts + 1] = deep(x) end
+        return "[" .. table.concat(parts, ",") .. "]"
+      end
+      local keys = {}
+      for k in pairs(v) do keys[#keys + 1] = k end
+      table.sort(keys)
+      for _, k in ipairs(keys) do parts[#parts + 1] = '"' .. k .. '":' .. deep(v[k]) end
+      return "{" .. table.concat(parts, ",") .. "}"
+    end
+    return type(v) == "string" and ('"' .. v .. '"') or tostring(v)
+  end
+  local function setup(inv)
+    local api = mock()
+    api.JsonEncode = deep
+    api.players[4] = { name = "Henry", in_world = true, health = 1, stamina = 1 }
+    api.players[5] = { name = "Other", in_world = true, health = 1, stamina = 1 }
+    api.GetPlayerInventory = function(pid) api.asked = pid return inv end
+    local kv = M.new(api)
+    kv.link(4, CODE)
+    return api, kv
+  end
+  local G = "e0db7ff2-cde0-455f-9af8-ce4f39055196"
+  local INV = "/kt/v1/inventory"
+
+  local api, kv = setup({ { class = G, amount = 5, health = 99.6, quality = 2, worn = true }, { class = G, amount = 2 } })
+  local status, body = kv.handle(req(CODE, INV), "r", 0)
+  check(status == 200, "inventory is 200")
+  check(api.asked == 4, "only the linked pid is read")
+  check(body:find('["' .. G .. '",5,99,2,1]', 1, true), "row: class, amount, condition, quality, worn")
+  check(body:find('["' .. G .. '",2,-1,0,0]', 1, true), "unknown condition is -1, unknown quality 0")
+  check(body:find('"total":2', 1, true), "total")
+  check(kv.handle(req("ABCDEFGHJK", INV), "r", 0) == 403, "inventory needs a link")
+  check(kv.handle((req(CODE, INV):gsub("GET", "POST")), "r", 0) == 404, "inventory is GET only")
+  check(api.messages[1].text:find("inventory", 1, true), "the link message names the inventory")
+
+  api.players[4].in_world = false
+  status, body = kv.handle(req(CODE, INV), "r", 0)
+  check(status == 200 and body:find('"inWorld":false', 1, true) and not body:find("items", 1, true), "no list outside the world")
+
+  -- a tagged item's own name: control characters dropped, an overlong one left out
+  api, kv = setup({ { class = G, amount = 1, id = 7, name = "Gold\nring" }, { class = G, amount = 1, id = 8, name = ("x"):rep(500) } })
+  _, body = kv.handle(req(CODE, INV), "r", 0)
+  check(body:find('1,-1,0,0,"Goldring"]', 1, true), "tagged name sent without control characters")
+  check(not body:find("xxx", 1, true), "overlong name not sent")
+
+  -- bounded: the answer always fits the trainer's 64 KiB limit and the socket buffer
+  local many = {}
+  for i = 1, 5000 do many[i] = { class = G, amount = 5000, health = 100, quality = 4, worn = true, name = '"\\"' .. i } end
+  api, kv = setup(many)
+  _, body = kv.handle(req(CODE, INV), "r", 0)
+  check(#body < 60000, "bounded answer (" .. #body .. " bytes)")
+  check(body:find('"total":5000', 1, true), "the real total is told")
+
+  -- malformed records are skipped, a failing API is reported
+  api, kv = setup({ "x", { amount = 1 }, { class = G, amount = 0 / 0 }, { class = G, amount = 1 } })
+  status, body = kv.handle(req(CODE, INV), "r", 0)
+  check(status == 200 and body:find('"total":1', 1, true), "malformed records skipped")
+  api.GetPlayerInventory = function() error("boom") end
+  status = kv.handle(req(CODE, INV), "r", 0)
+  check(status == 500, "a raising API is a 500")
+  api.GetPlayerInventory = nil
+  status, body = kv.handle(req(CODE, INV), "r2", 0)
+  check(status == 503 and body:find("server_api_missing", 1, true), "a server without the API says so")
 end
 
 print(string.format("%d checks, %d failures", count, failures))

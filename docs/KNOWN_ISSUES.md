@@ -314,7 +314,7 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   Pokazujemy je pod nazwą wewnętrzną z adnotacją.
 - **Elementy podrzędne dokumentów** (`DocumentContent`, `Image`, `Phase`: 577) nie wchodzą do
   definicji XML/JSON rekordu; eksportowany jest tylko element rekordu z atrybutami.
-- **Ikony przedmiotów** nie są wyświetlane (wymagałoby dekodowania DDS z innych paków).
+- ~~Ikony przedmiotów nie są wyświetlane.~~ Są od 2026-12-22 (D12), bez dekodowania DDS.
 - **Czcionka UI:** jeśli brakuje `C:\Windows\Fonts\segoeui.ttf`, zostaje czcionka ImGui bez polskich
   liter (zalogowane).
 - **Z niezależnej recenzji Stage 3:**
@@ -363,7 +363,7 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **Runda 2 nie była uruchomiona na żadnym serwerze ani w grze.** Testy to mocki. Test na
   prawdziwym procesie serwera 0.52 z rundy 1 nie obejmuje `kt_settings.lua`, wygasania linku ani
   `/kt_unlink`.
-- **Brak ikon** w Item Giver.
+- **Brak ikon** w konsolowym Item Giver. Menu w grze ma ikony (D12).
 - **Miejsce w ekwipunku:** API serwera nie zgłasza „braku miejsca”, więc nie ma takiego wyniku.
 - **Potwierdzenie „dokładnie o N”** może dać fałszywe „unconfirmed”, gdyby tryb gry zmieniał tę samą
   klasę w reakcji na nadanie (w tym samym wywołaniu).
@@ -379,5 +379,36 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 
 - **Nie potwierdzone w grze.** `CreateItem` pochodzi z kodu V1, ale logi V1 nie zawierają śladu jego użycia.
 - Przedmioty z modów serwera KCD:MP nie istnieją w SP, więc gra ich nie utworzy.
-- Przedmioty fabularne są odrzucane (jak w V1). „Item's own” oznacza najwyższą jakość przedmiotu.
+- Przedmioty fabularne można dodać (decyzja użytkownika); panel ostrzega, że kopia może zepsuć zadanie. „Item's own” oznacza najwyższą jakość przedmiotu.
 - W MP bez companiona przycisk jest nieaktywny i podaje powód (potwierdzone w `trainer.log` z 2026-12-22 18:59).
+
+## Regresja blokad MP (2026-12-22) — PRZYCZYNA USTALONA, NAPRAWIONA, NIE potwierdzona w grze
+
+- **Objaw** (`trainer.log`, sesja KCD:MP 21:36–21:41): menu pokazywało „Add to inventory” jako gotowe,
+  a potem 5478 razy `refused [no_channel]`. W `client.log` KCD:MP: 39 × `System.SetCVar refused: kt_out`.
+- **Przyczyna:** niezacommitowana wersja robocza usunęła rozpoznanie sesji MP (`return true`) i podpięła
+  usługę SP zamiast `kt_grant`. Każdy przedmiot z serii trafiał w ten sam zablokowany kanał.
+- **Naprawa:** powrót do D7/D9/D11, a odmowa dotycząca całej sesji przerywa serię po pierwszym przedmiocie.
+- **Nie powtarzać:** `kt_out` w MP nie działa. Odrzuca go klient KCD:MP.
+
+## Ekran przedmiotów z ikonami (2026-12-22) — ograniczenia
+
+- Bez ikony zostaje 14 z 3755 identyfikatorów (stan plików na tym komputerze). Powody: brak pliku w grze
+  albo mod używa innego formatu niż BC7 64×64 (DXT5/BC3). Pole pokazuje wtedy nazwę.
+- Sprawdzone w oknie testowym D3D12 z prawdziwym DLL i plikami gry, **nie w samej grze**. Warstwa debug
+  D3D12 nie jest zainstalowana, więc jej ostrzeżeń nie sprawdzono.
+- Dymek „Dodano…” sprawdzony w oknie testowym na drodze MP z atrapą `kt_grant`.
+
+## Funkcje według BSP (2026-12-23) — ograniczenia
+
+- **Brak funkcji w API Lua gry:** automatyczne kucie, warzenie i ostrzenie (są tylko przełączniki
+  ułatwiające kucie i ostrzenie), dodawanie punktów zdolności, mnożnik reputacji, niezużywanie się przedmiotów.
+  `SetItemHealth` i `WashItem` to węzły AI, nie funkcje Lua.
+- **Naprawa** zastępuje przedmiot nowym egzemplarzem, więc założone rzeczy trzeba założyć ponownie.
+  Przedmioty z zadań są pomijane.
+- **Brak obrażeń od upadku** to trwały buff: zapis zrobiony przy włączonej funkcji zachowuje go.
+- **Zmiana SP → MP przy włączonych funkcjach:** zmienionych wartości gry nie da się już przywrócić, bo
+  w MP nie działa Lua klienta.
+- **ESP:** najbliższe 160 obiektów. „Przeszukane” dotyczy skrzyń otwartych przy włączonym podglądzie.
+- **Okno testowe nie czyści bufora:** po zamknięciu menu zrzut nadal pokazuje stare okno. To nie błąd DLL.
+- `kt_vitals` 2.2.0 nie był uruchomiony na prawdziwym serwerze.

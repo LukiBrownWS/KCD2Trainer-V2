@@ -36,14 +36,24 @@ set(KT_V2_PORTABLE_SOURCES
   src/engine/player_state.cpp
   src/engine/player_state_poll.cpp
   src/engine/sp_item_grant.cpp
+  src/engine/player_features.cpp
+  src/engine/buffs.cpp
+  src/engine/esp_scan.cpp
+  src/engine/sp_game_actions.cpp
   src/core/kv_config.cpp
+  src/config/settings.cpp
+  src/config/options.cpp
   src/net/json.cpp
   src/data/link_code.cpp
   src/data/mp_session.cpp
   src/data/mp_status.cpp
   src/data/mp_poller.cpp
+  src/data/mp_inventory.cpp
   src/data/mp_item_grant.cpp
+  src/data/game_actions.cpp
   src/render/mp_panel_model.cpp
+  src/render/esp_view.cpp
+  src/render/hotkeys.cpp
   src/pak/zip_archive.cpp
   src/pak/inflate_stb.cpp
   src/items/item_xml.cpp
@@ -53,9 +63,11 @@ set(KT_V2_PORTABLE_SOURCES
   src/items/item_details.cpp
   src/items/item_templates.cpp
   src/items/item_repository.cpp
+  src/items/item_icons.cpp
   src/items/item_sources.cpp
   src/items/item_browser_model.cpp
   src/items/item_grant_form.cpp
+  src/items/inventory_view.cpp
 )
 if(WIN32)
   list(APPEND KT_V2_PORTABLE_SOURCES src/engine/memory_win.cpp src/loader/loader_paths.cpp
@@ -100,7 +112,8 @@ endif()
 if(WIN32)
   set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp src/render/dx12_renderer.cpp src/render/win32_input.cpp
     src/render/liveness_diagnostic.cpp src/render/proof_of_life.cpp src/render/player_state_panel.cpp
-    src/render/mp_panel.cpp src/render/item_browser_panel.cpp src/render/ui_font.cpp)
+    src/render/mp_panel.cpp src/render/item_browser_panel.cpp src/render/player_features_panel.cpp
+    src/render/world_panel.cpp src/render/main_window.cpp src/render/ui_widgets.cpp src/render/overlay.cpp src/render/ui_font.cpp)
   add_library(kt_v2_render STATIC ${KT_V2_RENDER_SOURCES})
   target_include_directories(kt_v2_render PUBLIC src)
   target_compile_definitions(kt_v2_render PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -134,6 +147,16 @@ if(WIN32)
   target_compile_definitions(KCD2TrainerV2Loader PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_options(KCD2TrainerV2Loader PRIVATE -municode ${KT_V2_WIN_LINK})
   target_link_libraries(KCD2TrainerV2Loader PRIVATE kt_v2_portable shell32 ole32 advapi32 user32)
+endif()
+
+# ---------------- standalone Item Giver (console, no DLL injection) ----------------
+if(WIN32)
+  add_executable(KCD2TrainerV2ItemGiver src/tools/item_giver_main.cpp)
+  set_target_properties(KCD2TrainerV2ItemGiver PROPERTIES OUTPUT_NAME "KCD2Trainer-V2-ItemGiver")
+  target_include_directories(KCD2TrainerV2ItemGiver PRIVATE src)
+  target_compile_definitions(KCD2TrainerV2ItemGiver PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_options(KCD2TrainerV2ItemGiver PRIVATE ${KT_V2_WIN_LINK})
+  target_link_libraries(KCD2TrainerV2ItemGiver PRIVATE kt_v2_portable shell32 ole32)
 endif()
 
 # ---------------- trainer DLL ----------------

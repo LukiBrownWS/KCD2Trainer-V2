@@ -1,0 +1,418 @@
+#include "engine/player_features.hpp"
+
+#include <charconv>
+
+#include "engine/buffs.hpp"
+
+namespace kt {
+namespace {
+constexpr double kPeriods[] = {0.1, 0.1, 1.0, 1.0, 1.0, 2.0,  0.05, 0.05, 3.0, 0.05, 0.05,  1.0, 1.0, 1.0, 2.0,  2.0, 2.0, 2.0};
+static_assert(sizeof(kPeriods) / sizeof(kPeriods[0]) == kPlayerToggles);
+// buff.xml: player_immortality_nonpersistent (is_persistent="false": never written into a save)
+constexpr const char* kGodBuff = "44e1ccc9-9252-48a9-922d-2ae4523c69a3";
+constexpr const char* kNoFallBuff = "4bc0b081-a57e-4e6e-8297-6d9db58b39b2";  // fall_damage: fdm=0, persistent
+
+std::string num(double v) {  // "0.5" whatever the CRT locale says
+    char buf[64];
+    const auto r = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, 4);
+    return r.ec == std::errc() ? std::string(buf, r.ptr) : std::string("0");
+}
+
+template <class Table>
+std::string names(const Table& t) {
+    std::string o = "{";
+    for (const auto& e : t) o += "'" + std::string(e.id) + "',";
+    return o + "}";
+}
+
+// Used by the toggles below the first six. KT2F lives in the game's Lua state between passes: the health,
+// needs and experience of the last pass, and the original value of every console variable we changed.
+const char* kHelpers =
+    "KT2F = KT2F or { cv = {} }\n"
+    "local F = KT2F\n"
+    // false on the first pass after a pause (switched on, a save loaded): nothing to compare with yet
+    "local function fresh(k, gap) local t = F[k .. '_t'] F[k .. '_t'] = now return t ~= nil and now >= t and now - t <= gap end\n"
+    "local function text(v) return (string.gsub(string.format('%.4f', v), ',', '.')) end\n"
+    "local function cvar(n, want)\n"
+    "  local v = tonumber(System.GetCVar(n)) assert(v)\n"
+    "  if F.cv[n] == nil then F.cv[n] = v end\n"
+    "  if type(want) == 'function' then want = want(F.cv[n]) end\n"
+    "  if math.abs(v - want) > 0.001 then System.SetCVar(n, text(want)) end\n"
+    "  assert(math.abs(tonumber(System.GetCVar(n)) - want) <= 0.001)\n"
+    "end\n"
+    "local function cvar_back(n)\n"
+    "  local v = F.cv[n] if v == nil then return end\n"
+    "  System.SetCVar(n, text(v)) assert(math.abs(tonumber(System.GetCVar(n)) - v) <= 0.001)\n"
+    "  F.cv[n] = nil\n"
+    "end\n"
+    // part of the health lost since the last pass comes back (keep = the part that stays lost)
+    "local function refund(k, keep)\n"
+    "  local live, was, h = fresh(k, 0.5), F[k], get('health')\n"
+    "  if live and was and h > 0 and h < was then\n"
+    "    s:SetState('health', math.min(mh, h + (was - h) * (1 - keep)))\n"
+    "    h = get('health')\n"
+    "  end\n"
+    "  F[k] = h\n"
+    "end\n"
+    // calls fn(entity, lost, now) for every living character near the player that has lost health
+    "local function hits(k, fn)\n"
+    "  local old = fresh(k, 0.5) and F[k] or {}\n"
+    "  local seen, me, bad = {}, tostring(p.id), nil\n"
+    "  for _, e in pairs(System.GetEntitiesInSphere(p:GetWorldPos(), 40) or {}) do\n"
+    "    if type(e) == 'table' and e.soul and e.actor and not e.dog and not e.horse and tostring(e.id) ~= me then\n"
+    "      local ok, h = pcall(e.soul.GetState, e.soul, 'health')\n"
+    "      h = ok and tonumber(h) or nil\n"
+    "      if h and h > 0 then\n"
+    "        local key = tostring(e.id)\n"
+    "        if old[key] and h < old[key] - 0.001 then\n"
+    "          local fine, err = pcall(fn, e, old[key] - h, h)\n"
+    "          if not fine then bad = err end\n"
+    "          h = tonumber(e.soul:GetState('health')) or h\n"
+    "        end\n"
+    "        seen[key] = h\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "  F[k] = seen\n"
+    "  assert(bad == nil, bad)\n"
+    "end\n";
+
+const char* kSmithingCvars[][2] = {{"wh_pl_BlacksmithPerfectStroke", "1"},
+                                   {"wh_pl_BlacksmithWorkpieceCannotBreak", "1"},
+                                   {"wh_pl_BlacksmithDisableHeatLoss", "1"},
+                                   {"wh_pl_BlacksmithQualityLossMultiplier", "0"}};
+
+// What a toggle does on each pass, beyond the first six.
+std::string on_body(PlayerToggle t, double value) {
+    switch (t) {
+        case PlayerToggle::IgnoreHits: return "refund('hp_all', 0)\n";
+        case PlayerToggle::DamageTaken: return "refund('hp_part', " + num(1 / value) + ")\n";
+        case PlayerToggle::NoFallDamage:
+            return "pcall(s.RemoveAllBuffsByGuid, s, '" + std::string(kNoFallBuff) + "')\ns:AddBuff('" + kNoFallBuff + "')\n";
+        case PlayerToggle::DamageDealt:
+            return "hits('dealt', function(e, lost) e.soul:DealDamage(0, lost * " + num(value - 1) + ", p.id) end)\n";
+        case PlayerToggle::OneHitKills:
+            return "hits('kill', function(e, _, h) e.soul:DealDamage(0, h + 1, p.id) end)\n";
+        case PlayerToggle::NeedsRate:
+            return "local live, o = fresh('needs', 3), {}\n"
+                   "for _, n in ipairs({ 'hunger', 'exhaust' }) do\n"
+                   "  local v, was = get(n), live and F.needs and F.needs[n]\n"
+                   "  if was and v < was then s:SetState(n, math.min(100, v + (was - v) * " + num(1 - value) + ")) v = get(n) end\n"
+                   "  o[n] = v\n"
+                   "end\n"
+                   "F.needs = o\n";
+        // How much experience a step of progress is worth is the game's business: one point is added and
+        // measured, then the rest in the same proportion.
+        case PlayerToggle::SkillXp:
+            return "local old, seen = fresh('xp', 5) and F.xp or {}, {}\n"
+                   "local function grow(list, level, progress, add)\n"
+                   "  for _, n in ipairs(list) do\n"
+                   "    local function read()\n"
+                   "      local a, l = pcall(s[level], s, n)\n"
+                   "      local b, g = pcall(s[progress], s, n)\n"
+                   "      return a and tonumber(l) or nil, b and tonumber(g) or nil\n"
+                   "    end\n"
+                   "    local l, g = read()\n"
+                   "    if l and g then\n"
+                   "      local was = old[n]\n"
+                   "      if was and was[1] == l and g > was[2] + 0.000001 then\n"
+                   "        local want = (g - was[2]) * " + num(value - 1) + "\n"
+                   "        s[add](s, n, 1)\n"
+                   "        local l1, g1 = read()\n"
+                   "        if l1 == l and g1 and g1 > g then\n"
+                   "          local more = math.min(want / (g1 - g) - 1, 5000)\n"
+                   "          if more > 0 then s[add](s, n, more) end\n"
+                   "        end\n"
+                   "        l, g = read()\n"
+                   "      end\n"
+                   "      seen[n] = { l, g }\n"
+                   "    end\n"
+                   "  end\n"
+                   "end\n"
+                   "grow(" + names(kSkills) + ", 'GetSkillLevel', 'GetSkillProgress', 'AddSkillXP')\n"
+                   "grow({'strength','agility','vitality','speech'}, 'GetStatLevel', 'GetStatProgress', 'AddStatXP')\n"
+                   "assert(next(seen) ~= nil)\n"
+                   "F.xp = seen\n";
+        case PlayerToggle::ImmuneAilments:
+            return "for _, g in ipairs(" + lua_buff_list(all_ailment_buffs()) + ") do s:RemoveAllBuffsByGuid(g) end\n"
+                   "for part = 1, 6 do pcall(s.HealBleeding, s, 1, part) end\n";
+        case PlayerToggle::AbilitiesUnlocked: return "cvar('wh_rpg_UnlockAll', 1)\n";
+        case PlayerToggle::EasySmithing: {
+            std::string c;
+            for (const auto& v : kSmithingCvars) c += "cvar('" + std::string(v[0]) + "', " + v[1] + ")\n";
+            return c;
+        }
+        case PlayerToggle::SafeSharpening: return "cvar('wh_pl_SharpeningEffDecMult', 0)\n";
+        case PlayerToggle::SharpeningSpeed:
+            return "cvar('wh_pl_SharpeningEffIncMult', function(v) return v * " + num(value) + " end)\n";
+        default: return {};
+    }
+}
+
+// Puts back what outlives the switch; empty = nothing does.
+std::string restore_body(PlayerToggle t) {
+    switch (t) {
+        case PlayerToggle::NoFallDamage: return "s:RemoveAllBuffsByGuid('" + std::string(kNoFallBuff) + "')\n";
+        case PlayerToggle::AbilitiesUnlocked: return "cvar_back('wh_rpg_UnlockAll')\n";
+        case PlayerToggle::EasySmithing: {
+            std::string c;
+            for (const auto& v : kSmithingCvars) c += "cvar_back('" + std::string(v[0]) + "')\n";
+            return c;
+        }
+        case PlayerToggle::SafeSharpening: return "cvar_back('wh_pl_SharpeningEffDecMult')\n";
+        case PlayerToggle::SharpeningSpeed: return "cvar_back('wh_pl_SharpeningEffIncMult')\n";
+        default: return {};
+    }
+}
+
+bool restores_cvars(PlayerToggle t) { return t != PlayerToggle::NoFallDamage && !restore_body(t).empty(); }
+
+std::string toggle_id(int i) { return player_toggle_id(static_cast<PlayerToggle>(i)); }
+
+std::string piece(const std::string& name, const std::string& body) {
+    return "try('" + name + "', function()\n" + body + "end)\n";
+}
+bool has_error(const std::string& errors, const std::string& name) {
+    return errors.find("|" + name + "|") != std::string::npos;
+}
+}  // namespace
+
+bool PlayerPass::any() const {
+    for (int i = 0; i < kPlayerToggles; ++i)
+        if (toggles[i] || restore[i]) return true;
+    return add_god_buff || remove_god_buff;
+}
+
+std::string build_player_pass_chunk(const PlayerPass& p) {
+    std::string c =
+        "local function out(s) System.SetCVar('kt_out', s) end\n"
+        "local p, errors = player, '|'\n"
+        "local s = type(p) == 'table' and p.soul or nil\n"
+        "local function try(n, f) if not pcall(f) then errors = errors .. n .. '|' end end\n"
+        "local function get(n) return assert(tonumber(s:GetState(n))) end\n"
+        "local mh, ms = 100, 100\n";
+    constexpr int kSimple = static_cast<int>(PlayerToggle::FastTravel) + 1;
+    bool helpers = false;
+    for (int i = 0; i < kPlayerToggles; ++i) helpers |= p.restore[i] || (i >= kSimple && p.toggles[i]);
+    if (helpers) c += "local now = " + num(p.now) + "\n" + kHelpers;
+    // console variables need no character: they come back in the main menu and on a loading screen too
+    for (int i = 0; i < kPlayerToggles; ++i)
+        if (p.restore[i] && restores_cvars(static_cast<PlayerToggle>(i)))
+            c += piece(toggle_id(i) + ".off", restore_body(static_cast<PlayerToggle>(i)));
+    c += "if type(p) ~= 'table' or p.id == nil or s == nil then out('no_player;' .. errors) return end\n"
+        "pcall(function() local v = tonumber(p.actor:GetMaxHealth()) if v and v > 0 then mh = v end end)\n"
+        "pcall(function() local v = tonumber(s:GetDerivedStat('mst')) if v and v > 0 then ms = v end end)\n";
+    // a dead character stays dead: health is only raised from above zero
+    if (p.remove_god_buff) c += piece("god_buff", "s:RemoveAllBuffsByGuid('" + std::string(kGodBuff) + "')\n");
+    if (p.add_god_buff)
+        c += piece("god_buff", "pcall(s.RemoveAllBuffsByGuid, s, '" + std::string(kGodBuff) + "')\ns:AddBuff('" +
+                                   std::string(kGodBuff) + "')\n");
+    const std::string bodies[] = {
+        "local h = get('health') if h > 0 and h < mh then s:SetState('health', mh) end\n",
+        "if get('stamina') < ms then s:SetState('stamina', ms) end\n",
+        "s:SetState('hunger', 100) assert(get('hunger') >= 99)\n",
+        "s:SetState('exhaust', 100) assert(get('exhaust') >= 99)\n",
+        "s:SetState('alcoholism', 0) assert(get('alcoholism') <= 1)\n",
+        "p.player:EnableFastTravel(true)\n"};
+    static_assert(kSimple == sizeof(bodies) / sizeof(bodies[0]));
+    for (int i = 0; i < kPlayerToggles; ++i) {
+        const auto t = static_cast<PlayerToggle>(i);
+        if (p.restore[i] && !restores_cvars(t)) c += piece(toggle_id(i) + ".off", restore_body(t));
+        if (p.toggles[i]) c += piece(toggle_id(i), i < kSimple ? bodies[i] : on_body(t, p.value[i]));
+    }
+    c += "out('ok;' .. errors)\n";
+    return c;
+}
+
+PlayerFeatures::PlayerFeatures(IScriptChannel& channel, std::function<bool()> is_single_player,
+                               std::function<void(const std::string&)> log)
+    : channel_(channel), is_single_player_(std::move(is_single_player)), log_(std::move(log)) {
+    state_.reason = "czekam na silnik gry";
+    for (int i = 0; i < kPlayerToggles; ++i) state_.value[i] = toggle_info(static_cast<PlayerToggle>(i)).preset;
+}
+
+void PlayerFeatures::set_unavailable(std::string reason) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.available = reason.empty();
+    state_.reason = std::move(reason);
+}
+
+PlayerFeaturesView PlayerFeatures::view() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return state_;
+}
+
+void PlayerFeatures::flush_log() {
+    std::vector<std::string> lines;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        lines.swap(lines_);
+    }
+    if (log_)
+        for (const auto& l : lines) log_("player: " + l);
+}
+
+void PlayerFeatures::set_toggle(PlayerToggle t, bool on) {
+    const int i = static_cast<int>(t);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!state_.available || state_.on[i] == on) return;
+    state_.on[i] = on;
+    state_.toggle_note[i].clear();
+    errors_[i] = 0;
+    next_[i] = 0;
+    if (on) restore_[i] = false;
+    if (t == PlayerToggle::GodMode) {
+        buff_next_ = 0;
+        buff_errors_ = 0;
+        buff_remove_ = false;
+    }
+    if (!on) switch_off(i);
+    lines_.push_back(toggle_id(i) + (on ? " on" : " off"));
+}
+
+void PlayerFeatures::switch_off(int i) {
+    state_.on[i] = false;
+    if (i == 0) {
+        buff_remove_ = true;
+        buff_next_ = 0;
+        buff_errors_ = 0;
+    } else if (!restore_body(static_cast<PlayerToggle>(i)).empty()) {
+        restore_[i] = true;
+        restore_next_[i] = 0;
+        restore_errors_[i] = 0;
+    }
+}
+
+void PlayerFeatures::set_value(PlayerToggle t, double value) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const int i = static_cast<int>(t);
+    state_.value[i] = clamp_toggle_value(t, value);
+    next_[i] = 0;
+}
+
+void PlayerFeatures::all_off() {
+    for (int i = 0; i < kPlayerToggles; ++i) set_toggle(static_cast<PlayerToggle>(i), false);
+}
+
+bool PlayerFeatures::at_rest() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!state_.available) return true;
+    for (int i = 0; i < kPlayerToggles; ++i)
+        if (state_.on[i] || restore_[i]) return false;
+    return !buff_remove_;
+}
+
+void PlayerFeatures::on_main_tick(double now) {
+    if (in_call_) return;
+    struct Guard {
+        bool& f;
+        explicit Guard(bool& x) : f(x) { f = true; }
+        ~Guard() { f = false; }
+    } guard(in_call_);
+    flush_log();
+
+    PlayerPass pass;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!state_.available) return;
+        for (int i = 0; i < kPlayerToggles; ++i)
+            if (state_.on[i] && now >= next_[i]) {
+                pass.toggles[i] = true;
+                next_[i] = now + kPeriods[i];
+            }
+        // one watcher is enough: the kill would otherwise be answered with extra damage
+        if (state_.on[static_cast<int>(PlayerToggle::OneHitKills)]) pass.toggles[static_cast<int>(PlayerToggle::DamageDealt)] = false;
+        pass.value = state_.value;
+        pass.now = now;
+        for (int i = 0; i < kPlayerToggles; ++i)
+            if (restore_[i] && now >= restore_next_[i]) {
+                pass.restore[i] = true;
+                restore_next_[i] = now + 0.5;
+            }
+        if ((state_.on[0] || buff_remove_) && now >= buff_next_) {
+            pass.add_god_buff = state_.on[0];
+            pass.remove_god_buff = !state_.on[0];
+            buff_next_ = now + (state_.on[0] ? kGodBuffRefreshSeconds : 0.5);
+        }
+    }
+    if (!pass.any()) return;
+    if (!is_single_player_()) {  // KCD:MP: the server owns these values (DECISIONS.md D7)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (int i = 0; i < kPlayerToggles; ++i) {
+                if (!state_.on[i]) continue;
+                state_.on[i] = false;
+                state_.toggle_note[i] = "wyłączono: to sesja KCD:MP – te wartości prowadzi serwer";
+                lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
+            }
+            buff_remove_ = false;
+            restore_.fill(false);  // no client script may run any more
+        }
+        return flush_log();
+    }
+
+    std::string reply;
+    if (channel_.ensure_out_cvar()) {
+        channel_.write_out("");
+        channel_.exec_lua(build_player_pass_chunk(pass), "@KCD2Trainer-V2/player_features");
+        reply = channel_.read_out();
+    }
+    const bool ok = reply.compare(0, 4, "ok;|") == 0;
+    const bool menu = reply.compare(0, 11, "no_player;|") == 0;  // no character, but the console variables were seen to
+    const std::string errors = ok ? reply.substr(3) : menu ? reply.substr(10) : std::string();
+    const bool no_player = menu || reply == "no_player";
+    const std::string why = no_player ? "żadna postać nie jest wczytana"
+                            : ok      ? "gra nie przyjęła zmiany"
+                                      : "gra nie odpowiedziała";
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        state_.waiting = no_player;
+        if (no_player) {
+            buff_remove_ = false;                       // nonpersistent: gone with the character
+            if (state_.on[0]) buff_next_ = now + 0.1;   // add it as soon as one is loaded
+            for (int i = 0; menu && i < kPlayerToggles; ++i)
+                if (pass.restore[i] && restores_cvars(static_cast<PlayerToggle>(i)) && !has_error(errors, toggle_id(i) + ".off"))
+                    restore_[i] = false;
+        } else {
+            for (int i = 0; i < kPlayerToggles; ++i) {
+                if (!pass.toggles[i] || !state_.on[i]) continue;
+                errors_[i] = !ok || has_error(errors, toggle_id(i)) ? errors_[i] + 1 : 0;
+                if (errors_[i] < kPlayerFeatureMaxErrors) continue;
+                switch_off(i);
+                state_.toggle_note[i] = "wyłączono: " + why;
+                lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
+            }
+            for (int i = 0; i < kPlayerToggles; ++i) {
+                if (!pass.restore[i] || !restore_[i]) continue;
+                if (ok && !has_error(errors, toggle_id(i) + ".off")) {
+                    restore_[i] = false;
+                } else if (++restore_errors_[i] >= kPlayerFeatureMaxErrors) {
+                    restore_[i] = false;
+                    state_.toggle_note[i] = "NIE udało się przywrócić ustawień gry – uruchom grę ponownie";
+                    lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
+                }
+            }
+            const bool buff_ok = ok && !has_error(errors, "god_buff");
+            // the switch may have been flipped while the script ran: judge only the current wish
+            if (pass.remove_god_buff && buff_remove_) {
+                if (buff_ok) {
+                    buff_remove_ = false;
+                } else if (++buff_errors_ >= kPlayerFeatureMaxErrors) {
+                    buff_remove_ = false;
+                    state_.toggle_note[0] = "NIE udało się zdjąć nieśmiertelności – wczytaj zapis, żeby zniknęła";
+                    lines_.push_back("player.god_mode " + state_.toggle_note[0]);
+                }
+            } else if (pass.add_god_buff && state_.on[0]) {
+                buff_errors_ = buff_ok ? 0 : buff_errors_ + 1;
+                if (buff_ok) state_.toggle_note[0].clear();
+                if (buff_errors_ == 3) {
+                    state_.toggle_note[0] = "gra odrzuciła nieśmiertelność – działa tylko uzupełnianie zdrowia";
+                    lines_.push_back("player.god_mode " + state_.toggle_note[0]);
+                }
+            }
+        }
+    }
+    flush_log();
+}
+
+}  // namespace kt

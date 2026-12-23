@@ -156,7 +156,7 @@ TEST(mp_poller_no_companion_port_means_not_configured_and_no_request) {
     CHECK_EQ(http.requests.size(), static_cast<std::size_t>(1));
     const auto s = poller.snapshot();
     CHECK(s.vitals_state == ProbeState::NotConfigured);
-    CHECK(s.vitals_reason.find("companion_port") != std::string::npos);
+    CHECK(s.vitals_reason.find("port companiona") != std::string::npos);
 }
 
 TEST(mp_poller_unknown_endpoint_is_not_configured) {
@@ -191,7 +191,7 @@ TEST(mp_poller_vitals_refusals_and_no_last_known_good) {
     poller.tick(1.0);
     const auto s = poller.snapshot();
     CHECK(s.vitals_state == ProbeState::Failed);
-    CHECK(s.vitals_reason.find("not linked yet") != std::string::npos);
+    CHECK(s.vitals_reason.find("brak połączenia") != std::string::npos);
     CHECK(s.vitals_reason.find("01Z0ZABJPX") == std::string::npos);  // review M6: the code stays out of reasons/logs
     CHECK_EQ(s.link_code, std::string("01Z0ZABJPX"));                 // ... and is shown from the snapshot instead
     CHECK_EQ(s.vitals.health, 0.0);  // the earlier 80 is not kept as a stale value
@@ -205,7 +205,7 @@ TEST(mp_poller_vitals_transport_failure_backs_off) {
     poller.tick(0.0);
     const auto s = poller.snapshot();
     CHECK(s.vitals_state == ProbeState::Failed);
-    CHECK(s.vitals_reason.find("unreachable") != std::string::npos);
+    CHECK(s.vitals_reason.find("nie odpowiada") != std::string::npos);
     const auto before = http.requests.size();
     poller.tick(1.0);
     poller.tick(2.0);
@@ -256,8 +256,6 @@ TEST(mp_config_parses_mp_ini) {
     CHECK(c.companion_host.empty());  // rejected, not passed on to WinHTTP
     c = kt::parse_mp_config("");
     CHECK_EQ(c.companion_port, 0);
-    CHECK(!kt::default_mp_ini_text().empty());
-    CHECK_EQ(kt::parse_mp_config(kt::default_mp_ini_text()).companion_port, 0);  // template configures nothing
 }
 
 TEST(mp_poller_without_link_code_does_not_query_the_companion) {
@@ -268,5 +266,18 @@ TEST(mp_poller_without_link_code_does_not_query_the_companion) {
     CHECK_EQ(http.requests.size(), static_cast<std::size_t>(1));  // status only
     const auto s = poller.snapshot();
     CHECK(s.vitals_state == ProbeState::NotConfigured);
-    CHECK(s.vitals_reason.find("link code") != std::string::npos);
+    CHECK(s.vitals_reason.find("kodu połączenia") != std::string::npos);
+}
+
+TEST(mp_poller_companion_address_can_change_while_running) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    MultiplayerPoller poller(http, mp_session(), MpConfig{}, "01Z0ZABJPX");
+    poller.tick(0.0);
+    CHECK(poller.snapshot().vitals_state == ProbeState::NotConfigured);
+    poller.set_companion(config_with_companion());
+    CHECK(poller.snapshot().vitals_state == ProbeState::Pending);
+    const std::size_t before = http.requests.size();
+    poller.tick(100.0);
+    CHECK(http.requests.size() > before);
 }

@@ -44,6 +44,9 @@ fi
 "$LUA_BIN" tests/lua/test_kt_vitals.lua
 "$LUA_BIN" tests/lua/test_kt_grant.lua
 "$LUA_BIN" tests/lua/test_sp_grant.lua "$BUILD_DIR"
+"$LUA_BIN" tests/lua/test_player_features.lua "$BUILD_DIR"
+"$LUA_BIN" tests/lua/test_sp_features.lua "$BUILD_DIR"
+"$LUA_BIN" tests/lua/test_esp.lua "$BUILD_DIR"
 
 ./scripts/check_distribution.sh "$BUILD_DIR"
 

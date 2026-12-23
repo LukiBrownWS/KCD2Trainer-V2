@@ -98,9 +98,10 @@ std::vector<std::uint32_t> ItemSearchIndex::run(const ItemQuery& q) const {
     for (std::uint32_t i = 0; i < recs.size(); ++i) {
         const ItemRecord& r = recs[i];
         if (!(q.families & family_bit(family_of(r.category)))) continue;
+        if (q.category >= 0 && q.category != static_cast<int>(r.category)) continue;
         if (r.dev && !q.include_dev) continue;
         if (r.category == ItemCategory::NpcTool && !q.include_npc_tools) continue;
-        if (q.quest_only && !r.quest) continue;
+        if (q.quest_only ? !r.quest : q.hide_quest && r.quest) continue;
         if (q.source == ItemSourceFilter::BaseGame && r.from_mod) continue;
         if (q.source == ItemSourceFilter::ServerMods && !r.from_mod) continue;
         bool ok = true;

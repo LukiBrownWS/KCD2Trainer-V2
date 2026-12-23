@@ -224,6 +224,27 @@ z identycznymi klasami.
 - Mechanizm V1 (`p.inventory:CreateItem`) na głównym wątku gry; most `kt_out` i tick hook bez zmian.
 - Kliknięcie tworzy najwyżej raz. Powtarzane jest tylko liczenie sztuk (do 3 s). Sukces wymaga
   przyrostu dokładnie o zleconą ilość.
-- **KCD:MP:** w sesji MP ta usługa nie powstaje i odmawia. Przedmioty dodaje tylko serwer (D9).
-  Natywnego zapisu ekwipunku po stronie klienta (jak w BSP) nie budujemy: omijałby kontrolę
-  przedmiotów serwera, którego operator się na to nie zgodził.
+- **KCD:MP:** w sesji MP ta usługa nie powstaje i odmawia. Przedmioty dodaje serwer (D9).
+
+## D12 — Ekran przedmiotów wzorowany na BSP: układ i funkcje, nie kod ani droga dodawania (2026-12-22)
+
+- **Decyzja użytkownika:** BSP jest głównym wzorem. Przeniesione: siatka ikon, grupy, przełącznik
+  przedmiotów z zadań, karta przedmiotu, pomarańczowy przycisk, dymek z wynikiem.
+- **Ikony:** `IPL_GameData.pak` i mody serwera, BC7 64×64. Bloki są kopiowane bez dekodowania do jednej
+  tekstury (4096 px szerokości), więc wystarcza jedno wysłanie do GPU i jeden deskryptor.
+- **Cena:** `Price` w tabelach to dziesiąte części grosza (13 → 1.3). Potwierdzone zrzutami z gry.
+- **KCD:MP bez zmian (D7, D9):** przedmioty dodaje serwer. Nie ma dodawania po stronie klienta z
+  pominięciem serwera ani podglądu pozycji innych graczy (ESP).
+
+## D13 — Funkcje i okno według zrzutów BSP: układ i zakres, przez API Lua gry (2026-12-23)
+
+- **Decyzja użytkownika:** odtworzyć opcje z ośmiu zrzutów BSP. Okno ma pasek z wyszukiwarką, panel boczny
+  z licznikami, dwie kolumny kart, „Reset” i „Zapisz konfigurację”.
+- **Droga:** własne funkcje Lua gry na głównym wątku (D6). Tylko Single Player; D7 i D9 bez zmian.
+- **ESP:** `engine/esp_scan` rozgląda się raz na sekundę i co klatkę oddaje kamerę oraz część listy
+  (najbliższe 160 obiektów). `render/esp_view` liczy, co narysować; `render/overlay` rysuje.
+- **Klawisze:** odczyt `GetAsyncKeyState` w wątku Present, tylko gdy gra jest na wierzchu i menu jest
+  zamknięte. Przechwytywanie wejścia (`win32_input`) bez zmian poza wybieralnym klawiszem menu.
+- **Wyładowanie:** osobny wątek wyłącza funkcje, czeka do 3 s na przywrócenie wartości gry i zdejmuje
+  hooki. DLL zostaje w pamięci, więc ponowne włączenie wymaga restartu gry.
+- **Opcje:** `config/options`, trzy profile w `settings.json`. Włączone funkcje wracają po starcie.

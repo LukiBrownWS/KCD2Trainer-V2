@@ -17,6 +17,9 @@ ItemFamily family_of(ItemCategory c) {
         case ItemCategory::Potion: return ItemFamily::Potions;
         case ItemCategory::Herb:
         case ItemCategory::CraftingMaterial: return ItemFamily::Materials;
+        case ItemCategory::Consumable:
+        case ItemCategory::Key:
+        case ItemCategory::Dice: return ItemFamily::Usable;
         case ItemCategory::Document: return ItemFamily::Documents;
         default: return ItemFamily::Other;
     }
@@ -59,8 +62,52 @@ const char* to_string(ItemFamily f) {
         case ItemFamily::Food: return "Food";
         case ItemFamily::Potions: return "Potions";
         case ItemFamily::Materials: return "Materials";
+        case ItemFamily::Usable: return "Usable";
         case ItemFamily::Documents: return "Documents";
         default: return "Other";
+    }
+}
+
+const char* label_pl(ItemCategory c) {
+    switch (c) {
+        case ItemCategory::MeleeWeapon: return "Broń biała";
+        case ItemCategory::Shield: return "Tarcza";
+        case ItemCategory::RangedWeapon: return "Broń dystansowa";
+        case ItemCategory::Ammo: return "Amunicja";
+        case ItemCategory::Armor: return "Zbroja";
+        case ItemCategory::Clothing: return "Ubranie";
+        case ItemCategory::Jewelry: return "Biżuteria / dodatek";
+        case ItemCategory::HorseGear: return "Rząd koński";
+        case ItemCategory::UnclassifiedWearable: return "Noszone (bez klasy)";
+        case ItemCategory::Food: return "Jedzenie / napój";
+        case ItemCategory::Potion: return "Mikstura / alchemia";
+        case ItemCategory::Consumable: return "Zestaw / bandaż / maść";
+        case ItemCategory::Herb: return "Zioło";
+        case ItemCategory::CraftingMaterial: return "Surowiec";
+        case ItemCategory::Document: return "Dokument";
+        case ItemCategory::Key: return "Klucz";
+        case ItemCategory::Money: return "Pieniądze";
+        case ItemCategory::Dice: return "Kości / odznaka";
+        case ItemCategory::Container: return "Pojemnik";
+        case ItemCategory::Misc: return "Różne";
+        case ItemCategory::Pickable: return "Przedmiot do podniesienia";
+        case ItemCategory::NpcTool: return "Narzędzie postaci niezależnej";
+        case ItemCategory::Alias: return "Alias";
+        default: return "Inne";
+    }
+}
+
+const char* label_pl(ItemFamily f) {
+    switch (f) {
+        case ItemFamily::Weapons: return "Broń";
+        case ItemFamily::Armor: return "Zbroje";
+        case ItemFamily::Clothing: return "Ubrania";
+        case ItemFamily::Food: return "Jedzenie";
+        case ItemFamily::Potions: return "Mikstury";
+        case ItemFamily::Materials: return "Surowce";
+        case ItemFamily::Usable: return "Przedmioty użytkowe";
+        case ItemFamily::Documents: return "Dokumenty";
+        default: return "Pozostałe";
     }
 }
 

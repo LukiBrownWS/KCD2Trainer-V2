@@ -1,0 +1,119 @@
+#include "test.hpp"
+
+#include <set>
+
+#include "render/hotkeys.hpp"
+#include "render/input_toggle.hpp"
+
+using namespace kt;
+using namespace kt::render;
+namespace {
+struct FakeActions final : IGameActions {
+    GameActionsView v;
+    std::vector<ActionKind> sent;
+    FakeActions() { v.available = true; }
+    GameActionsView view() override { return v; }
+    GameActionsView peek() const override { return v; }
+    std::string submit(const GameAction& a) override { return sent.push_back(a.kind), ""; }
+    void set_toggle(PlayerToggle t, bool on) override { v.on[static_cast<std::size_t>(t)] = on; }
+    void set_toggle_value(PlayerToggle t, double x) override { v.value[static_cast<std::size_t>(t)] = x; }
+};
+struct Keys {
+    KeyPoller p;
+    std::set<int> down;
+    void frame(bool active = true) {
+        p.update(active, [this](int vk) { return down.count(vk) != 0; });
+    }
+    void press(int vk) {
+        down.insert(vk);
+        frame();
+    }
+};
+constexpr int kGod = static_cast<int>(PlayerToggle::GodMode);
+}  // namespace
+
+TEST(hotkeys_count_a_press_once_and_ignore_keys_held_from_before) {
+    Keys k;
+    k.press('J');
+    CHECK(!k.p.pressed('J') && k.p.held('J'));  // the first look only primes
+    k.down.clear();
+    k.frame();
+    k.press('J');
+    CHECK(k.p.pressed('J') && k.p.first_pressed() == 'J');
+    k.frame();
+    CHECK(!k.p.pressed('J'));
+    k.frame(false);  // another window is in front
+    k.frame();
+    CHECK(!k.p.pressed('J'));
+}
+
+TEST(hotkeys_flip_bound_switches_only_with_the_menu_closed) {
+    Keys k;
+    LiveOptions o;
+    FakeActions a;
+    k.frame();
+    k.press('J');
+    CHECK(handle_hotkeys(k.p, true, o, &a).messages.empty() && !o.on("cross.enabled"));
+    CHECK_EQ(handle_hotkeys(k.p, false, o, &a).messages.size(), 1u);
+    CHECK(o.on("cross.enabled"));
+    o.set_key("player.god_mode", 0x70);
+    k.press(0x70);
+    handle_hotkeys(k.p, false, o, &a);
+    CHECK(a.v.on[kGod] && o.on("player.god_mode"));  // both the game and the profile
+    o.set_key("heal", 0x71);
+    k.press(0x71);
+    handle_hotkeys(k.p, false, o, &a);
+    CHECK(a.sent == std::vector<ActionKind>{ActionKind::Heal});
+    a.v.available = false;
+    a.v.reason = "powód";
+    CHECK(flip("player.god_mode", o, &a).find("powód") != std::string::npos && a.v.on[kGod]);
+}
+
+TEST(hotkeys_quick_bar_uses_digits_only_while_its_key_is_held) {
+    Keys k;
+    LiveOptions o;
+    FakeActions a;
+    o.set("ui.quickbar", 1);
+    o.set_favourite("player.god_mode", true);
+    o.set_favourite("esp.enabled", true);
+    o.set_favourite("heal", true);  // not a switch
+    CHECK(quick_bar(o) == (std::vector<std::string>{"esp.enabled", "player.god_mode"}));
+    k.frame();
+    k.press('2');
+    CHECK(!handle_hotkeys(k.p, false, o, &a).show_quick_bar && !a.v.on[kGod]);
+    k.down = {0x02};
+    k.frame();
+    k.press('2');
+    CHECK(handle_hotkeys(k.p, false, o, &a).show_quick_bar && a.v.on[kGod] && !o.on("esp.enabled"));
+}
+
+TEST(hotkeys_panic_key_wins) {
+    Keys k;
+    LiveOptions o;
+    k.frame();
+    k.press(0x2E);
+    CHECK(handle_hotkeys(k.p, false, o, nullptr).panic);
+    CHECK(!handle_hotkeys(k.p, true, o, nullptr).panic);  // DELETE also edits text in the menu
+}
+
+TEST(hotkeys_profile_is_applied_to_the_game) {
+    LiveOptions o;
+    FakeActions a;
+    a.v.on[static_cast<int>(PlayerToggle::NoHunger)] = true;
+    set_game_toggle(PlayerToggle::DamageDealt, true, o, a);
+    set_game_value(PlayerToggle::DamageDealt, 99, o, a);
+    FakeActions fresh;
+    fresh.v.on[static_cast<int>(PlayerToggle::NoHunger)] = true;
+    apply_game_toggles(o, fresh);
+    CHECK(fresh.v.on[static_cast<int>(PlayerToggle::DamageDealt)] && !fresh.v.on[static_cast<int>(PlayerToggle::NoHunger)]);
+    CHECK_EQ(fresh.v.value[static_cast<int>(PlayerToggle::DamageDealt)], 20.0);
+}
+
+TEST(menu_key_can_be_changed) {
+    MenuToggle t;
+    t.set_open_key(0x24);
+    t.on_key(0x2D, true, false);
+    CHECK(!t.is_open());
+    t.on_key(0x24, true, false);
+    CHECK(t.is_open());
+}

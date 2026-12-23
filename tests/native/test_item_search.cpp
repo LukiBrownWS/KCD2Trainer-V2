@@ -82,6 +82,10 @@ TEST(item_search_filters_family_dev_npc_quest) {
     q.families = kAllFamilies;
     q.quest_only = true;
     CHECK_EQ(ids(d, idx.run(q))[0], std::string("33333333-cccc"));
+    q.hide_quest = true;  // asked for only them: they are shown
+    CHECK_EQ(idx.run(q).size(), static_cast<std::size_t>(1));
+    q.quest_only = false;
+    CHECK_EQ(idx.run(q).size(), static_cast<std::size_t>(5));  // everything but the quest apple
 }
 
 TEST(item_search_sorting) {

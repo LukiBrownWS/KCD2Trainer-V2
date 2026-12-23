@@ -1,0 +1,39 @@
+// The menu's building blocks, laid out like BSP's: rounded cards in two columns, rows with a title and a
+// small description on the left and the control on the right. Every switch, value and action goes through
+// the functions of render/hotkeys, so the menu, the key binds and the quick bar do the same thing.
+#pragma once
+#include <imgui.h>
+
+#include <string>
+
+#include "render/hotkeys.hpp"
+
+namespace kt::render {
+
+struct RowContext {
+    LiveOptions* options = nullptr;
+    IGameActions* actions = nullptr;
+    GameActionsView view;     // this frame's
+    std::string* error = nullptr;
+    std::string* binding = nullptr;  // the id waiting for a key ("" = none)
+};
+
+bool begin_card(const char* title, const char* status = nullptr);  // false = collapsed; always call end_card()
+void end_card();
+bool begin_columns(const char* id);  // two columns; next_column() before each, ImGui::EndTable() after
+void next_column();
+
+bool switch_control(const char* id, bool on, bool enabled = true);  // true = clicked
+void row_text(const char* title, const char* note, float control_width);  // then the control, then row_end()
+void row_end();
+
+void option_row(RowContext& c, const char* id);        // any kind; "<id>.colour" is drawn next to its switch
+void toggle_row(RowContext& c, PlayerToggle t);        // a game toggle, with its value
+void action_row(RowContext& c, ActionKind k, const char* note, const char* button);
+bool button_row(const char* title, const char* note, const char* button);
+void key_row(RowContext& c, const char* id);           // an option holding a key
+void bind_row(RowContext& c, const char* id, const char* title);  // the key bound to a switch or an action
+void any_row(RowContext& c, const std::string& id);    // whichever of the above fits
+bool can_show(const std::string& id);
+
+}  // namespace kt::render

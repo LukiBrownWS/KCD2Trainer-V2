@@ -77,7 +77,7 @@ TEST(item_details_show_known_values_and_mark_missing_ones) {
     CHECK(has_row(potion, "Name", "Saviour \"Schnapps\" & co"));
     CHECK(has_row(potion, "Category", "Potion / alchemy"));
     CHECK(has_row(potion, "Type", "potion"));
-    CHECK(has_row(potion, "Price", "50"));
+    CHECK(has_row(potion, "Price", "5 groschen"));
     CHECK(has_row(potion, "Weight", "0.2"));
     CHECK(has_row(potion, "Health benefit", "40"));
     CHECK(has_row(potion, "Description", "(not in the localization data)"));
@@ -87,7 +87,9 @@ TEST(item_details_show_known_values_and_mark_missing_ones) {
     CHECK(has_row(armour, "Price", "\"x\" (not a number)"));
     CHECK(has_row(armour, "Name", "plate (no localized name)"));
     const auto potion_pl = build_item_details(rec(d, "ss-1"), Language::Polish);  // review M5: fallback is marked
-    CHECK(has_row(potion_pl, "Name", "Saviour \"Schnapps\" & co (EN - no PL entry)"));
+    CHECK(has_row(potion_pl, "Nazwa", "Saviour \"Schnapps\" & co (EN – brak polskiej nazwy)"));
+    CHECK(has_row(potion_pl, "Kategoria", "Mikstura / alchemia"));
+    CHECK(has_row(potion_pl, "Najwyższa jakość", "(brak w danych gry)"));
     bool issue = false;
     for (const auto& r : armour) issue = issue || r.label == "Data issue";
     CHECK(issue);
