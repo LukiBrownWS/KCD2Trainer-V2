@@ -10,6 +10,7 @@
 #include <string>
 
 #include "config/settings.hpp"
+#include "core/guard.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
 #include "data/data_source.hpp"
@@ -135,7 +136,7 @@ void on_main_tick() {
 // (timeouts are per phase) - see docs/KNOWN_ISSUES.md.
 DWORD WINAPI mp_worker(LPVOID) {
     while (!g_stop.load()) {
-        g_mp_poller->tick(now_seconds());
+        run_guarded("mp: worker", [] { g_mp_poller->tick(now_seconds()); });
         Sleep(100);
     }
     // Signalled as the last thing this DLL's code does on this thread: waiting on this event
@@ -149,7 +150,7 @@ DWORD WINAPI mp_worker(LPVOID) {
 // query blocks the poller for seconds, and every "Add to inventory" waited behind it.
 DWORD WINAPI grant_worker(LPVOID) {
     while (!g_stop.load()) {
-        g_grant->tick(now_seconds());
+        run_guarded("grant: worker", [] { g_grant->tick(now_seconds()); });
         Sleep(50);
     }
     SetEvent(g_grant_worker_done);  // last, as in mp_worker

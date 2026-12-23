@@ -49,7 +49,7 @@ TEST(live_poller_end_to_end_when_requested) {
     CHECK(s.session_state == kt::ProbeState::Ok);
     CHECK(s.vitals_state == kt::ProbeState::Failed);
     CHECK(s.vitals.outcome == kt::VitalsOutcome::NotLinked);
-    CHECK(s.vitals_reason.find("not linked yet") != std::string::npos);
+    CHECK(s.vitals_reason.find("/kt_link") != std::string::npos);  // tells the player what to do
     std::printf("  live e2e: session=%s vitals_reason=%s\n", s.server.gamemode.c_str(), s.vitals_reason.c_str());
 }
 #endif

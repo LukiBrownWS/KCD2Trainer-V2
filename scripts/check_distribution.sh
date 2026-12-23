@@ -11,13 +11,14 @@ cd "$(dirname "$0")/.."
 BUILD_DIR="${1:-${KT_BUILD_DIR:-build}}"
 EXE="$BUILD_DIR/KCD2Trainer-V2.exe"
 DLL="$BUILD_DIR/KCD2Trainer-V2.dll"
+GIVER="$BUILD_DIR/KCD2Trainer-V2-ItemGiver.exe"
 # libssp/libatomic/libquadmath are not currently pulled in by anything this project links, but
 # -static would already statically link them too if they ever were; listed here as well so the
 # check still catches it if that ever stops being true.
 FORBIDDEN='libgcc_s|libstdc\+\+|libwinpthread|libssp|libatomic|libquadmath'
 
 fail=0
-for bin in "$EXE" "$DLL"; do
+for bin in "$EXE" "$DLL" "$GIVER"; do
     if [ ! -f "$bin" ]; then
         echo "check_distribution: $bin does not exist (build it first)" >&2
         fail=1
@@ -35,4 +36,4 @@ if [ "$fail" -ne 0 ]; then
     echo "check_distribution: FAILED" >&2
     exit 1
 fi
-echo "check_distribution: OK ($EXE and $DLL have no MinGW runtime dependency)"
+echo "check_distribution: OK ($EXE, $DLL and $GIVER have no MinGW runtime dependency)"

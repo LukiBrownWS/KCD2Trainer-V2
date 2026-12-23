@@ -1,5 +1,6 @@
 #include "render/dx12_hook.hpp"
 
+#include "core/guard.hpp"
 #include "core/log.hpp"
 
 #include <atomic>
@@ -122,7 +123,8 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_trampoline(
         ID3D12CommandQueue* queue = nullptr;
         if (SUCCEEDED(device->QueryInterface(IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue))) && queue) {
             g_saw_independent_swap_chain_creation.store(true, std::memory_order_release);
-            if (g_callbacks.on_create_swap_chain) g_callbacks.on_create_swap_chain(hwnd, queue, *swap_chain);
+            if (g_callbacks.on_create_swap_chain)
+                run_guarded("dx12_hook: swap chain created", [&] { g_callbacks.on_create_swap_chain(hwnd, queue, *swap_chain); });
             queue->Release();
         }
     }
@@ -158,13 +160,30 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_trampoline(IDXGIFactory* self, IUnkn
                 DXGI_SWAP_CHAIN_DESC sc_desc{};
                 HWND hwnd = SUCCEEDED((*swap_chain)->GetDesc(&sc_desc)) ? sc_desc.OutputWindow : nullptr;
                 g_saw_independent_swap_chain_creation.store(true, std::memory_order_release);
-                if (g_callbacks.on_create_swap_chain) g_callbacks.on_create_swap_chain(hwnd, queue, swap_chain1);
+                if (g_callbacks.on_create_swap_chain)
+                    run_guarded("dx12_hook: swap chain created", [&] { g_callbacks.on_create_swap_chain(hwnd, queue, swap_chain1); });
                 swap_chain1->Release();
             }
             queue->Release();
         }
     }
     return hr;
+}
+
+// The trainer's own work around the game's Present. Nothing may be thrown into the game's frames.
+// A failed draw may leave an ImGui frame half built, so drawing stays off from then on.
+std::atomic<bool> g_draw_failed{false};
+void before_present_guarded(IDXGISwapChain* chain) {
+    if (!g_callbacks.on_before_present || g_draw_failed.load(std::memory_order_acquire)) return;
+    if (!run_guarded("dx12_hook: drawing switched off", [&] { g_callbacks.on_before_present(chain); }))
+        g_draw_failed.store(true, std::memory_order_release);
+}
+void after_present_guarded(IDXGISwapChain* chain, HRESULT hr) {
+    if (g_callbacks.on_present) run_guarded("dx12_hook: after Present", [&] { g_callbacks.on_present(chain, hr); });
+}
+void resize_guarded(IDXGISwapChain* chain, bool before) {
+    if (g_callbacks.on_resize_buffers)
+        run_guarded("dx12_hook: ResizeBuffers", [&] { g_callbacks.on_resize_buffers(chain, before); });
 }
 
 HRESULT STDMETHODCALLTYPE present_trampoline(IDXGISwapChain* self, UINT sync_interval, UINT flags) {
@@ -177,10 +196,10 @@ HRESULT STDMETHODCALLTYPE present_trampoline(IDXGISwapChain* self, UINT sync_int
     const bool armed = g_armed.load(std::memory_order_acquire);
     if (armed) {
         g_saw_independent_present.store(true, std::memory_order_release);
-        if (g_callbacks.on_before_present) g_callbacks.on_before_present(self);
+        before_present_guarded(self);
     }
     HRESULT hr = original ? original(self, sync_interval, flags) : E_UNEXPECTED;
-    if (armed && g_callbacks.on_present) g_callbacks.on_present(self, hr);
+    if (armed) after_present_guarded(self, hr);
     return hr;
 }
 
@@ -196,10 +215,10 @@ HRESULT STDMETHODCALLTYPE present1_trampoline(IDXGISwapChain1* self, UINT sync_i
     auto* base = reinterpret_cast<IDXGISwapChain*>(self);
     if (armed) {
         g_saw_independent_present.store(true, std::memory_order_release);
-        if (g_callbacks.on_before_present) g_callbacks.on_before_present(base);
+        before_present_guarded(base);
     }
     HRESULT hr = original ? original(self, sync_interval, flags, params) : E_UNEXPECTED;
-    if (armed && g_callbacks.on_present) g_callbacks.on_present(base, hr);
+    if (armed) after_present_guarded(base, hr);
     return hr;
 }
 
@@ -212,9 +231,9 @@ HRESULT STDMETHODCALLTYPE resize_buffers_trampoline(IDXGISwapChain* self, UINT b
         return original ? original(self, buffer_count, width, height, format, flags) : E_UNEXPECTED;
     }
     const bool armed = g_armed.load(std::memory_order_acquire);
-    if (armed && g_callbacks.on_resize_buffers) g_callbacks.on_resize_buffers(self, /*before=*/true);
+    if (armed) resize_guarded(self, /*before=*/true);
     HRESULT hr = original ? original(self, buffer_count, width, height, format, flags) : E_UNEXPECTED;
-    if (armed && SUCCEEDED(hr) && g_callbacks.on_resize_buffers) g_callbacks.on_resize_buffers(self, /*before=*/false);
+    if (armed && SUCCEEDED(hr)) resize_guarded(self, /*before=*/false);
     return hr;
 }
 

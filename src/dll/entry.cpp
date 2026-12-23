@@ -24,12 +24,13 @@
 //     a bounded join crashed the host, an unbounded join hung), so that state is leaked instead.
 #include <windows.h>
 
+#include "core/guard.hpp"
 #include "dll/trainer_entry.hpp"
 
 namespace {
 
 DWORD WINAPI init_thread(LPVOID module) {
-    kt::InitializeTrainer(static_cast<HMODULE>(module));
+    kt::run_guarded("init", [module] { kt::InitializeTrainer(static_cast<HMODULE>(module)); });
     return 0;
 }
 
