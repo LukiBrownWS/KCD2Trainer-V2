@@ -43,14 +43,15 @@ set(KT_V2_PORTABLE_SOURCES
   src/core/kv_config.cpp
   src/config/settings.cpp
   src/config/options.cpp
-  src/net/json.cpp
+  src/core/json.cpp
   src/data/link_code.cpp
   src/data/mp_session.cpp
   src/data/mp_status.cpp
   src/data/mp_poller.cpp
   src/data/mp_inventory.cpp
   src/data/mp_item_grant.cpp
-  src/data/game_actions.cpp
+  src/contracts/game_actions.cpp
+  src/contracts/companion_config.cpp
   src/render/mp_panel_model.cpp
   src/render/esp_view.cpp
   src/render/hotkeys.cpp

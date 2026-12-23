@@ -14,29 +14,13 @@
 #include <string>
 #include <string_view>
 
+#include "contracts/companion_config.hpp"
 #include "data/mp_inventory.hpp"
 #include "data/mp_session.hpp"
 #include "data/mp_status.hpp"
 #include "net/http_client.hpp"
 
 namespace kt {
-
-struct MpConfig {
-    std::uint16_t companion_port = 0;  // 0 = no companion (the settings' default is kDefaultCompanionPort)
-    std::string companion_host;        // empty = the KCD:MP server's own host
-    double status_interval_seconds = 10.0;
-    double vitals_interval_seconds = 1.0;
-    double inventory_interval_seconds = 5.0;
-    double unsupported_backoff_seconds = 60.0;  // a companion without the inventory route
-    double failure_backoff_seconds = 5.0;
-    int timeout_ms = 3000;
-};
-
-constexpr std::uint16_t kDefaultCompanionPort = 27880;  // kt_vitals' own default
-
-// The older mp.ini (before settings.json) -> MpConfig. Invalid values are dropped (left unset).
-MpConfig parse_mp_config(std::string_view text);
-bool valid_companion_host(std::string_view host);
 
 // Where the server operator's companion is, or why there is none to ask.
 struct CompanionTarget {
@@ -48,28 +32,6 @@ CompanionTarget resolve_companion(const SessionInfo& session, const MpConfig& co
 
 // Why nothing can be asked of the companion, for the player: what is missing and where.
 std::string companion_silent_text(std::uint16_t port, const net::HttpResponse& resp);
-
-enum class ProbeState { NotConfigured, Pending, Ok, Failed };
-
-struct MultiplayerState {
-    bool is_multiplayer = false;
-    bool kcdmp_module_loaded = false;
-    bool endpoint_known = false;
-
-    ProbeState session_state = ProbeState::Pending;
-    std::string session_reason;  // why, whenever session_state != Ok
-    ServerStatus server;
-    int self_listed = -1;  // 1 our -KcdMp_name is in playerList, 0 it is not, -1 cannot tell
-
-    ProbeState vitals_state = ProbeState::Pending;
-    std::string vitals_reason;  // why, whenever vitals_state != Ok
-    VitalsReply vitals;         // values meaningful only when vitals_state == Ok
-    std::string link_code;
-
-    ProbeState inventory_state = ProbeState::Pending;
-    std::string inventory_reason;                   // why, whenever inventory_state != Ok
-    std::shared_ptr<const OwnInventory> inventory;  // set only when inventory_state == Ok
-};
 
 class MultiplayerPoller {
 public:

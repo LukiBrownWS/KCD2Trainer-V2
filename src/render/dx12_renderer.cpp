@@ -892,12 +892,12 @@ kt::render::ItemBrowserPanel* Dx12Renderer::item_browser_for_test() const {
     return ui_.items;
 }
 
-void Dx12Renderer::set_multiplayer_source(const MultiplayerDataSource* source) {
+void Dx12Renderer::set_multiplayer_source(const IMultiplayerSource* source) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     ui_.multiplayer = source;
 }
 
-const MultiplayerDataSource* Dx12Renderer::multiplayer_source_for_test() const {
+const IMultiplayerSource* Dx12Renderer::multiplayer_source_for_test() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     return ui_.multiplayer;
 }

@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "config/options.hpp"
-#include "data/mp_poller.hpp"
+#include "contracts/companion_config.hpp"
 
 namespace kt {
 

@@ -7,6 +7,8 @@
 // not exercised here - see Task 10's real-game run for that.
 #include "render/dx12_renderer.hpp"
 #include "render/item_browser_panel.hpp"
+#include "data/mp_data_source.hpp"
+#include "engine/sp_data_source.hpp"
 #include "test.hpp"
 
 #include <atomic>

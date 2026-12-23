@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "net/json.hpp"
+#include "core/json.hpp"
 
 namespace kt {
 namespace {

@@ -1,4 +1,4 @@
-#include "data/game_actions.hpp"
+#include "contracts/game_actions.hpp"
 
 #include <algorithm>
 #include <charconv>

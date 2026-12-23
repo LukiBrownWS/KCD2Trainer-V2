@@ -1,6 +1,6 @@
 #include "data/mp_status.hpp"
 
-#include "net/json.hpp"
+#include "core/json.hpp"
 
 namespace kt {
 

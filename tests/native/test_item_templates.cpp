@@ -5,7 +5,7 @@
 #include "items/item_database.hpp"
 #include "items/item_details.hpp"
 #include "items/item_templates.hpp"
-#include "net/json.hpp"
+#include "core/json.hpp"
 
 using namespace kt::items;
 

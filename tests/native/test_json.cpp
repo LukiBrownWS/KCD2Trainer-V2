@@ -2,7 +2,7 @@
 
 #include <clocale>
 
-#include "net/json.hpp"
+#include "core/json.hpp"
 
 using kt::net::JsonValue;
 using kt::net::parse_json;

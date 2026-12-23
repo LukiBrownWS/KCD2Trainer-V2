@@ -86,7 +86,8 @@ odpowiedzi odnotuj i oznacz zmianę jako nieprzejrzaną.
 
 ```sh
 export PATH=/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH:/c/Users/lukib/AppData/Local/Programs/Lua/bin
-./scripts/test.sh --build-dir <katalog>            # testy, Lua, check_distribution, smoke prawdziwej DLL
+./scripts/test.sh --build-dir <katalog> [--no-smoke]  # warstwy, testy, Lua, check_distribution, smoke DLL
+# KT_NO_SMOKE=1 nie zawsze dociera do test.sh — przy działającej grze używaj --no-smoke
 ./scripts/live_companion.sh <katalog> /c/Users/lukib/Downloads/kcdmp-sdk/server/windows
 git status --short; git log --oneline main..HEAD
 ```

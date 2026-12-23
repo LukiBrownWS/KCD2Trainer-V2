@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "data/game_actions.hpp"
+#include "contracts/game_actions.hpp"
 #include "engine/player_features.hpp"
 #include "engine/script_channel.hpp"
 

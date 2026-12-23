@@ -8,7 +8,7 @@
 #include <cmath>
 #include <utility>
 
-#include "net/json.hpp"
+#include "core/json.hpp"
 
 namespace kt {
 namespace {

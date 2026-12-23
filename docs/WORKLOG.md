@@ -683,3 +683,20 @@ KCD2Trainer-V2.exe: 2e281773eb91b5c9bdb28325da1846f0d77df556832aed2276c3d286b4e5
 KCD2Trainer-V2.dll: 2d0216e55af9207ac0371e5d74ed6ff65bcc440451ed573abfba44d48be5162b
 KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a3989175fd3e52926
 ```
+
+## 2026-12-23 — Reset architektury, iteracja 1: warstwy A–E, kontrakty, test warstw
+
+- Nowy `docs/ARCHITECTURE.md`: warstwy, inwentarz (natywne / Lua / `kt_out` / companion / UI samo), lista tego,
+  co jeszcze jest źle rozdzielone.
+- `src/contracts/` (warstwa A): `data_source`, `multiplayer_state`, `companion_config`, `esp` (`IEspSource`),
+  `game_actions`, `geometry`. `data/data_source.hpp` podzielony na kontrakt i dwóch dostawców
+  (`engine/sp_data_source.hpp`, `data/mp_data_source.hpp`). UI zna `IMultiplayerSource`/`IEspSource`, nie
+  `MultiplayerDataSource`/`EspScanner`. `net/json` → `core/json`. Zachowanie bez zmian; testów nadal 443.
+- `scripts/check_layers.sh` w `test.sh`: include tylko w dół; 15 znanych wyjątków w `scripts/layer_exceptions.txt`
+  (limit w skrypcie, lista tylko maleje).
+- `test.sh --no-smoke`: `KT_NO_SMOKE=1` nie dotarło do skryptu i smoke **uruchomił się** przy działającej grze
+  (własny host `trainer_host.exe`; do gry nic nie wstrzyknięto, gra działa dalej). Powtórka z `--no-smoke`: smoke
+  pominięty.
+- Wynik (`build-reset/`, `--no-smoke`): check_layers OK, 443/443, Lua OK, `check_distribution: OK`.
+- Przegląd Codex: P2 „UI nadal dołącza nagłówki MP” — znana pozostałość (ARCHITECTURE.md, pkt 1–2); P2 „lista
+  wyjątków może rosnąć” — poprawione limitem.

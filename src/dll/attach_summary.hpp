@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <string>
 
-#include "data/data_source.hpp"
+#include "contracts/data_source.hpp"
 #include "render/renderer.hpp"
 
 namespace kt {

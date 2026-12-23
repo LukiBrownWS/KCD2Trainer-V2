@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "data/mp_inventory.hpp"
+#include "contracts/multiplayer_state.hpp"
 #include "items/item_database.hpp"
 
 namespace kt::items {

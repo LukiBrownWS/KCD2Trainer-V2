@@ -4,7 +4,7 @@
 #include <array>
 #include <iterator>
 
-#include "data/game_actions.hpp"
+#include "contracts/game_actions.hpp"
 
 namespace kt {
 

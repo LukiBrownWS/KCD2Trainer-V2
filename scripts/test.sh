@@ -19,8 +19,19 @@ fi
 # has the trainer DLL from build/ loaded (the linker cannot overwrite a DLL that is in use). The
 # argument form exists because an environment variable does not reach this script when the
 # shebang's bash comes from a different MSYS runtime than the caller's shell.
+# --no-smoke: the same as KT_NO_SMOKE=1, for the same reason (the variable does not always arrive).
 BUILD_DIR="${KT_BUILD_DIR:-build}"
-if [ "${1:-}" = "--build-dir" ] && [ -n "${2:-}" ]; then BUILD_DIR="$2"; fi
+NO_SMOKE="${KT_NO_SMOKE:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build-dir) BUILD_DIR="${2:?--build-dir needs a directory}"; shift 2 ;;
+    --no-smoke) NO_SMOKE=1; shift ;;
+    *) echo "test.sh: unknown argument $1"; exit 2 ;;
+  esac
+done
+# Layers A-E (docs/ARCHITECTURE.md): no include may point up or sideways across them.
+./scripts/check_layers.sh
+
 cmake -S . -B "$BUILD_DIR" -G Ninja
 # One retry: a freshly linked DLL is sometimes briefly locked by an on-access scanner ("cannot open
 # output file ...: Permission denied"). A real compile/link error fails the second run too.
@@ -51,7 +62,7 @@ fi
 ./scripts/check_distribution.sh "$BUILD_DIR"
 
 # The real DLL in a D3D12 stand-in host: early and late injection, KCD:MP's module arriving later.
-# Needs a GPU and a desktop session; KT_NO_SMOKE=1 skips it, loudly.
-if [ "${KT_NO_SMOKE:-}" = "1" ]; then echo "DLL smoke test SKIPPED (KT_NO_SMOKE=1)"; else ./scripts/dll_smoke.sh "$BUILD_DIR"; fi
+# Needs a GPU and a desktop session; KT_NO_SMOKE=1 / --no-smoke skips it, loudly.
+if [ "$NO_SMOKE" = "1" ]; then echo "DLL smoke test SKIPPED (KT_NO_SMOKE=1 / --no-smoke)"; else ./scripts/dll_smoke.sh "$BUILD_DIR"; fi
 
 echo "ALL TEST SUITES PASSED"

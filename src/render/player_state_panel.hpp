@@ -4,7 +4,7 @@
 // caller (Dx12Renderer::draw_frame()) already fetched the PlayerState snapshot before calling in.
 #pragma once
 
-#include "engine/player_state.hpp"
+#include "contracts/data_source.hpp"
 
 namespace kt::render {
 

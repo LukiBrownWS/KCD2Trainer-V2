@@ -4,14 +4,9 @@
 #pragma once
 #include <string>
 
-namespace kt {
+#include "contracts/data_source.hpp"  // PlayerState
 
-struct PlayerState {
-    bool available = false;
-    double health = 0.0;
-    double stamina = 0.0;
-    std::string error;  // non-empty whenever available == false; empty whenever available == true
-};
+namespace kt {
 
 // The Lua chunk sent via GameEngine::exec_lua() to read the player's current health and stamina
 // through "player.soul:GetState(name)" - the same generic accessor KCD2Trainer-SP (V1)'s runtime

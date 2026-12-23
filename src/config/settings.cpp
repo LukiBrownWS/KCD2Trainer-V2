@@ -5,7 +5,7 @@
 #include <cmath>
 
 #include "core/paths.hpp"
-#include "net/json.hpp"
+#include "core/json.hpp"
 
 namespace kt {
 namespace {

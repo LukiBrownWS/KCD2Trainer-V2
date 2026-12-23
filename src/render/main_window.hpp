@@ -8,9 +8,9 @@
 #include <string>
 
 #include "config/settings.hpp"
-#include "data/data_source.hpp"
-#include "data/game_actions.hpp"
-#include "engine/esp_scan.hpp"
+#include "contracts/data_source.hpp"
+#include "contracts/game_actions.hpp"
+#include "contracts/esp.hpp"
 #include "features/registry.hpp"
 #include "render/hotkeys.hpp"
 #include "render/input_toggle.hpp"
@@ -27,13 +27,13 @@ struct RowContext;
 struct UiServices {
     ItemBrowserPanel* items = nullptr;
     IGameActions* actions = nullptr;
-    const MultiplayerDataSource* multiplayer = nullptr;  // set = this is a KCD:MP session
+    const IMultiplayerSource* multiplayer = nullptr;  // set = this is a KCD:MP session
     const IDataSource* player_state = nullptr;
     SettingsStore* settings = nullptr;
     OperationHistory* history = nullptr;
     const FeatureRegistry* registry = nullptr;
     LiveOptions* options = nullptr;
-    EspScanner* esp = nullptr;
+    IEspSource* esp = nullptr;
     std::function<void(const MpConfig&)> apply_companion;
     std::function<void()> want_inventory;  // KCD:MP: called every frame the own inventory is shown
     std::function<void()> panic;           // functions off, hooks removed; returns at once

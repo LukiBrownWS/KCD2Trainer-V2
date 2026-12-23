@@ -7,32 +7,12 @@
 //  2. The kt_vitals companion's reply (protocol defined by this project, kcdmp-companion/kt_vitals).
 #pragma once
 #include <string>
-#include <vector>
+
+#include "contracts/multiplayer_state.hpp"
 
 namespace kt {
 
-struct ServerStatus {
-    bool ok = false;
-    std::string error;  // non-empty whenever !ok
-    std::string name, level, gamemode, version, world_time;
-    int players = -1;
-    int max_players = -1;
-    long uptime_seconds = -1;
-    std::vector<std::string> player_list;
-    bool player_list_shape_unrecognised = false;
-};
-
 ServerStatus parse_server_status(int http_status, const std::string& body);
-
-enum class VitalsOutcome { Ok, NotInWorld, NotLinked, RateLimited, ProtocolError };
-
-struct VitalsReply {
-    VitalsOutcome outcome = VitalsOutcome::ProtocolError;
-    std::string detail;  // why, for ProtocolError
-    bool in_world = false;
-    bool dead = false;
-    double health = 0.0, max_health = 0.0, stamina = 0.0, max_stamina = 0.0;
-};
 
 VitalsReply parse_vitals_reply(int http_status, const std::string& body);
 

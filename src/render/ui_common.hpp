@@ -4,7 +4,7 @@
 
 #include <string>
 
-#include "data/game_actions.hpp"
+#include "contracts/game_actions.hpp"
 #include "data/mp_item_grant.hpp"
 
 namespace kt::render {

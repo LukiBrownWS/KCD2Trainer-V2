@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "config/options.hpp"
-#include "engine/esp_scan.hpp"
+#include "contracts/esp.hpp"
 
 namespace kt::render {
 

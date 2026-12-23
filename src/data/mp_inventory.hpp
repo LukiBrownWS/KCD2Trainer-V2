@@ -5,21 +5,9 @@
 #include <string>
 #include <vector>
 
+#include "contracts/multiplayer_state.hpp"
+
 namespace kt {
-
-struct InventoryEntry {  // one stack
-    std::string item;    // class GUID
-    int amount = 0;
-    int condition = -1;  // 0..100, -1 = the server did not say
-    int quality = 0;     // 1..4, 0 = the server did not say
-    bool worn = false;
-    std::string name;    // the server's own name of a tagged item, else empty
-};
-
-struct OwnInventory {
-    std::vector<InventoryEntry> entries;
-    std::size_t total = 0;  // stacks on the server; more than entries.size() = the list was cut
-};
 
 enum class InventoryOutcome { Ok, NotInWorld, NotLinked, RateLimited, NotSupported, ProtocolError };
 

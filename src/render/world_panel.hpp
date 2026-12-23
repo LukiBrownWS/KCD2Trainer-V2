@@ -3,7 +3,7 @@
 #include <string>
 
 #include "config/settings.hpp"
-#include "data/game_actions.hpp"
+#include "contracts/game_actions.hpp"
 
 namespace kt::render {
 

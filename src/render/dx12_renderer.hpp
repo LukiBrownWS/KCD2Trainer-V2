@@ -47,7 +47,7 @@
 // independently of the other's success/failure).
 #pragma once
 
-#include "data/data_source.hpp"
+#include "contracts/data_source.hpp"
 #include "render/input_toggle.hpp"
 #include "render/main_window.hpp"
 #include "render/renderer.hpp"
@@ -179,12 +179,12 @@ public:
     const IDataSource* player_state_source_for_test() const;
 
     // Stage 2B MP: set only in a KCD:MP session - SP values are never presented as MP ones.
-    void set_multiplayer_source(const MultiplayerDataSource* source);
+    void set_multiplayer_source(const IMultiplayerSource* source);
     // What the main window shows and talks to; `change` runs under this renderer's lock.
     void set_ui_services(const std::function<void(kt::render::UiServices&)>& change);
     void set_item_browser(kt::render::ItemBrowserPanel* panel);
     kt::render::ItemBrowserPanel* item_browser_for_test() const;
-    const MultiplayerDataSource* multiplayer_source_for_test() const;
+    const IMultiplayerSource* multiplayer_source_for_test() const;
 
 protected:
     // ---- test seam: real D3D12/ImGui work, overridden by FakeDx12Renderer in tests ----
