@@ -9,7 +9,8 @@ zastępuje poprzednią specyfikację (historia w Git). Dokumenty i UI po polsku,
 
 Runda ma **najwyżej 5 iteracji** (`scripts/ralph-limited.sh`). Porządkuj i poprawiaj w repozytorium; sam plan nie
 jest wynikiem. W 5. iteracji: pełna weryfikacja, raport, `status: closed` (albo `blocked` z listą w „Open
-Questions”). Kończ iterację przez `kill $PPID` po commicie.
+Questions”). Kończ iterację przez `kill $PPID` po commicie. Iteracja działa w trybie `claude -p`: buildy, testy i
+przeglądy Codex uruchamiaj na pierwszym planie (koniec sesji ubija zadania w tle).
 
 ## Desired State
 

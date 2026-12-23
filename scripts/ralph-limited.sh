@@ -89,7 +89,7 @@ PROMPTEOF
             $EXTRA_FLAGS \
             "$PROMPT"
     else
-        claude --dangerously-skip-permissions \
+        claude -p --dangerously-skip-permissions \
             $EXTRA_FLAGS \
             --append-system-prompt "$(cat "$SYSPROMPT_FILE")" \
             <<< "$PROMPT"
