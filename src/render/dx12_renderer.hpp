@@ -54,6 +54,7 @@
 
 #include <cstddef>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -187,6 +188,8 @@ public:
 
 protected:
     // ---- test seam: real D3D12/ImGui work, overridden by FakeDx12Renderer in tests ----
+
+    kt::render::MenuToggle& menu_toggle_for_test() { return menu_toggle_; }
 
     // Installs the hook and registers this instance's static trampolines with it. Real
     // implementation calls kt::render::install(); FakeDx12Renderer's override returns a canned
@@ -503,7 +506,7 @@ private:
     // ---- real GPU/ImGui state (never touched by FakeDx12Renderer's overrides) ----
     bool gpu_initialized_ = false;
     ID3D12Device* device_ = nullptr;
-    void* unsupported_key_ = nullptr;  // a chain with a queue per buffer: not drawn on
+    std::set<void*> unsupported_;  // chains with a queue per buffer: not drawn on
     ID3D12CommandQueue* queue_ = nullptr;      // borrowed - the hook's own contract, never Release()d
     HWND hwnd_ = nullptr;
     UINT buffer_count_ = 0;

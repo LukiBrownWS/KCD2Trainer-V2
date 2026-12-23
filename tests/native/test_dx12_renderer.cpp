@@ -104,6 +104,12 @@ public:
     // ::IsWindow() call, which would always report a fake test HWND as invalid regardless of intent.
     void set_bound_window_alive(bool alive) { window_alive_ = alive; }
 
+    // What the menu key does, and whether the menu would then swallow input.
+    bool press_menu_key_for_test() {
+        menu_toggle_for_test().on_key(menu_toggle_for_test().open_key(), true, false);
+        return menu_toggle_for_test().is_open();
+    }
+
     void simulate_present_queue(int id, std::uintptr_t queue) {
         handle_present_queue(fake_swap_chain_base(id), reinterpret_cast<ID3D12CommandQueue*>(queue));
     }
@@ -961,4 +967,25 @@ TEST(dx12_renderer_stops_drawing_when_its_own_chain_gets_a_queue_per_buffer) {
     r.simulate_present_queue(1, 0x3000);  // back to a single queue: draws again
     for (int i = 0; i < 200; ++i) r.simulate_present(1, S_OK);
     CHECK(r.status() == RendererStatus::Active);
+}
+
+TEST(dx12_renderer_never_binds_a_pending_chain_that_got_a_queue_per_buffer) {
+    FakeDx12Renderer r;
+    CHECK(r.try_install());
+    r.simulate_create_swap_chain(1);
+    r.simulate_present_queue(1, 0);  // resized before its first frame
+    for (int i = 0; i < 200; ++i) r.simulate_present(1, S_OK);
+    CHECK_EQ(r.reinit_calls_for_test(), 0);
+}
+
+TEST(dx12_renderer_menu_cannot_be_opened_while_its_chain_cannot_be_drawn_on) {
+    FakeDx12Renderer r;
+    CHECK(r.try_install());
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    r.simulate_present_queue(1, 0);
+    CHECK(!r.press_menu_key_for_test());
+    r.simulate_present_queue(1, 0x3000);
+    for (int i = 0; i < 200; ++i) r.simulate_present(1, S_OK);
+    CHECK(r.press_menu_key_for_test());
 }

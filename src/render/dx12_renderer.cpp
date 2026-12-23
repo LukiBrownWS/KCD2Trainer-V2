@@ -285,18 +285,26 @@ void Dx12Renderer::handle_present_queue(IDXGISwapChain* swap_chain, ID3D12Comman
                 if (auto it = pending_swap_chains_.find(key); it != pending_swap_chains_.end()) it->second.queue = queue;
             }
             if (key == bound_key_) bound_entry_.queue = queue;  // a later rebind must use it too
-            if (key == unsupported_key_) unsupported_key_ = nullptr;
+            if (unsupported_.erase(key)) menu_toggle_.set_blocked(false);
             if (swap_chain == current_swap_chain_) {
                 queue_ = queue;  // borrowed, like the creation hook's
                 kt::log::info("Dx12Renderer: drawing on the queue given to ResizeBuffers1");
             }
             return;
         }
-        if (key != bound_key_) return;  // somebody else's chain
-        unsupported_key_ = key;
+        // No single queue to draw on: never bind this chain, whether or not it is bound yet.
+        bool was_pending = false;
+        {
+            std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
+            was_pending = pending_swap_chains_.count(key) != 0;
+            erase_pending_locked(key);
+        }
+        if (key != bound_key_ && !was_pending) return;  // a chain this renderer never heard of
+        unsupported_.insert(key);
+        if (key != bound_key_) return;  // not drawing on it: nothing to take down
         release_gpu_resources();
         current_swap_chain_ = nullptr;
-        menu_toggle_.close();  // an invisible menu must not keep the input
+        menu_toggle_.set_blocked(true);  // an invisible menu must not keep the input
         set_status(RendererStatus::Error, "ResizeBuffers1 gave the buffers different queues - not supported");
     }
     kt::render::return_focus_to_game();  // outside the lock: the window thread takes it too
@@ -317,7 +325,7 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         calls_since_bound_chain_presented_ = 0;
     }
 
-    if (reinterpret_cast<void*>(swap_chain) == unsupported_key_) return;
+    if (unsupported_.count(reinterpret_cast<void*>(swap_chain))) return;
     if (swap_chain != current_swap_chain_) {
         HWND hwnd = nullptr;
         ID3D12CommandQueue* queue = nullptr;
@@ -428,6 +436,7 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         last_failed_swap_chain_ = nullptr;
         calls_since_last_failed_reinit_ = 0;
         current_swap_chain_ = swap_chain;
+        menu_toggle_.set_blocked(false);  // drawing again, possibly on another chain
         bound_hwnd_ = hwnd;
         // C-1: remember this successful bind's full entry, keyed by this pointer, so a later
         // same-pointer rebind (after a transient failure clears current_swap_chain_ with no new

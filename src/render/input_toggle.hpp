@@ -17,7 +17,11 @@ class MenuToggle {
 public:
     void on_key(int vk, bool down, bool repeat);  // repeats never toggle
     bool is_open() const;
-    void close() { open_.store(false); }  // any thread
+    // While blocked (nothing can draw the menu) it is closed and the menu key does nothing; any thread.
+    void set_blocked(bool blocked) {
+        blocked_.store(blocked);
+        if (blocked) open_.store(false);
+    }
     // Closes the menu for good (nothing can draw it any more); any thread.
     void disable() {
         disabled_.store(true);
@@ -30,6 +34,7 @@ public:
 private:
     std::atomic<bool> open_{false};
     std::atomic<bool> disabled_{false};
+    std::atomic<bool> blocked_{false};
     std::atomic<int> open_key_{0x2D};  // VK_INSERT
 };
 
