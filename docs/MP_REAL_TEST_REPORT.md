@@ -2,6 +2,13 @@
 
 Cel: serwer KCD:MP **0.52.0, protokół 128**. Nic z poniższych nie jest potwierdzone w grze.
 
+Build do testów: `build-ralph/` (commit `b0f53d7`), SHA256:
+```
+KCD2Trainer-V2.exe: 2e281773eb91b5c9bdb28325da1846f0d77df556832aed2276c3d286b4e597ee
+KCD2Trainer-V2.dll: 2d0216e55af9207ac0371e5d74ed6ff65bcc440451ed573abfba44d48be5162b
+KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a3989175fd3e52926
+```
+
 ## Warunek wstępny
 
 | Problem | Stan |

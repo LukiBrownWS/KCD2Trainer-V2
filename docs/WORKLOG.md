@@ -670,3 +670,16 @@ KCD2Trainer-V2-ItemGiver.exe: c8552526f0c82b7a2228f2dcc1398a871512b9b83f61a9cd07
   który pozwalał iść dalej; unload przerywa czekanie.
 - Test renderera dla różnych kolejek dodano przed poprawką, ale nie uruchomiono go w stanie RED (błąd kompilacji
   testu `drain`).
+
+## 2026-12-23 — Finalna weryfikacja rundy (`b0f53d7`)
+
+- Przypadki brzegowe dwóch swap chainów z kolejkami na bufor poprawione (testy RED → GREEN); ostatni przegląd
+  Codex: brak uwag.
+- Czysty build Release: 443 testy natywne, Lua 54+100+14+9+50+57, `check_distribution`, smoke prawdziwej DLL w
+  atrapie, test na serwerze 0.52.0 z graczem wirtualnym. Wszystko przeszło. **Nic nie sprawdzono w prawdziwej grze.**
+- `build-ralph/`:
+```
+KCD2Trainer-V2.exe: 2e281773eb91b5c9bdb28325da1846f0d77df556832aed2276c3d286b4e597ee
+KCD2Trainer-V2.dll: 2d0216e55af9207ac0371e5d74ed6ff65bcc440451ed573abfba44d48be5162b
+KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a3989175fd3e52926
+```
