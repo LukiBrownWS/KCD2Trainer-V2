@@ -104,6 +104,21 @@ TEST(winhttp_client_times_out) {
     const auto r = client.get("127.0.0.1", server.port(), "/", {}, 500);
     CHECK(!r.transport_ok);
     CHECK(!r.error.empty());
+    CHECK(!r.not_sent);  // connected and sent, only the answer is missing
+}
+
+TEST(winhttp_client_knows_that_nothing_was_sent_without_a_connection) {
+    std::uint16_t port;
+    {
+        OneShotServer gone("x");
+        port = gone.port();
+    }
+    kt::net::WinHttpClient client;
+    for (const int timeout : {300, 5000}) {  // the connection attempt times out / is refused
+        const auto r = client.post("127.0.0.1", port, "/kt/v1/grant", {}, "{}", timeout);
+        CHECK(!r.transport_ok);
+        CHECK(r.not_sent);
+    }
 }
 
 TEST(winhttp_client_refuses_oversized_body) {

@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include <atomic>
+
 namespace kt::net {
 namespace {
 
@@ -24,6 +26,13 @@ struct Handle {
         if (h) WinHttpCloseHandle(h);
     }
 };
+
+// Runs once a connection exists and the request starts to leave; a connection that is never made does
+// not get here. WinHTTP's error number alone cannot tell: 12002 is both "no connection" and "no answer".
+void CALLBACK on_sending(HINTERNET, DWORD_PTR context, DWORD status, LPVOID, DWORD) {
+    if (context && status == WINHTTP_CALLBACK_STATUS_SENDING_REQUEST)
+        reinterpret_cast<std::atomic<bool>*>(context)->store(true);
+}
 
 }  // namespace
 
@@ -60,6 +69,7 @@ HttpResponse WinHttpClient::send(const wchar_t* method, const std::string& host,
         r.error = win_error("WinHttpConnect");
         return r;
     }
+    std::atomic<bool> sending{false};  // outlives the request handle below
     Handle request{WinHttpOpenRequest(connect.h, method, widen(path).c_str(), nullptr, WINHTTP_NO_REFERER,
                                       WINHTTP_DEFAULT_ACCEPT_TYPES, 0)};
     if (!request.h) {
@@ -81,11 +91,15 @@ HttpResponse WinHttpClient::send(const wchar_t* method, const std::string& host,
         r.error = "request body too large";
         return r;
     }
+    const bool watched = WinHttpSetStatusCallback(request.h, on_sending, WINHTTP_CALLBACK_FLAG_SEND_REQUEST, 0) !=
+                         WINHTTP_INVALID_STATUS_CALLBACK;
     void* data = body ? const_cast<char*>(body->data()) : WINHTTP_NO_REQUEST_DATA;
     const DWORD data_len = body ? static_cast<DWORD>(body->size()) : 0;
     if (!WinHttpSendRequest(request.h, head.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : head.c_str(),
-                            head.empty() ? 0 : static_cast<DWORD>(-1L), data, data_len, data_len, 0)) {
+                            head.empty() ? 0 : static_cast<DWORD>(-1L), data, data_len, data_len,
+                            reinterpret_cast<DWORD_PTR>(&sending))) {
         r.error = win_error("WinHttpSendRequest");
+        r.not_sent = watched && !sending.load();
         return r;
     }
     if (!WinHttpReceiveResponse(request.h, nullptr)) {

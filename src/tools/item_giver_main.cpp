@@ -308,7 +308,7 @@ int main(int argc, char** argv) {
         if (resp.transport_ok) {
             caps = kt::parse_capabilities(resp.status, resp.body, caps_error);
         } else {
-            caps_error = "companion nie odpowiada: " + resp.error;
+            caps_error = kt::companion_silent_text(args.companion_port, resp);
         }
         print_capabilities(caps, caps_error);
     }
@@ -448,7 +448,7 @@ int main(int argc, char** argv) {
             if (resp.transport_ok)
                 caps = kt::parse_capabilities(resp.status, resp.body, caps_error);
             else
-                caps_error = "companion nie odpowiada: " + resp.error;
+                caps_error = kt::companion_silent_text(args.companion_port, resp);
             print_capabilities(caps, caps_error);
         } else if (cmd == "link") {
             std::printf("Kod połączenia: %s\n", args.link_code.c_str());

@@ -369,8 +369,11 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   klasę w reakcji na nadanie (w tym samym wywołaniu).
 - **Pełne duplikowanie instancji** (tagi, indywidualne metadane) nie jest obsługiwane.
 - **Po restarcie serwera** pamięć `request_id` ginie (przeżywa tylko `/reload`).
-- **Timeout przy łączeniu** (np. port za firewallem, który porzuca pakiety) daje w WinHTTP błąd
-  12002, więc wynik to `Unknown`, a nie `NotDelivered`. Celowo ostrożnie.
+- **Timeout przy łączeniu** (12002, port porzuca pakiety) dawał `Unknown` („mógł zostać dodany”).
+  Naprawione 2026-12-23: `HttpResponse::not_sent` mówi, czy żądanie w ogóle wyszło; bez odpowiedzi
+  companiona dodawanie jest wyłączone z podaną przyczyną.
+- **Serwer bez `kt_vitals`** (np. publiczny „Ashes of the Crown”, 2026-12-23: `SYN_SENT` na TCP 27880):
+  postać, ekwipunek i dodawanie w MP nie działają i trener nie może tego zmienić. Potrzebny operator.
 - **Odmowa po zgubionej odpowiedzi** kończy się `Unknown`, także gdy w rzeczywistości nic nie dodano
   (np. pierwsza próba nie dotarła). Celowo: lepiej kazać sprawdzić ekwipunek niż dać dwa razy.
 - **Raport partii** to liczniki i historia ostatnich 50 wyników; brak eksportu.

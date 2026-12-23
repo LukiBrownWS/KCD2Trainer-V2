@@ -572,3 +572,23 @@ KCD2Trainer-V2.exe: 0c60d0feae08155815c601f1dd086fac4ccbbb4686ade5860b0fef8c9331
 KCD2Trainer-V2.dll: 1fe2fe3141c0e5eb146a5f74eacbb6fde5cec35e44cef4c527555c69124cc046
 KCD2Trainer-V2-ItemGiver.exe: a03117db6008b20a127b8b5c81f1fa04185b35a797dd545c21f0b656dc488ec4
 ```
+
+## 2026-12-23 — KCD:MP bez companiona: dodawanie nie udaje, że coś wysłało
+
+- **Zgłoszenie z gry:** serwer „Ashes of the Crown” (0.54.0), dodawanie kończyło się `unknown [timeout]`.
+- **Przyczyna po stronie serwera:** TCP 27880 nie odbiera (`SYN_SENT`); bez `kt_vitals` nie ma czego pytać.
+- **Błąd V2:** usługa przyjmowała prośbę mimo braku odpowiedzi companiona, a 12002 przy łączeniu
+  traktowała jak „mogło zostać dodane”. Teraz `HttpResponse::not_sent` (callback WinHTTP), wyłączone
+  dodawanie z przyczyną, samoczynny powrót po odpowiedzi companiona.
+- **Recenzja niezależna:** 0 Critical, 0 Important, 2 Minor (naprawione i sprawdzone ponownie).
+- **Wyniki:** czysty build `build-release`, 418 testów natywnych, Lua 52 + 100 + 14 + 9 + 50 + 57,
+  `check_distribution: OK`. DLL w oknie testowym z prawdziwym `KcdMp.Server` 0.52.0: z companionem
+  (status, zasady, odmowa `not_linked`) i bez niego. **Nie sprawdzone:** połączony gracz i nadanie
+  przedmiotu na żywym serwerze, serwer 0.54.x, nowy DLL w grze.
+
+SHA256:
+```
+KCD2Trainer-V2.exe: ecd7b8ba0a5c92ac04b9d0bc0538559bd9bf7c741989a22c1f354f8d87b6d0dc
+KCD2Trainer-V2.dll: 1b7a3714e07dacfed7706a84904e9e5a0e4907f0095439f578f4f88c1ccda259
+KCD2Trainer-V2-ItemGiver.exe: c52dabb169c4454863824473dc233aba09f2300daa88af68b72a52d0dbf1c293
+```

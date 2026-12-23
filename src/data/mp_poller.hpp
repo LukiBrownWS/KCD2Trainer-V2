@@ -46,6 +46,9 @@ struct CompanionTarget {
 };
 CompanionTarget resolve_companion(const SessionInfo& session, const MpConfig& config, const std::string& link_code);
 
+// Why nothing can be asked of the companion, for the player: what is missing and where.
+std::string companion_silent_text(std::uint16_t port, const net::HttpResponse& resp);
+
 enum class ProbeState { NotConfigured, Pending, Ok, Failed };
 
 struct MultiplayerState {

@@ -53,6 +53,11 @@ CompanionTarget resolve_companion(const SessionInfo& session, const MpConfig& co
     return t;
 }
 
+std::string companion_silent_text(std::uint16_t port, const net::HttpResponse& resp) {
+    return "companion nie odpowiada na porcie TCP " + std::to_string(port) +
+           (resp.not_sent ? " – na tym serwerze nie działa kt_vitals albo port jest zamknięty (" : " (") + resp.error + ")";
+}
+
 MultiplayerPoller::MultiplayerPoller(net::IHttpClient& http, SessionInfo session, MpConfig config,
                                      std::string link_code, LogFn log)
     : http_(http), session_(std::move(session)), config_(std::move(config)), log_(std::move(log)) {
@@ -170,7 +175,7 @@ void MultiplayerPoller::poll_vitals(double now) {
     VitalsReply v;
     double next = now + config_.vitals_interval_seconds;
     if (!resp.transport_ok) {
-        reason = "companion nie odpowiada: " + resp.error + " (serwer musi mieć wgrany kt_vitals i otwarty jego port TCP)";
+        reason = companion_silent_text(target.port, resp);
         next = now + std::max(config_.vitals_interval_seconds, config_.failure_backoff_seconds);
     } else {
         v = parse_vitals_reply(resp.status, resp.body);
@@ -234,7 +239,7 @@ void MultiplayerPoller::poll_inventory(double now) {
     std::shared_ptr<const OwnInventory> inventory;
     double next = now + config_.inventory_interval_seconds;
     if (!resp.transport_ok) {
-        reason = "companion nie odpowiada: " + resp.error;
+        reason = companion_silent_text(target.port, resp);
     } else {
         InventoryReply r = parse_inventory_reply(resp.status, resp.body);
         switch (r.outcome) {

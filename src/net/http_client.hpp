@@ -21,6 +21,7 @@ struct HttpResponse {
     int status = 0;
     std::string body;
     std::string error;  // non-empty whenever !transport_ok
+    bool not_sent = false;  // certain that not one byte of the request left (no connection was made)
 };
 
 class IHttpClient {

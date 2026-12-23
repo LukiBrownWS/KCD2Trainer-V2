@@ -485,6 +485,84 @@ TEST(grant_no_connection_is_not_delivered_and_timeout_is_unknown) {
     CHECK(describe_grant_result(v.current).find("przekroczono czas") != std::string::npos);
 }
 
+TEST(grant_is_not_offered_or_sent_while_the_companion_does_not_answer) {
+    const net::HttpResponse down{false, 0, "", "WinHttpSendRequest failed (12002)", true};
+    Rig rig;  // a KCD:MP server without kt_vitals: its port 27880 never answers
+    rig.http.caps.push_back(down);
+    CHECK(rig.svc.submit(req()).empty());  // clicked before the first answer: accepted, then settled at once
+    rig.run(1);
+    auto v = rig.svc.view();
+    CHECK(!v.busy);
+    CHECK(v.current.state == GrantState::NotDelivered);
+    CHECK(describe_grant_result(v.current).find("niczego nie dodano") != std::string::npos);
+    CHECK(!v.available);
+    CHECK(v.unavailable_reason.find("27880") != std::string::npos);
+    CHECK(rig.svc.submit(req()) == v.unavailable_reason);
+    CHECK(rig.svc.submit_batch({req(), req()}) == v.unavailable_reason);
+    rig.run(5);
+    CHECK(!rig.svc.view().busy);
+    CHECK_EQ(rig.http.posts(), static_cast<std::size_t>(0));
+
+    rig.http.caps.push_back(ok(200, kCapsOn));  // the operator starts it: usable again without a restart
+    rig.http.grants.push_back(ok(200, granted("00000000000000a2", 1)));
+    rig.run(25);
+    CHECK(rig.svc.view().available);
+    CHECK(rig.svc.submit(req()).empty());
+    rig.run(1);
+    CHECK(rig.svc.view().current.state == GrantState::Granted);
+
+    Rig batch;
+    batch.http.caps.push_back(down);
+    CHECK(batch.svc.submit_batch({req(), req(), req()}).empty());
+    batch.run(2);
+    CHECK_EQ(batch.svc.view().batch.not_delivered, 1);
+    CHECK_EQ(batch.svc.view().batch.not_sent, 2);
+    CHECK_EQ(batch.http.posts(), static_cast<std::size_t>(0));
+}
+
+TEST(grant_running_series_survives_one_unanswered_rules_refresh) {
+    Rig rig;
+    rig.http.caps.push_back(ok(200, kCapsOn));
+    rig.run(1);
+    rig.http.caps.clear();
+    rig.http.caps.push_back({false, 0, "", "WinHttpSendRequest failed (12002)", true});
+    rig.http.caps.push_back(ok(200, kCapsOn));
+    rig.http.grants.push_back(ok(200, granted("00000000000000a1", 1)));
+    rig.http.grants.push_back(ok(200, granted("00000000000000a2", 1)));
+    CHECK(rig.svc.submit_batch({req(), req()}).empty());
+    rig.svc.tick(rig.now += 0.5);  // the first is given
+    rig.svc.refresh_capabilities();
+    rig.svc.tick(rig.now += 0.01);  // this refresh is lost while the second waits for its turn
+    rig.run(30);
+    const auto v = rig.svc.view();
+    CHECK(!v.busy);
+    CHECK_EQ(v.batch.granted, 2);
+    CHECK_EQ(v.batch.not_delivered, 0);
+}
+
+TEST(grant_connect_timeout_is_not_delivered) {
+    Rig rig;
+    rig.http.caps.push_back(ok(200, kCapsOn));
+    rig.run(1);
+    rig.http.grants.push_back({false, 0, "", "WinHttpSendRequest failed (12002)", true});
+    CHECK(rig.svc.submit(req()).empty());
+    rig.run(120);
+    CHECK(rig.svc.view().current.state == GrantState::NotDelivered);
+}
+
+TEST(grant_lost_reply_is_still_followed_up_when_the_companion_goes_silent) {
+    Rig rig;
+    rig.http.caps.push_back(ok(200, kCapsOn));
+    rig.run(1);
+    rig.http.caps.push_back({false, 0, "", "WinHttpSendRequest failed (12002)", true});
+    rig.http.grants.push_back({false, 0, "", "WinHttpReceiveResponse failed (12002)"});  // this one was sent
+    rig.http.grants.push_back({false, 0, "", "WinHttpSendRequest failed (12002)", true});
+    CHECK(rig.svc.submit(req()).empty());
+    rig.svc.refresh_capabilities();
+    rig.run(200);
+    CHECK(rig.svc.view().current.state == GrantState::Unknown);  // may have been added: never "nothing added"
+}
+
 TEST(grant_link_expired_is_a_refusal_with_the_link_hint) {
     Rig rig;
     rig.http.caps.push_back(ok(200, kCapsOn));

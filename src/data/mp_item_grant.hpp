@@ -186,6 +186,7 @@ private:
     CompanionTarget target_;
     GrantCapabilities caps_;
     std::string caps_error_;
+    bool silent_ = false;  // the last question about the rules got no answer at all: nothing is sent there
     double next_caps_ = 0.0;
     bool caps_requested_ = true;
     bool busy_ = false;    // a request is in flight or queued

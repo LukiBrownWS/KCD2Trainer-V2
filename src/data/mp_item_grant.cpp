@@ -127,11 +127,12 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
     g.health = r.health;
     g.local_unit_weight = r.unit_weight;
     if (!resp.transport_ok) {
-        // WinHTTP error numbers in the transport error text: 12002 timeout (sent, no answer),
+        // WinHTTP error numbers in the transport error text: 12002 timeout (perhaps sent, no answer),
         // 12029/12007/12005 could not connect / resolve (nothing sent), 12030/12152 lost mid-way.
         g.state = GrantState::Unknown;
         const std::string& e = resp.error;
-        if (e.find("(12002)") != std::string::npos) g.code = "timeout";
+        if (resp.not_sent) g.code = "no_connection";
+        else if (e.find("(12002)") != std::string::npos) g.code = "timeout";
         else if (e.find("(12029)") != std::string::npos || e.find("(12007)") != std::string::npos ||
                  e.find("(12005)") != std::string::npos)
             g.code = "no_connection";
@@ -372,14 +373,15 @@ void MultiplayerItemGrantService::set_companion(const MpConfig& config) {
     target_ = resolve_companion(session_, config, code_);
     caps_ = GrantCapabilities{};
     caps_error_.clear();
+    silent_ = false;
     caps_requested_ = true;
 }
 
 GrantServiceView MultiplayerItemGrantService::view() const {
     std::lock_guard<std::mutex> lock(mutex_);
     GrantServiceView v;
-    v.available = target_.unavailable.empty();
-    v.unavailable_reason = target_.unavailable;
+    v.available = target_.unavailable.empty() && !silent_;
+    v.unavailable_reason = silent_ ? caps_error_ : target_.unavailable;
     v.caps = caps_;
     v.caps_error = caps_error_;
     v.busy = busy_;
@@ -425,6 +427,7 @@ std::string MultiplayerItemGrantService::submit_batch(std::vector<ItemGrantReque
     if (requests.empty()) return "nic nie zaznaczono – zaznacz przedmioty do dodania";
     std::lock_guard<std::mutex> lock(mutex_);
     if (!target_.unavailable.empty()) return target_.unavailable;
+    if (silent_) return caps_error_;  // asked again every 10 s
     if (!busy_) batch_ = GrantBatchReport{};  // otherwise: joins the running series
     batch_.total += static_cast<int>(requests.size());
     for (auto& r : requests) {
@@ -541,12 +544,23 @@ void MultiplayerItemGrantService::tick(double now) {
         std::string why;
         GrantCapabilities c;
         if (resp.transport_ok) c = parse_capabilities(resp.status, resp.body, why);
-        else why = "companion nie odpowiada: " + resp.error;
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
         if (!caps_requested_) {  // else: the address changed meanwhile - the next tick asks again
             caps_ = c;
-            caps_error_ = why;
+            silent_ = !resp.transport_ok;
+            caps_error_ = silent_ ? companion_silent_text(target_.port, resp) : why;
             next_caps_ = now + (c.known ? 30.0 : 10.0);
+            // Clicked before this was known. A series that already got answers goes on through its own retries.
+            if (silent_ && active_ && current_.attempts == 0 && batch_.done == 0 && quota_waits_ == 0) {
+                in_flight_ = true;  // cancel_remaining() must not record it a second time meanwhile
+                GrantResult g = current_;
+                g.state = GrantState::NotDelivered;
+                g.code = "no_connection";
+                g.message = resp.error;
+                lock.unlock();
+                finish(g, now);
+                return;
+            }
         }
     }
 
