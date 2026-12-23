@@ -617,3 +617,16 @@ KCD2Trainer-V2.exe: 7eed76bedc71bdf871d03023bb6c9ff785f01993c032da79d870b0086db3
 KCD2Trainer-V2.dll: e2de828d14666ccf92182fe09612c4586666b06da304398c1d8c0b2dd16b9488
 KCD2Trainer-V2-ItemGiver.exe: c8552526f0c82b7a2228f2dcc1398a871512b9b83f61a9cd07ce009c409d0ad4
 ```
+
+## 2026-12-23 — Runda implementacji: dynamiczne wykrycie MP i późne wstrzyknięcie
+
+- **Test na prawdziwej DLL bez gry:** `scripts/dll_smoke.sh` ładuje zbudowaną DLL do atrapy z D3D12
+  (`tests/integration/trainer_host.cpp`), logi w katalogu buildu (`KT_APPDATA`). Przed poprawkami: `late` i
+  `late_mp` FAIL.
+- **Dynamiczne wykrycie KCD:MP:** `KcdMp_client.dll` załadowany po starcie przełącza SP → MP (raz, bez powrotu):
+  funkcje SP wyłączone z powodem, start pollera, nadawania i panelu MP. Sprawdza wątek init co 1 s (także w trakcie
+  ponawiania attach).
+- **Późne wstrzyknięcie:** piąty hook `ID3D12CommandQueue::ExecuteCommandLists`; dla swap chaina sprzed hooków
+  wybierana jest ta kolejka DIRECT, której wskaźnik jest w obiekcie swap chaina (żadna lub dwie = brak).
+- **Wyniki:** 429 testów natywnych, smoke `early`/`late`/`late_mp` PASS. **Nie sprawdzone w grze** (gra może mieć
+  opakowany swap chain, np. przez Streamline/nakładki).

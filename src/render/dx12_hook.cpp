@@ -82,6 +82,17 @@ std::atomic<std::uintptr_t> g_orig_create_swap_chain_legacy{0};  // Finding I2: 
 std::atomic<std::uintptr_t> g_orig_present{0};
 std::atomic<std::uintptr_t> g_orig_present1{0};
 std::atomic<std::uintptr_t> g_orig_resize_buffers{0};
+std::atomic<std::uintptr_t> g_orig_execute_command_lists{0};
+// DIRECT queues seen executing (see find_queue_of_swap_chain). A game has very few.
+std::atomic<ID3D12CommandQueue*> g_seen_queues[16]{};
+
+void remember_queue(ID3D12CommandQueue* queue) {
+    for (auto& slot : g_seen_queues) {
+        ID3D12CommandQueue* held = slot.load(std::memory_order_acquire);
+        if (held == queue) return;
+        if (!held && (slot.compare_exchange_strong(held, queue) || held == queue)) return;
+    }
+}
 
 struct InFlightGuard {
     InFlightGuard() { g_in_flight.fetch_add(1, std::memory_order_acq_rel); }
@@ -97,6 +108,7 @@ using CreateSwapChainFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, 
                                                         IDXGISwapChain**);
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
+using ExecuteCommandListsFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 using ResizeBuffersFn =
     HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
 
@@ -168,6 +180,19 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_trampoline(IDXGIFactory* self, IUnkn
         }
     }
     return hr;
+}
+
+// Late injection: only notes which DIRECT queues exist. The type is read off the command list, which
+// avoids ID3D12CommandQueue::GetDesc (a by-value struct return, an ABI trap with MinGW).
+void STDMETHODCALLTYPE execute_command_lists_trampoline(ID3D12CommandQueue* self, UINT count,
+                                                        ID3D12CommandList* const* lists) {
+    InFlightGuard guard;
+    g_hit_counter.fetch_add(1, std::memory_order_acq_rel);
+    auto* original = reinterpret_cast<ExecuteCommandListsFn>(g_orig_execute_command_lists.load(std::memory_order_acquire));
+    if (g_armed.load(std::memory_order_acquire) && !g_shutting_down.load(std::memory_order_acquire) && count && lists &&
+        lists[0] && lists[0]->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT)
+        remember_queue(self);
+    if (original) original(self, count, lists);
 }
 
 // The trainer's own work around the game's Present. Nothing may be thrown into the game's frames.
@@ -425,6 +450,9 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
     if (!try_patch(rig.swap_chain1, 13, reinterpret_cast<std::uintptr_t>(&resize_buffers_trampoline),
                    g_orig_resize_buffers, "IDXGISwapChain::ResizeBuffers"))
         return false;
+    if (!try_patch(rig.queue, 10, reinterpret_cast<std::uintptr_t>(&execute_command_lists_trampoline),
+                   g_orig_execute_command_lists, "ID3D12CommandQueue::ExecuteCommandLists"))
+        return false;
 
     // Self-test: exercise the just-installed trampolines against the same dummy objects. This
     // proves the patch mechanics are correct; it does NOT prove the vtable-sharing hypothesis
@@ -463,6 +491,39 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
     g_armed.store(true, std::memory_order_release);
     why.clear();
     return true;
+}
+
+ID3D12CommandQueue* pick_queue(const std::uintptr_t* words, std::size_t word_count,
+                               ID3D12CommandQueue* const* seen, std::size_t seen_count) {
+    ID3D12CommandQueue* found = nullptr;
+    for (std::size_t w = 0; w < word_count; ++w)
+        for (std::size_t q = 0; q < seen_count; ++q) {
+            if (!seen[q] || words[w] != reinterpret_cast<std::uintptr_t>(seen[q])) continue;
+            if (found && found != seen[q]) return nullptr;
+            found = seen[q];
+        }
+    return found;
+}
+
+ID3D12CommandQueue* find_queue_of_swap_chain(IDXGISwapChain* swap_chain) {
+    if (!swap_chain) return nullptr;
+    ID3D12CommandQueue* seen[16];
+    std::size_t seen_count = 0;
+    for (auto& slot : g_seen_queues)
+        if (ID3D12CommandQueue* queue = slot.load(std::memory_order_acquire)) seen[seen_count++] = queue;
+    if (!seen_count) return nullptr;
+    // The object's size is unknown: read it in small pieces and stop at the first unreadable one.
+    std::uintptr_t words[512];
+    std::size_t word_count = 0;
+    const auto* base = reinterpret_cast<const unsigned char*>(swap_chain);
+    while (word_count < 512) {
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), base + word_count * sizeof(std::uintptr_t), words + word_count,
+                               32 * sizeof(std::uintptr_t), &got) || got != 32 * sizeof(std::uintptr_t))
+            break;
+        word_count += 32;
+    }
+    return pick_queue(words, word_count, seen, seen_count);
 }
 
 bool remove() {

@@ -174,6 +174,15 @@ bool wait_for_quiescence(std::chrono::milliseconds timeout);
 // finished, any call that reaches this far is never the self-test's own.
 bool saw_independent_present();
 
+// ---- late injection: a swap chain created before the hooks ---------------------------------------
+// DXGI does not tell which command queue a swap chain presents on, and drawing on any other queue is
+// invalid. So install() also hooks ID3D12CommandQueue::ExecuteCommandLists to remember the DIRECT
+// queues the process uses, and find_queue_of_swap_chain() returns the one of them whose pointer the
+// swap chain object itself holds. Null when none or more than one does - never a guess.
+ID3D12CommandQueue* pick_queue(const std::uintptr_t* words, std::size_t word_count,
+                               ID3D12CommandQueue* const* seen, std::size_t seen_count);
+ID3D12CommandQueue* find_queue_of_swap_chain(IDXGISwapChain* swap_chain);
+
 // True once any *armed* on_create_swap_chain call has actually fired for a real, non-dummy
 // CreateSwapChainForHwnd or CreateSwapChain call (i.e. this hook captured an actual
 // queue/hwnd/swap-chain pairing it can draw against) - same self-test-exclusion guarantee as

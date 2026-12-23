@@ -170,3 +170,15 @@ if(WIN32)
   # kt::render::start_liveness_diagnostic(), replacing Stage 1's NullRenderer.
   target_link_libraries(KCD2TrainerV2 PRIVATE kt_v2_portable kt_v2_render shell32 ole32)
 endif()
+
+# ---------------- DLL smoke test fixtures (scripts/dll_smoke.sh; never shipped) ----------------
+if(WIN32)
+  add_executable(trainer_host tests/integration/trainer_host.cpp)
+  target_compile_definitions(trainer_host PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_options(trainer_host PRIVATE -municode ${KT_V2_WIN_LINK})
+  target_link_libraries(trainer_host PRIVATE d3d12 dxgi dxguid user32)
+  add_library(fake_kcdmp_client SHARED tests/integration/fake_kcdmp_client.cpp)
+  set_target_properties(fake_kcdmp_client PROPERTIES PREFIX "" OUTPUT_NAME "KcdMp_client"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/smoke-fixtures")
+  target_link_options(fake_kcdmp_client PRIVATE ${KT_V2_WIN_LINK})
+endif()

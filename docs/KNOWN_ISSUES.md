@@ -420,13 +420,13 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 
 - **Klient 0.53.0 a serwer 0.52.0:** klient mówi protokołem 138, serwer 128. Test z graczem na 0.52.0 wymaga
   klienta zgodnego z 128.
-- **Późne wstrzyknięcie:** swap chain utworzony przed hookami nie jest przechwytywany, więc overlay nie powstaje.
 - **Kod linku idzie zwykłym HTTP**; kto podsłucha ruch, może go użyć do czasu wygaśnięcia linku.
 - **Companion przy zajętym porcie** podaje tylko `kt_vitals.lua:261: A .NET exception occurred in user-code`.
-- **Tryb MP wykryty po starcie** (`KcdMp_client.dll` załadowany po DLL trainera) nie przełącza panelu i usług.
 - **(Przegląd Codex, P2, otwarte) Wyjątek w wątku init po starcie workerów** zostawia trainer częściowo
   zainicjalizowany; workery działają dalej.
 - **(Przegląd Codex, P2, otwarte) Błąd rysowania przy otwartym menu:** overlay znika, a wejście nadal jest
   przechwytywane, dopóki gracz nie zamknie menu (ESC lub klawisz menu).
 - **(Przegląd Codex, P2, otwarte) `DrawLatch`:** sprawdzenie flagi i rysowanie nie są atomowe; liczy się tylko,
   gdyby gra wołała `Present` i `ResizeBuffers` równolegle z różnych wątków.
+- **Późne wstrzyknięcie — niepotwierdzone w grze:** działa w atrapie D3D12. Jeśli gra lub nakładka opakowuje swap
+  chain, kolejka nie zostanie znaleziona i overlay nie powstanie (status `Error` w `trainer.log`).

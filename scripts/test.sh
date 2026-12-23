@@ -50,4 +50,8 @@ fi
 
 ./scripts/check_distribution.sh "$BUILD_DIR"
 
+# The real DLL in a D3D12 stand-in host: early and late injection, KCD:MP's module arriving later.
+# Needs a GPU and a desktop session; KT_NO_SMOKE=1 skips it, loudly.
+if [ "${KT_NO_SMOKE:-}" = "1" ]; then echo "DLL smoke test SKIPPED (KT_NO_SMOKE=1)"; else ./scripts/dll_smoke.sh "$BUILD_DIR"; fi
+
 echo "ALL TEST SUITES PASSED"

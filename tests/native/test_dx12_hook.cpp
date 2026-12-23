@@ -116,3 +116,15 @@ TEST(dx12_hook_reports_not_installed_before_install_is_called) {
     CHECK(!saw_independent_present());
     CHECK(!saw_independent_swap_chain_creation());
 }
+
+TEST(dx12_hook_picks_the_one_seen_queue_stored_in_a_swap_chain) {
+    ID3D12CommandQueue* a = reinterpret_cast<ID3D12CommandQueue*>(std::uintptr_t{0xA000});
+    ID3D12CommandQueue* b = reinterpret_cast<ID3D12CommandQueue*>(std::uintptr_t{0xB000});
+    ID3D12CommandQueue* seen[] = {a, b};
+    const std::uintptr_t one[] = {1, 2, 0xB000, 0xB000};
+    const std::uintptr_t both[] = {0xA000, 0xB000};
+    const std::uintptr_t none[] = {1, 2};
+    CHECK(kt::render::pick_queue(one, 4, seen, 2) == b);
+    CHECK(kt::render::pick_queue(both, 2, seen, 2) == nullptr);  // ambiguous: never guess
+    CHECK(kt::render::pick_queue(none, 2, seen, 2) == nullptr);
+}

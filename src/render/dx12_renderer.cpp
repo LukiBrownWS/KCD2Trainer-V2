@@ -244,6 +244,23 @@ bool Dx12Renderer::is_bound_swap_chain(IDXGISwapChain* swap_chain) const {
     return pending_swap_chains_.count(reinterpret_cast<void*>(swap_chain)) != 0;
 }
 
+bool Dx12Renderer::find_existing_swap_chain(IDXGISwapChain* swap_chain, HWND& hwnd, ID3D12CommandQueue*& queue,
+                                            IDXGISwapChain1*& swap_chain1) {
+    ID3D12CommandQueue* found = kt::render::find_queue_of_swap_chain(swap_chain);
+    if (!found) return false;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    IDXGISwapChain1* one = nullptr;
+    if (FAILED(swap_chain->GetDesc(&desc)) || !desc.OutputWindow ||
+        FAILED(swap_chain->QueryInterface(IID_IDXGISwapChain1, reinterpret_cast<void**>(&one))) || !one)
+        return false;
+    one->Release();  // borrowed, as from the creation hook
+    hwnd = desc.OutputWindow;
+    queue = found;
+    swap_chain1 = one;
+    kt::log::info("Dx12Renderer: adopting a swap chain created before the hooks (late injection)");
+    return true;
+}
+
 void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
     // Fix 2: serializes this entire body against handle_present()/handle_resize_buffers() - see
     // state_mutex_'s own doc comment in dx12_renderer.hpp for why this is deadlock-free (no
@@ -338,6 +355,11 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
             }
             calls_since_last_failed_reinit_ = 0;
         }
+
+        // Late injection: no creation was ever seen. Only while unbound - never to take over from a
+        // chain this renderer already draws on. After the backoff, so it is retried with it.
+        if (!has_pending && current_swap_chain_ == nullptr)
+            has_pending = find_existing_swap_chain(swap_chain, hwnd, queue, swap_chain1);
 
         // Run synchronously, right here, on this same call/thread - never a retry loop, never a
         // background thread.

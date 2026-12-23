@@ -18,6 +18,7 @@
 #include "data/mp_item_grant.hpp"
 #include "data/mp_poller.hpp"
 #include "data/mp_session.hpp"
+#include "data/session_watch.hpp"
 #include "engine/esp_scan.hpp"
 #include "engine/attach_retry.hpp"
 #include "engine/player_features.hpp"
@@ -291,16 +292,16 @@ void items_worker_body() {
     flush_stores();
 }
 
-// Stage 2B MP: detection + (in KCD:MP) the server-side data layer. Returns the session it found.
-SessionInfo start_session_layer() {
-    const SessionInfo session = detect_session();
-    // Privacy: the server address and the player's KCD:MP name are never logged - only whether
-    // they were found.
-    log::info(std::string("session: ") + to_string(session.mode) + " (KcdMp_client.dll loaded: " +
+// Privacy: the server address and the player's KCD:MP name are never logged - only whether they
+// were found.
+void log_session(const std::string& what, const SessionInfo& session) {
+    log::info("session: " + what + to_string(session.mode) + " (KcdMp_client.dll loaded: " +
               (session.kcdmp_module_loaded ? "yes" : "no") + ", -KcdMp_connect address: " +
               (session.endpoint ? "present" : "absent") + ")");
-    if (session.mode != GameMode::Multiplayer) return session;
+}
 
+// Stage 2B MP: the server-side data layer and its workers. Init thread only, at most once.
+void start_mp_services(const SessionInfo& session) {
     const MpConfig config = g_settings->get().mp_config();
     log::info(std::string("mp: companion_port ") +
               (config.companion_port ? std::to_string(config.companion_port) : std::string("not set")) +
@@ -338,7 +339,27 @@ SessionInfo start_session_layer() {
         log::error("mp: worker not started (" + std::to_string(GetLastError()) +
                    ") - the Multiplayer panel stays pending");
     }
-    return session;
+    g_renderer->set_multiplayer_source(g_mp_source);  // the menu switches to the KCD:MP view
+}
+
+void set_sp_unavailable(const std::string& why) {
+    if (g_sp_grant) g_sp_grant->set_unavailable(why);
+    if (g_player_features) g_player_features->set_unavailable(why);
+    if (g_sp_actions) g_sp_actions->set_unavailable(why);
+    if (g_esp) g_esp->set_unavailable(why);
+}
+
+// KCD:MP's module appeared after the trainer had started as single player. Single Player functions
+// go off first (from here on no client script runs, DECISIONS.md D7), then the MP services start.
+// Init thread; under the hook lock so an unload cannot run between starting the workers.
+void switch_to_multiplayer_if_detected(SessionWatch& watch) {
+    const std::optional<SessionInfo> now = watch.poll();
+    if (!now) return;
+    std::lock_guard<std::mutex> lock(g_hook_install_mutex);
+    if (g_stop.load()) return;
+    log_session("switched to ", *now);
+    set_sp_unavailable(kMultiplayerReason);
+    start_mp_services(*now);
 }
 
 }  // namespace
@@ -426,12 +447,12 @@ void InitializeTrainer(HMODULE module) {
 
     // Stage 2B MP: decide the session kind first and wire the renderer right away, so the panel
     // shows honest live statuses while the (possibly long) engine attach below is still retrying.
-    const SessionInfo session = start_session_layer();
+    const SessionInfo session = detect_session();
+    log_session("", session);
     const bool multiplayer = session.mode == GameMode::Multiplayer;
-    if (g_renderer) {
-        if (multiplayer && g_mp_source) g_renderer->set_multiplayer_source(g_mp_source);
-        else g_renderer->set_player_state_source(&g_sp_source);
-    }
+    SessionWatch watch(session, detect_session);
+    if (multiplayer) start_mp_services(session);
+    else g_renderer->set_player_state_source(&g_sp_source);
 
     // Stage 2B: find WHGame.dll/gEnv/the engine vtables. Root cause of the 2026-12-22 MP failure
     // (docs/KNOWN_ISSUES.md): gEnv's script-system/console members are only populated ~25 s after
@@ -441,7 +462,6 @@ void InitializeTrainer(HMODULE module) {
     // no client Lua (see start_session_layer()).
     bool engine_attached = false;
     bool tick_hook_installed = false;
-    bool became_multiplayer = false;
     {
         const auto is_sp = [] { return detect_session().mode == GameMode::SinglePlayer; };
         const auto to_log = [](const std::string& line) { log::info(line); };
@@ -470,7 +490,11 @@ void InitializeTrainer(HMODULE module) {
         constexpr DWORD kAttachRetryDelayMs = 1000;
         const RetryResult r = run_bounded_retry(
             kAttachAttempts, [](std::string& why) { return g_engine.attach(why); },
-            [] { Sleep(kAttachRetryDelayMs); }, [] { return g_stop.load(); },
+            [&watch] {
+                Sleep(kAttachRetryDelayMs);
+                switch_to_multiplayer_if_detected(watch);
+            },
+            [] { return g_stop.load(); },
             [](int attempt, const std::string& why) {
                 log::info("GameEngine: attach attempt " + std::to_string(attempt) + " not ready - " + why +
                           " (retrying every 1 s, up to " + std::to_string(kAttachAttempts) + " s)");
@@ -496,7 +520,6 @@ void InitializeTrainer(HMODULE module) {
             if (g_stop.load()) {
                 log::info("tick_hook: not installed - unload already requested");
             } else if (now_session.mode == GameMode::Multiplayer) {
-                became_multiplayer = true;
                 log::warn("tick_hook: not installed - the session now looks like KCD:MP (KcdMp_client.dll "
                           "loaded after injection); client-side Lua stays off");
             } else {
@@ -515,13 +538,12 @@ void InitializeTrainer(HMODULE module) {
     }
 
     if (g_sp_grant) {
-        const std::string why = tick_hook_installed ? "" : became_multiplayer ? kMultiplayerReason : "nie udało się podłączyć do silnika gry – szczegóły w trainer.log";
-        g_sp_grant->set_unavailable(why);
-        g_player_features->set_unavailable(why);
-        g_sp_actions->set_unavailable(why);
-        g_esp->set_unavailable(why);
-        if (tick_hook_installed) render::apply_game_toggles(*g_options, *g_sp_actions);  // what the profile had on
-        log::info(std::string("grant(sp): Add to inventory ") + (tick_hook_installed ? "ready" : "unavailable"));
+        const bool switched = detect_session().mode == GameMode::Multiplayer;
+        const bool ready = tick_hook_installed && !switched;
+        set_sp_unavailable(ready ? "" : switched ? kMultiplayerReason
+                                                 : "nie udało się podłączyć do silnika gry – szczegóły w trainer.log");
+        if (ready) render::apply_game_toggles(*g_options, *g_sp_actions);  // what the profile had on
+        log::info(std::string("grant(sp): Add to inventory ") + (ready ? "ready" : "unavailable"));
     }
 
     AttachSummary summary;
@@ -539,6 +561,12 @@ void InitializeTrainer(HMODULE module) {
     summary.renderer_status = g_renderer->status();
 
     log::info(build_attach_summary(summary));
+
+    // Started as single player: keep looking for KCD:MP's module for as long as the game runs.
+    while (!multiplayer && !g_stop.load() && !g_mp_poller) {
+        Sleep(1000);
+        switch_to_multiplayer_if_detected(watch);
+    }
 }
 
 void UnloadTrainerHooksOnly() {

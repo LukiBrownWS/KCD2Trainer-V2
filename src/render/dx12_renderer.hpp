@@ -197,6 +197,11 @@ protected:
     // kt::render::remove(); overridden to a no-op in tests.
     virtual void do_remove();
 
+    // Late injection: the window and queue of a swap chain the creation hooks never saw. False while
+    // they cannot be determined; the pointers are borrowed, like the creation hook's.
+    virtual bool find_existing_swap_chain(IDXGISwapChain* swap_chain, HWND& hwnd, ID3D12CommandQueue*& queue,
+                                          IDXGISwapChain1*& swap_chain1);
+
     // (Re)builds every GPU/ImGui resource for the given hwnd/queue/swap-chain triple (the one
     // captured by the most recent on_create_swap_chain for this swap chain). Returns false (with
     // `why` set) on any failure. Called synchronously from handle_before_present() whenever the

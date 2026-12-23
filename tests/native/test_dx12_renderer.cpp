@@ -104,7 +104,18 @@ public:
     // ::IsWindow() call, which would always report a fake test HWND as invalid regardless of intent.
     void set_bound_window_alive(bool alive) { window_alive_ = alive; }
 
+    // Late injection: what the real implementation reads out of a swap chain it never saw created.
+    void set_existing_swap_chain_findable(bool v) { findable_ = v; }
+
 protected:
+    bool find_existing_swap_chain(IDXGISwapChain* sc, HWND& hwnd, ID3D12CommandQueue*& queue,
+                                  IDXGISwapChain1*& sc1) override {
+        if (!findable_) return false;
+        hwnd = fake_hwnd_;
+        queue = fake_queue_;
+        sc1 = static_cast<IDXGISwapChain1*>(sc);
+        return true;
+    }
     bool do_install(std::string& why) override {
         why = install_why_;
         return install_ok_;
@@ -197,6 +208,7 @@ private:
     std::string recreate_why_;
     bool reinit_ok_ = true;
     std::string reinit_why_;
+    bool findable_ = false;
     bool window_alive_ = true;  // I-4: default alive, matching every pre-existing test's assumption.
     // V1 focus-steal port: default false, matching DXGI's own non-fullscreen default state.
     bool fake_exclusive_fullscreen_ = false;
@@ -894,4 +906,23 @@ TEST(dx12_renderer_set_item_browser_stores_what_it_is_given) {
     CHECK(r.item_browser_for_test() == &panel);
     r.set_item_browser(nullptr);
     CHECK(r.item_browser_for_test() == nullptr);
+}
+
+TEST(dx12_renderer_binds_a_swap_chain_created_before_the_hooks) {
+    FakeDx12Renderer r;
+    CHECK(r.try_install());
+    r.set_existing_swap_chain_findable(true);
+    r.simulate_present(1, S_OK);  // never seen by the creation hooks
+    CHECK(r.status() == RendererStatus::Active);
+    CHECK_EQ(r.reinit_calls_for_test(), 1);
+}
+
+TEST(dx12_renderer_keeps_looking_until_the_queue_of_an_existing_swap_chain_is_known) {
+    FakeDx12Renderer r;
+    CHECK(r.try_install());
+    r.simulate_present(1, S_OK);
+    CHECK(r.status() != RendererStatus::Active);
+    r.set_existing_swap_chain_findable(true);
+    for (int i = 0; i < 120; ++i) r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
 }
