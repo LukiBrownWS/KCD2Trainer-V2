@@ -82,6 +82,7 @@ std::atomic<std::uintptr_t> g_orig_create_swap_chain_legacy{0};  // Finding I2: 
 std::atomic<std::uintptr_t> g_orig_present{0};
 std::atomic<std::uintptr_t> g_orig_present1{0};
 std::atomic<std::uintptr_t> g_orig_resize_buffers{0};
+std::atomic<std::uintptr_t> g_orig_resize_buffers1{0};
 std::atomic<std::uintptr_t> g_orig_execute_command_lists{0};
 // DIRECT queues seen executing (see find_queue_of_swap_chain). A game has very few.
 std::atomic<ID3D12CommandQueue*> g_seen_queues[16]{};
@@ -109,6 +110,8 @@ using CreateSwapChainFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, 
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 using ExecuteCommandListsFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+using ResizeBuffers1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT,
+                                                       const UINT*, IUnknown* const*);
 using ResizeBuffersFn =
     HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
 
@@ -258,6 +261,23 @@ HRESULT STDMETHODCALLTYPE resize_buffers_trampoline(IDXGISwapChain* self, UINT b
     if (armed) resize_guarded(self, /*before=*/true);
     HRESULT hr = original ? original(self, buffer_count, width, height, format, flags) : E_UNEXPECTED;
     if (armed && SUCCEEDED(hr)) resize_guarded(self, /*before=*/false);
+    return hr;
+}
+
+// The same as ResizeBuffers for callers of the newer entry point: without it our back-buffer references
+// make their resize fail with DXGI_ERROR_INVALID_CALL.
+HRESULT STDMETHODCALLTYPE resize_buffers1_trampoline(IDXGISwapChain3* self, UINT buffer_count, UINT width,
+                                                      UINT height, DXGI_FORMAT format, UINT flags,
+                                                      const UINT* node_masks, IUnknown* const* queues) {
+    InFlightGuard guard;
+    g_hit_counter.fetch_add(1, std::memory_order_acq_rel);
+    auto* original = reinterpret_cast<ResizeBuffers1Fn>(g_orig_resize_buffers1.load(std::memory_order_acquire));
+    const bool armed = g_armed.load(std::memory_order_acquire) && !g_shutting_down.load(std::memory_order_acquire);
+    auto* base = reinterpret_cast<IDXGISwapChain*>(self);
+    if (armed) resize_guarded(base, /*before=*/true);
+    HRESULT hr = original ? original(self, buffer_count, width, height, format, flags, node_masks, queues)
+                           : E_UNEXPECTED;
+    if (armed && SUCCEEDED(hr)) resize_guarded(base, /*before=*/false);
     return hr;
 }
 
@@ -450,6 +470,17 @@ bool install(const HookCallbacks& callbacks, std::string& why) {
     if (!try_patch(rig.swap_chain1, 13, reinterpret_cast<std::uintptr_t>(&resize_buffers_trampoline),
                    g_orig_resize_buffers, "IDXGISwapChain::ResizeBuffers"))
         return false;
+    IDXGISwapChain3* dummy3 = nullptr;
+    if (FAILED(rig.swap_chain1->QueryInterface(IID_IDXGISwapChain3, reinterpret_cast<void**>(&dummy3))) || !dummy3) {
+        why = "the dummy swap chain has no IDXGISwapChain3";
+        rollback(patched);
+        return false;
+    }
+    const bool resize1_patched =
+        try_patch(dummy3, 39, reinterpret_cast<std::uintptr_t>(&resize_buffers1_trampoline), g_orig_resize_buffers1,
+                  "IDXGISwapChain3::ResizeBuffers1");
+    dummy3->Release();
+    if (!resize1_patched) return false;
     if (!try_patch(rig.queue, 10, reinterpret_cast<std::uintptr_t>(&execute_command_lists_trampoline),
                    g_orig_execute_command_lists, "ID3D12CommandQueue::ExecuteCommandLists"))
         return false;

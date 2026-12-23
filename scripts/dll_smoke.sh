@@ -19,6 +19,10 @@ expect() { # name, pattern
     if grep -qE "$2" "$LOG" 2>/dev/null; then echo "  ok $1: $2"; else echo "FAIL $1: no line matches: $2"; FAILED=1; fi
 }
 
+healthy() { # name: nothing broke after the overlay came up
+    if grep -qE -e '-> Error' -e 'exception stopped' "$LOG"; then echo "FAIL $1: errors in the trainer log"; FAILED=1; fi
+}
+
 run early 8
 expect early 'Dx12Renderer: status .* -> Active'
 run late 8 --late
@@ -27,6 +31,13 @@ run late_mp 12 --mp-module "$(cygpath -w "$BUILD/smoke-fixtures/KcdMp_client.dll
 expect late_mp 'session: single-player'
 expect late_mp 'session: switched to multiplayer'
 expect late_mp 'mp: worker started'
+
+run resize 8 --resize
+healthy resize
+expect resize 'Dx12Renderer: status .* -> Active'
+run resize1 8 --resize1
+healthy resize1
+expect resize1 'Dx12Renderer: status .* -> Active'
 
 [ $FAILED -eq 0 ] && echo "DLL SMOKE PASSED" || echo "DLL SMOKE FAILED"
 exit $FAILED

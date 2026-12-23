@@ -641,3 +641,11 @@ KCD2Trainer-V2-ItemGiver.exe: c8552526f0c82b7a2228f2dcc1398a871512b9b83f61a9cd07
   rekordy serwera 0 → 2. Nadanie przyjęte, lecz nie zapisane → `granted_unconfirmed` („NIE potwierdzono”).
 - **Niepotwierdzone:** `/kt_link` wpisane przez gracza, przedmiot w ekwipunku w grze (brak klienta 0.52).
 - **kt_vitals 2.2.1:** czytelny błąd przy zajętym porcie (test Lua RED → GREEN).
+
+## 2026-12-23 — Recovery i ResizeBuffers1
+
+- **Kopia recovery** `%LOCALAPPDATA%\Temp\KCD2Trainer-V2-recovery-20261223` (04:01): `unstaged.patch` nakłada się czysto,
+  14/14 plików zgodnych z zapisanymi hashami; treść każdego jest w commitach (9 różni się tylko CRLF).
+- **ResizeBuffers1:** przy aktywnym overlayu zwracał `DXGI_ERROR_INVALID_CALL` (atrapa, `--resize1`, RED). Dodany
+  hook slot 39 (`IDXGISwapChain3`); smoke `resize`/`resize1` PASS. Kolejka przekazana nowa w `ppPresentQueue` nie jest
+  śledzona. Nie sprawdzone w grze.
