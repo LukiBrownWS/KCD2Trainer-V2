@@ -32,3 +32,10 @@ TEST(run_guarded_stops_any_exception_at_the_boundary) {
     CHECK(!kt::run_guarded("test", [] { throw std::runtime_error("boom"); }));
     CHECK(!kt::run_guarded("test", [] { throw 7; }));
 }
+
+TEST(draw_latch_says_once_that_drawing_has_just_been_switched_off) {
+    kt::DrawLatch latch;
+    CHECK(!latch.state("test", [] {}));
+    CHECK(latch.state("test", [] { throw 1; }));
+    CHECK(!latch.state("test", [] { throw 1; }));
+}

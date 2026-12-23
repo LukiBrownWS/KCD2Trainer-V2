@@ -35,13 +35,14 @@ bool run_guarded(const char* what, F&& body) noexcept {
 // open or half rebuilt GPU objects. State changes (resize, swap chain) keep running after that.
 class DrawLatch {
 public:
+    // Both return true exactly once: when this call has just switched drawing off.
     template <class F>
-    void draw(const char* what, F&& body) noexcept {
-        if (!failed_.load(std::memory_order_acquire)) state(what, std::forward<F>(body));
+    bool draw(const char* what, F&& body) noexcept {
+        return !failed_.load(std::memory_order_acquire) && state(what, std::forward<F>(body));
     }
     template <class F>
-    void state(const char* what, F&& body) noexcept {
-        if (!run_guarded(what, std::forward<F>(body))) failed_.store(true, std::memory_order_release);
+    bool state(const char* what, F&& body) noexcept {
+        return !run_guarded(what, std::forward<F>(body)) && !failed_.exchange(true, std::memory_order_acq_rel);
     }
 
 private:

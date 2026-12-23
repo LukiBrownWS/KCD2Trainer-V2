@@ -78,6 +78,8 @@ struct HookCallbacks {
     // `before` true just before the original ResizeBuffers runs (release outstanding back-buffer
     // references here), false just after it returns successfully (recreate for the new size here).
     void (*on_resize_buffers)(IDXGISwapChain* swap_chain, bool before);
+    // Drawing has been switched off after an exception (once): nothing will be drawn again.
+    void (*on_draw_failed)() = nullptr;
 };
 
 // Plain, host-testable building blocks install()/remove() are built from (see test_dx12_hook.cpp).

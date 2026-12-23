@@ -201,16 +201,20 @@ void STDMETHODCALLTYPE execute_command_lists_trampoline(ID3D12CommandQueue* self
 // The trainer's own work around the game's Present. Nothing may be thrown into the game's frames.
 // After any failure drawing stays off (see DrawLatch).
 DrawLatch g_draw_latch;
+void note_draw_failed(bool just_failed) {
+    if (just_failed && g_callbacks.on_draw_failed) run_guarded("dx12_hook: draw failed", g_callbacks.on_draw_failed);
+}
 void before_present_guarded(IDXGISwapChain* chain) {
     if (g_callbacks.on_before_present)
-        g_draw_latch.draw("dx12_hook: drawing switched off", [&] { g_callbacks.on_before_present(chain); });
+        note_draw_failed(g_draw_latch.draw("dx12_hook: drawing switched off", [&] { g_callbacks.on_before_present(chain); }));
 }
 void after_present_guarded(IDXGISwapChain* chain, HRESULT hr) {
-    if (g_callbacks.on_present) g_draw_latch.state("dx12_hook: after Present", [&] { g_callbacks.on_present(chain, hr); });
+    if (g_callbacks.on_present)
+        note_draw_failed(g_draw_latch.state("dx12_hook: after Present", [&] { g_callbacks.on_present(chain, hr); }));
 }
 void resize_guarded(IDXGISwapChain* chain, bool before) {
     if (g_callbacks.on_resize_buffers)
-        g_draw_latch.state("dx12_hook: ResizeBuffers", [&] { g_callbacks.on_resize_buffers(chain, before); });
+        note_draw_failed(g_draw_latch.state("dx12_hook: ResizeBuffers", [&] { g_callbacks.on_resize_buffers(chain, before); }));
 }
 
 HRESULT STDMETHODCALLTYPE present_trampoline(IDXGISwapChain* self, UINT sync_interval, UINT flags) {

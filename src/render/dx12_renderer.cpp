@@ -149,6 +149,7 @@ bool Dx12Renderer::do_install(std::string& why) {
     callbacks.on_before_present = &Dx12Renderer::trampoline_on_before_present;
     callbacks.on_present = &Dx12Renderer::trampoline_on_present;
     callbacks.on_resize_buffers = &Dx12Renderer::trampoline_on_resize_buffers;
+    callbacks.on_draw_failed = &Dx12Renderer::trampoline_on_draw_failed;
     if (!kt::render::install(callbacks, why)) {
         if (s_active == this) s_active = nullptr;
         return false;
@@ -187,6 +188,13 @@ void Dx12Renderer::trampoline_on_before_present(IDXGISwapChain* swap_chain) {
 
 void Dx12Renderer::trampoline_on_present(IDXGISwapChain* swap_chain, HRESULT hr) {
     if (s_active) s_active->handle_present(swap_chain, hr);
+}
+
+void Dx12Renderer::trampoline_on_draw_failed() {
+    // An invisible menu must not keep the mouse and keyboard from the game.
+    if (!s_active) return;
+    s_active->menu_toggle_.disable();
+    kt::render::return_focus_to_game();
 }
 
 void Dx12Renderer::trampoline_on_resize_buffers(IDXGISwapChain* swap_chain, bool before) {

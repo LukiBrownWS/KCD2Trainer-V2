@@ -884,6 +884,12 @@ bool install_win32_input(HWND hwnd, MenuToggle& toggle, IsExclusiveFullscreenFn 
 
 void remove_win32_input() { remove_win32_input_impl(); }
 
+void return_focus_to_game() {
+    const HWND trap = g_focus_trap_hwnd.load(std::memory_order_acquire);
+    if (g_hwnd && trap && GetForegroundWindow() == trap)
+        execute_foreground_action(ForegroundStealAction::kReturnToGame, g_hwnd);
+}
+
 void InputMessageQueue::push(const QueuedInputMessage& message) {
     push_impl(message, std::chrono::steady_clock::now());
 }

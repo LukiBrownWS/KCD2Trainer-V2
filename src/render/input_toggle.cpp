@@ -20,7 +20,7 @@ constexpr int kVkEscape = 0x1B;
 // win32_input.hpp's own header comment) - so the two call sites can never both be mid-call here
 // concurrently, only one after the other.
 void MenuToggle::on_key(int vk, bool down, bool repeat) {
-    if (!down || repeat) return;
+    if (!down || repeat || disabled_.load()) return;
     if (vk == open_key()) {
         open_.store(!open_.load(std::memory_order_relaxed), std::memory_order_release);
     } else if (vk == kVkEscape) {

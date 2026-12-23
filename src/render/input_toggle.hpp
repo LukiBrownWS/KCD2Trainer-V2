@@ -17,12 +17,18 @@ class MenuToggle {
 public:
     void on_key(int vk, bool down, bool repeat);  // repeats never toggle
     bool is_open() const;
+    // Closes the menu for good (nothing can draw it any more); any thread.
+    void disable() {
+        disabled_.store(true);
+        open_.store(false);
+    }
     // The key that opens and closes the menu (INSERT unless the player chose another); any thread.
     void set_open_key(int vk) { open_key_.store(vk, std::memory_order_relaxed); }
     int open_key() const { return open_key_.load(std::memory_order_relaxed); }
 
 private:
     std::atomic<bool> open_{false};
+    std::atomic<bool> disabled_{false};
     std::atomic<int> open_key_{0x2D};  // VK_INSERT
 };
 

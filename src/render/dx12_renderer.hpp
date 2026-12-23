@@ -333,6 +333,7 @@ private:
     static void trampoline_on_before_present(IDXGISwapChain* swap_chain);
     static void trampoline_on_present(IDXGISwapChain* swap_chain, HRESULT hr);
     static void trampoline_on_resize_buffers(IDXGISwapChain* swap_chain, bool before);
+    static void trampoline_on_draw_failed();
 
     // V1 focus-steal port: the IsExclusiveFullscreenFn (win32_input.hpp) passed to install_win32_
     // input() from ensure_imgui_context_and_win32_backend() below - same static-trampoline pattern

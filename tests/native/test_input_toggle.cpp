@@ -32,3 +32,13 @@ TEST(menu_toggle_closes_on_escape_but_escape_never_opens_it) {
     t.on_key(VK_ESCAPE, true, false);
     CHECK(!t.is_open());
 }
+
+TEST(menu_toggle_disabled_closes_the_menu_and_stays_closed) {
+    kt::render::MenuToggle t;
+    t.on_key(t.open_key(), true, false);
+    CHECK(t.is_open());
+    t.disable();  // the overlay can no longer draw: it must not keep the player's mouse
+    CHECK(!t.is_open());
+    t.on_key(t.open_key(), true, false);
+    CHECK(!t.is_open());
+}

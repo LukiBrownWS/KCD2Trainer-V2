@@ -548,6 +548,10 @@ private:
 // why that is treated as the most conservative case, not simply ignored.
 bool install_win32_input(HWND hwnd, MenuToggle& toggle, IsExclusiveFullscreenFn is_exclusive_fullscreen = nullptr);
 
+// Gives the foreground back to the game if the focus-trap window holds it (the menu was closed by
+// something other than a key, so no message will do it). Any thread.
+void return_focus_to_game();
+
 // Restores the original WndProc - but only if the live WndProc is still this module's own subclass
 // proc; otherwise refuses and logs (same chain-safety contract as dx12_hook.cpp's remove()), rather
 // than blindly overwriting whatever another module installed on top. A safe no-op if nothing is
