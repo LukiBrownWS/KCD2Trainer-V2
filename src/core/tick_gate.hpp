@@ -38,6 +38,14 @@ public:
         return true;
     }
 
+    // close() retried until the running call has left; false only when give_up() says so.
+    template <class GiveUp>
+    bool drain(std::chrono::milliseconds step, GiveUp give_up) {
+        while (!close(step))
+            if (give_up()) return false;
+        return true;
+    }
+
 private:
     std::atomic<bool> closed_{false};
     std::atomic<int> running_{0};

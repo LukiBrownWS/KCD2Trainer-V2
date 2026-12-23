@@ -268,22 +268,16 @@ HRESULT STDMETHODCALLTYPE resize_buffers_trampoline(IDXGISwapChain* self, UINT b
     return hr;
 }
 
-// The overlay has to draw on the queue the buffers present on. One queue per buffer (multi-GPU
-// alternate-frame rendering) is not supported: drawing goes off instead of losing the device.
+// The overlay has to draw on the queue the buffers present on. Null is passed on when the buffers have
+// different queues (multi-GPU alternate-frame rendering): the renderer decides whether that concerns it.
 void present_queues_changed(IDXGISwapChain* chain, IUnknown* const* queues) {
     DXGI_SWAP_CHAIN_DESC desc{};
-    if (FAILED(chain->GetDesc(&desc))) return;
+    if (FAILED(chain->GetDesc(&desc)) || !g_callbacks.on_present_queue) return;
     IUnknown* one = common_queue(queues, desc.BufferCount);
     ID3D12CommandQueue* queue = nullptr;
-    if (one) one->QueryInterface(IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue));
-    if (queue) {
-        if (g_callbacks.on_present_queue)
-            run_guarded("dx12_hook: present queue", [&] { g_callbacks.on_present_queue(chain, queue); });
-        queue->Release();  // borrowed by the renderer, as from the creation hook
-    } else {
-        kt::log::warn("dx12_hook: ResizeBuffers1 gave the buffers different queues - drawing switched off");
-        note_draw_failed(g_draw_latch.state("dx12_hook: per-buffer queues", [] { throw 0; }));
-    }
+    if (one && FAILED(one->QueryInterface(IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue)))) return;
+    run_guarded("dx12_hook: present queue", [&] { g_callbacks.on_present_queue(chain, queue); });
+    if (queue) queue->Release();  // borrowed by the renderer, as from the creation hook
 }
 
 // The same as ResizeBuffers for callers of the newer entry point: without it our back-buffer references

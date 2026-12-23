@@ -659,3 +659,14 @@ KCD2Trainer-V2-ItemGiver.exe: c8552526f0c82b7a2228f2dcc1398a871512b9b83f61a9cd07
   granic obiektu, więc przy kilku kolejkach DIRECT na jednym urządzeniu może wskazać złą.
 - **SP → MP:** przełączniki gracza gaszone, main tick przestaje wołać kod SP.
 - **Menu:** po wyłączeniu rysowania zamyka się na stałe i nie przechwytuje wejścia.
+
+## 2026-12-23 — Druga i trzecia runda przeglądu Codex
+
+- **Menu (P1):** INSERT w trakcie `disable()` mógł zostawić niewidzialne menu otwarte (test wyścigu RED 3/3).
+- **`ResizeBuffers1` z nową kolejką (P2 wg Codex):** w atrapie urządzenie D3D12 zostało utracone (`0x887a0005`), bo
+  overlay rysował na starej kolejce. Renderer przechodzi na nową; różne kolejki na bufor = overlay wyłącza się tylko
+  dla własnego swap chaina.
+- **SP → MP (P2, potem P1):** przełączenie czeka, aż trwający tick SP się skończy (`core/tick_gate.hpp`), bez limitu,
+  który pozwalał iść dalej; unload przerywa czekanie.
+- Test renderera dla różnych kolejek dodano przed poprawką, ale nie uruchomiono go w stanie RED (błąd kompilacji
+  testu `drain`).

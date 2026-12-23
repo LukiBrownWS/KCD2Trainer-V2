@@ -20,7 +20,7 @@ Logi: `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` i `loader.log`, `%LOCALAP
 | 1 | Loader i overlay przy normalnym starcie | atrapa D3D12, prawdziwa DLL | loader, potem dołącz do serwera; INSERT | `-> Active`, menu widoczne, sterowanie wraca po zamknięciu |
 | 2 | Wstrzyknięcie do już działającej gry | atrapa | wejdź na serwer, potem loader | `adopting a swap chain created before the hooks`, `-> Active`. Jeśli `Error`: gra opakowuje swap chain lub ma kilka kolejek |
 | 3 | KCD:MP załadowany po trainerze | atrapa z pustym `KcdMp_client.dll` | loader w menu gry, potem połączenie | `session: switched to multiplayer`, `mp: worker started`, panel MP |
-| 4 | Zmiana rozdzielczości / trybu ekranu, Alt+Tab z otwartym menu | `ResizeBuffers`, `ResizeBuffers1` w atrapie; Alt+Tab nie | w trakcie sesji | brak `-> Error`, brak `exception stopped`, mysz nie zostaje zablokowana |
+| 4 | Zmiana rozdzielczości / trybu ekranu, Alt+Tab z otwartym menu | `ResizeBuffers`, `ResizeBuffers1` (także z nową kolejką) w atrapie; Alt+Tab nie | w trakcie sesji | brak `-> Error`, brak `exception stopped`, mysz nie zostaje zablokowana |
 | 5 | Status sesji | prawdziwy serwer 0.52.0 | połączony gracz | `mp: session ok` |
 | 6 | `/kt_link` wpisane przez gracza | gracz wirtualny na prawdziwym serwerze | wpisz kod z zakładki Multiplayer na czacie | panel pokazuje zdrowie i staminę; serwer: `linked` |
 | 7 | Dodanie przedmiotu | gracz wirtualny: `granted`, rekordy 0 → 2 | dodaj przedmiot; sprawdź ekwipunek **w grze** | `granted`, przedmiot w ekwipunku i po ponownym wejściu; anty-cheat nie zabiera (`[audit] mode = "enforce"`) |

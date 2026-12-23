@@ -503,6 +503,7 @@ private:
     // ---- real GPU/ImGui state (never touched by FakeDx12Renderer's overrides) ----
     bool gpu_initialized_ = false;
     ID3D12Device* device_ = nullptr;
+    void* unsupported_key_ = nullptr;  // a chain with a queue per buffer: not drawn on
     ID3D12CommandQueue* queue_ = nullptr;      // borrowed - the hook's own contract, never Release()d
     HWND hwnd_ = nullptr;
     UINT buffer_count_ = 0;

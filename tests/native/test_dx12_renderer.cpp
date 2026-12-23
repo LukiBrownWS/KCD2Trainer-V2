@@ -945,3 +945,20 @@ TEST(dx12_renderer_follows_the_present_queue_given_to_resize_buffers1) {
     r.simulate_present(1, S_OK);
     CHECK_EQ(r.last_reinit_queue_for_test(), std::uintptr_t{0x3000});
 }
+
+// One queue per buffer (queue 0) cannot be drawn on: only this renderer's own chain is affected.
+TEST(dx12_renderer_stops_drawing_when_its_own_chain_gets_a_queue_per_buffer) {
+    FakeDx12Renderer r;
+    CHECK(r.try_install());
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    r.simulate_present_queue(2, 0);  // somebody else's chain
+    CHECK(r.status() == RendererStatus::Active);
+    r.simulate_present_queue(1, 0);
+    CHECK(r.status() == RendererStatus::Error);
+    for (int i = 0; i < 200; ++i) r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Error);
+    r.simulate_present_queue(1, 0x3000);  // back to a single queue: draws again
+    for (int i = 0; i < 200; ++i) r.simulate_present(1, S_OK);
+    CHECK(r.status() == RendererStatus::Active);
+}

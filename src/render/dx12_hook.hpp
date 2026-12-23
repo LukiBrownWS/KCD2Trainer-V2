@@ -80,7 +80,8 @@ struct HookCallbacks {
     void (*on_resize_buffers)(IDXGISwapChain* swap_chain, bool before);
     // Drawing has been switched off after an exception (once): nothing will be drawn again.
     void (*on_draw_failed)() = nullptr;
-    // ResizeBuffers1 moved the swap chain to this queue (the GPU was drained just before).
+    // ResizeBuffers1 moved the swap chain to this queue (the GPU was drained just before); null = the
+    // buffers now present on different queues.
     void (*on_present_queue)(IDXGISwapChain* swap_chain, ID3D12CommandQueue* queue) = nullptr;
 };
 

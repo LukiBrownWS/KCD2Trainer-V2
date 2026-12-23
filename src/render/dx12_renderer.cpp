@@ -275,18 +275,31 @@ bool Dx12Renderer::find_existing_swap_chain(IDXGISwapChain* swap_chain, HWND& hw
 }
 
 void Dx12Renderer::handle_present_queue(IDXGISwapChain* swap_chain, ID3D12CommandQueue* queue) {
-    std::lock_guard<std::mutex> state_lock(state_mutex_);
-    if (!swap_chain || !queue) return;
+    if (!swap_chain) return;
     void* key = reinterpret_cast<void*>(swap_chain);
     {
-        std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
-        if (auto it = pending_swap_chains_.find(key); it != pending_swap_chains_.end()) it->second.queue = queue;
+        std::lock_guard<std::mutex> state_lock(state_mutex_);
+        if (queue) {
+            {
+                std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
+                if (auto it = pending_swap_chains_.find(key); it != pending_swap_chains_.end()) it->second.queue = queue;
+            }
+            if (key == bound_key_) bound_entry_.queue = queue;  // a later rebind must use it too
+            if (key == unsupported_key_) unsupported_key_ = nullptr;
+            if (swap_chain == current_swap_chain_) {
+                queue_ = queue;  // borrowed, like the creation hook's
+                kt::log::info("Dx12Renderer: drawing on the queue given to ResizeBuffers1");
+            }
+            return;
+        }
+        if (key != bound_key_) return;  // somebody else's chain
+        unsupported_key_ = key;
+        release_gpu_resources();
+        current_swap_chain_ = nullptr;
+        menu_toggle_.close();  // an invisible menu must not keep the input
+        set_status(RendererStatus::Error, "ResizeBuffers1 gave the buffers different queues - not supported");
     }
-    if (key == bound_key_) bound_entry_.queue = queue;  // a later rebind must use it too
-    if (swap_chain == current_swap_chain_) {
-        queue_ = queue;  // borrowed, like the creation hook's
-        kt::log::info("Dx12Renderer: drawing on the queue given to ResizeBuffers1");
-    }
+    kt::render::return_focus_to_game();  // outside the lock: the window thread takes it too
 }
 
 void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
@@ -304,6 +317,7 @@ void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {
         calls_since_bound_chain_presented_ = 0;
     }
 
+    if (reinterpret_cast<void*>(swap_chain) == unsupported_key_) return;
     if (swap_chain != current_swap_chain_) {
         HWND hwnd = nullptr;
         ID3D12CommandQueue* queue = nullptr;

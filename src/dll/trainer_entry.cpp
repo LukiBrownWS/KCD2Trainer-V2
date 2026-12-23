@@ -359,12 +359,15 @@ void set_sp_unavailable(const std::string& why) {
 void switch_to_multiplayer_if_detected(SessionWatch& watch) {
     const std::optional<SessionInfo> now = watch.poll();
     if (!now) return;
+    log_session("switched to ", *now);
+    // No Single Player code on the game thread from here on. The switch waits for a tick that is running
+    // now, however long it takes; outside the lock, so an unload is never held up by it.
+    if (!g_sp_tick.close(std::chrono::milliseconds(2000))) {
+        log::warn("session: a Single Player tick is still running - the switch waits for it");
+        if (!g_sp_tick.drain(std::chrono::milliseconds(500), [] { return g_stop.load(); })) return;
+    }
     std::lock_guard<std::mutex> lock(g_hook_install_mutex);
     if (g_stop.load()) return;
-    log_session("switched to ", *now);
-    // No Single Player code on the game thread from here on, including a tick that is running now.
-    if (!g_sp_tick.close(std::chrono::milliseconds(2000)))
-        log::warn("session: a Single Player tick was still running 2 s after the switch");
     if (g_player_features) g_player_features->all_off();
     set_sp_unavailable(kMultiplayerReason);
     start_mp_services(*now);

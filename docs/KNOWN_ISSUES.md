@@ -429,3 +429,6 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   chain, kolejka nie zostanie znaleziona i overlay nie powstanie (status `Error` w `trainer.log`).
 - **Kolejka przy późnym wstrzyknięciu:** wybierana przez skan pamięci swap chaina; przy kilku kolejkach DIRECT może
   być błędna (ryzyko błędu D3D12). Przy normalnym wstrzyknięciu (przed utworzeniem swap chaina) nie dotyczy.
+- **(Przegląd Codex, P3, otwarte) `return_focus_to_game()`** czyta `g_hwnd` bez synchronizacji ze zdejmowaniem
+  przechwytywania wejścia (możliwe tylko przy wyłączaniu trainera równocześnie z awarią rysowania).
+- **Osobna kolejka na każdy bufor (`ResizeBuffers1`, multi-GPU)** nie jest obsługiwana: overlay się wyłącza.

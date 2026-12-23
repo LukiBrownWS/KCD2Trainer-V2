@@ -17,6 +17,7 @@ class MenuToggle {
 public:
     void on_key(int vk, bool down, bool repeat);  // repeats never toggle
     bool is_open() const;
+    void close() { open_.store(false); }  // any thread
     // Closes the menu for good (nothing can draw it any more); any thread.
     void disable() {
         disabled_.store(true);
