@@ -989,3 +989,28 @@ TEST(dx12_renderer_menu_cannot_be_opened_while_its_chain_cannot_be_drawn_on) {
     for (int i = 0; i < 200; ++i) r.simulate_present(1, S_OK);
     CHECK(r.press_menu_key_for_test());
 }
+
+TEST(dx12_renderer_can_take_over_a_pending_chain_that_went_back_to_one_queue) {
+    FakeDx12Renderer r;
+    CHECK(r.try_install());
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    r.simulate_create_swap_chain(2);
+    r.simulate_present_queue(2, 0);
+    r.simulate_present_queue(2, 0x3000);
+    r.set_bound_window_alive(false);  // chain 1 is gone
+    r.simulate_present(2, S_OK);
+    CHECK_EQ(r.reinit_calls_for_test(), 2);
+}
+
+TEST(dx12_renderer_another_chain_recovering_does_not_unblock_the_menu) {
+    FakeDx12Renderer r;
+    CHECK(r.try_install());
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    r.simulate_create_swap_chain(2);
+    r.simulate_present_queue(2, 0);
+    r.simulate_present_queue(1, 0);
+    r.simulate_present_queue(2, 0x3000);
+    CHECK(!r.press_menu_key_for_test());
+}

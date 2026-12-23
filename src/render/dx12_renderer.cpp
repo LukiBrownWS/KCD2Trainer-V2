@@ -285,7 +285,8 @@ void Dx12Renderer::handle_present_queue(IDXGISwapChain* swap_chain, ID3D12Comman
                 if (auto it = pending_swap_chains_.find(key); it != pending_swap_chains_.end()) it->second.queue = queue;
             }
             if (key == bound_key_) bound_entry_.queue = queue;  // a later rebind must use it too
-            if (unsupported_.erase(key)) menu_toggle_.set_blocked(false);
+            // only the chain this renderer draws on holds the menu blocked
+            if (unsupported_.erase(key) && key == bound_key_) menu_toggle_.set_blocked(false);
             if (swap_chain == current_swap_chain_) {
                 queue_ = queue;  // borrowed, like the creation hook's
                 kt::log::info("Dx12Renderer: drawing on the queue given to ResizeBuffers1");
@@ -296,8 +297,7 @@ void Dx12Renderer::handle_present_queue(IDXGISwapChain* swap_chain, ID3D12Comman
         bool was_pending = false;
         {
             std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
-            was_pending = pending_swap_chains_.count(key) != 0;
-            erase_pending_locked(key);
+            was_pending = pending_swap_chains_.count(key) != 0;  // kept: unsupported_ alone bars it
         }
         if (key != bound_key_ && !was_pending) return;  // a chain this renderer never heard of
         unsupported_.insert(key);
