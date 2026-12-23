@@ -68,6 +68,9 @@ TEST(stage_3_item_browser_is_tested_for_both_profiles) {
     CHECK(f->status == FeatureStatus::Tested);
     CHECK(f->profile == Profile::Both);
     CHECK(f->category == Category::Items);
+    // D7: no ESP in a KCD:MP session - the registry must not offer it there
+    CHECK(reg.find("overlay.esp")->profile == Profile::SinglePlayer);
+    CHECK(reg.find("overlay.crosshair")->profile == Profile::Both);
     CHECK(reg.find("mp.item_catalog")->status == FeatureStatus::Tested);
 }
 

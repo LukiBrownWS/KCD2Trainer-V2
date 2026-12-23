@@ -11,7 +11,7 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 
 | Funkcja | Kategoria | Profil | Rejestr | SP w grze | KCD:MP w grze | Dane / interfejs | Status |
 |---|---|---|---|---|---|---|---|
-| `ŔĹ» s` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `sword.combat_stamina` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `sword.exhaust_enemies` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `sword.max_weapon_skills` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `sword.auto_block` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -27,7 +27,7 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 | `damage.taken` | Damage | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `damage.kill_target` | Damage | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `damage.heal_target` | Damage | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `overlay.esp` | Visuals | SP+MP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `overlay.esp` | Visuals | SP | Tested | nie potwierdzone | niedostępna z powodem (D7: w KCD:MP nie ma ESP) | Lua gry, główny wątek (dostawca opcjonalny; natywny — do zbadania); licznik obiektów i powód braku na ekranie | wymaga testu w grze |
 | `visuals.fov` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `visuals.hide_hud` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `visuals.hide_compass` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |

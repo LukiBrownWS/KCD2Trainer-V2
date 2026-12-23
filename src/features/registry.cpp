@@ -31,7 +31,8 @@ namespace {
 constexpr const char* kPortedReason =
     "ported from KCD2Trainer-SP v1 (Lua-bridge based); native V2 implementation not yet built";
 
-// id, category, is_overlay (SP Kind::Overlay -> Profile::Both; everything else -> SinglePlayer).
+// id, category, is_overlay (SP Kind::Overlay -> Profile::Both, except overlay.esp - Single Player only,
+// D7; everything else -> SinglePlayer).
 // Exactly the 88 entries src/trainer/features/registry.cpp (KCD2Trainer-SP) builds, re-counted at
 // Task 5's start (still 88) rather than trusting the plan's figure.
 struct Ported {
@@ -196,7 +197,9 @@ FeatureRegistry build_default_registry() {
                                               "world.fast_travel_anywhere", "overlay.esp", "overlay.crosshair"};
         bool player_features = std::find(std::begin(kDone), std::end(kDone), id) != std::end(kDone);
         for (int i = 0; i < kPlayerToggles; ++i) player_features = player_features || id == player_toggle_id(static_cast<PlayerToggle>(i));
-        registry.add({p.id, p.category, p.overlay ? Profile::Both : Profile::SinglePlayer,
+        // The ESP is Single Player only: in a KCD:MP session it would show other players (D7).
+        const bool both = p.overlay && id != "overlay.esp";
+        registry.add({p.id, p.category, both ? Profile::Both : Profile::SinglePlayer,
                       player_features ? FeatureStatus::Tested : FeatureStatus::NotImplemented,
                       player_features ? "through the game's own Lua API on the main thread (Single Player); "
                                         "unit-tested, not yet confirmed in the game"

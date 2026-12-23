@@ -88,9 +88,44 @@ std::vector<EspMark> build_esp_marks(const EspFrame& frame, const LiveOptions& o
         if (o.on(living ? "esp.distance" : "loot.distance"))
             m.text += (m.text.empty() ? "" : "  ") + std::to_string(static_cast<int>(std::lround(d))) + " m";
         if (!living && e.has('s') && o.on("loot.mark_stealing")) m.warning = "kradzież";
+        // overlay draws a dot only for a mark without a box at a single point (loot); a living one with
+        // every style switched off would draw nothing and must not be counted as on screen
+        const bool dot = !m.has_box && m.y0 == m.y1;
+        if (!m.has_box && !dot && !m.snapline && m.text.empty() && m.warning.empty()) continue;
         out.push_back(std::move(m));
     }
     return out;
+}
+
+namespace {
+std::string objects(std::size_t n) {
+    const std::size_t tens = n % 100, ones = n % 10;
+    const char* word = n == 1                                                  ? "obiekt"
+                       : (ones >= 2 && ones <= 4 && (tens < 12 || tens > 14)) ? "obiekty"
+                                                                               : "obiektów";
+    return std::to_string(n) + " " + word;
+}
+std::string metres(double v) { return std::to_string(static_cast<long long>(std::lround(v))) + " m"; }
+}  // namespace
+
+std::string esp_status_text(bool has_source, const std::string& reason, const EspRequest& request, const EspFrame& frame,
+                            std::size_t drawn) {
+    if (!request.any()) return {};
+    if (!has_source) return "ESP niedostępne: brak dostawcy danych o świecie gry";
+    if (!reason.empty()) return "ESP niedostępne: " + reason;
+    if (!frame.valid) return "ESP: czekam na dane z gry (brak aktualnego odczytu kamery – np. menu, wczytywanie albo gra nie odpowiada)";
+    if (!frame.entities) return "ESP: kamera odczytana, lista obiektów jeszcze nie gotowa";
+    const std::size_t total = frame.entities->size();
+    if (total == 0) {
+        std::string range;
+        if (request.actor_range > 0) range += "postacie " + metres(request.actor_range);
+        if (request.loot_range > 0) range += (range.empty() ? "" : ", ") + std::string("łupy ") + metres(request.loot_range);
+        if (request.herb_range > 0) range += (range.empty() ? "" : ", ") + std::string("zioła ") + metres(request.herb_range);
+        return "ESP: 0 obiektów – gra nie zwróciła nic w zasięgu" + (range.empty() ? std::string() : " (" + range + ")");
+    }
+    std::string s = "ESP: " + objects(total) + " od gry, " + std::to_string(drawn) + " na ekranie";
+    if (drawn == 0) s += " – pozostałe są poza ekranem albo odfiltrowane opcjami";
+    return s;
 }
 
 }  // namespace kt::render

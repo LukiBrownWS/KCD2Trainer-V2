@@ -700,3 +700,17 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
 - Wynik (`build-reset/`, `--no-smoke`): check_layers OK, 443/443, Lua OK, `check_distribution: OK`.
 - Przegląd Codex: P2 „UI nadal dołącza nagłówki MP” — znana pozostałość (ARCHITECTURE.md, pkt 1–2); P2 „lista
   wyjątków może rosnąć” — poprawione limitem.
+
+## 2026-12-23 — Reset architektury, iteracja 2: kontrakt nadań, licznik ESP, macierz = rejestr
+
+- `contracts/item_grant.{hpp,cpp}` (A): typy nadań, `IItemGrantService`, walidacja i opisy wyników przeniesione z
+  `data/mp_item_grant` (E); zachowanie bez zmian. `mp_panel_model` zna `contracts/multiplayer_state`, nie
+  `mp_poller`. Wyjątki warstw 15 → 9 (limit w `check_layers.sh` obniżony do 10).
+- ESP: `esp_status_text` — liczba obiektów od gry i narysowanych albo powód (brak dostawcy, KCD:MP, brak odczytu
+  kamery, lista niegotowa, 0 w zasięgu); w lewym górnym rogu ekranu i na stronie ESP. Znacznik, który nic by nie
+  narysował (wszystkie style wyłączone), nie jest liczony jako „na ekranie” (Codex P2, test RED → GREEN).
+- Rejestr: `overlay.esp` profil SP (D7). Test `feature_matrix_matches_the_registry` (id, kategoria, profil,
+  status) wykrył uszkodzony wiersz `sword.combat_stamina` i profil ESP (RED) — macierz poprawiona.
+- Testy 443 → 446. Gra działała: `--no-smoke`, smoke pominięty.
+- Przegląd Codex: 0×P1; 2×P2 (liczenie narysowanych, kategoria w teście macierzy), 2×P3 (tekst o kamerze,
+  nieaktualne opisy) — wszystkie poprawione; poprawki nie przeszły drugiego przeglądu.

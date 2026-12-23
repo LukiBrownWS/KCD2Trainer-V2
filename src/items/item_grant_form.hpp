@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "config/settings.hpp"
-#include "data/mp_item_grant.hpp"
+#include "contracts/item_grant.hpp"
 #include "items/item_database.hpp"
 
 namespace kt::items {

@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "config/settings.hpp"
-#include "data/mp_item_grant.hpp"
+#include "contracts/item_grant.hpp"
 #include "contracts/multiplayer_state.hpp"
 #include "items/item_browser_model.hpp"
 #include "items/item_grant_form.hpp"

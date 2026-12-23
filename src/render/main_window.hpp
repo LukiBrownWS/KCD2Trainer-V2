@@ -70,6 +70,7 @@ private:
     std::string binding_;
     int theme_ = 0;
     bool panic_wanted_ = false, panicking_ = false;
+    std::string esp_status_;  // the last frame's ESP status line ("" = the ESP asks for nothing)
 
     PlayerTabState player_;
     WorldTabState world_;

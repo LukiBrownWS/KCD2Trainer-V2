@@ -52,6 +52,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/data/mp_item_grant.cpp
   src/contracts/game_actions.cpp
   src/contracts/companion_config.cpp
+  src/contracts/item_grant.cpp
   src/render/mp_panel_model.cpp
   src/render/esp_view.cpp
   src/render/hotkeys.cpp
@@ -134,6 +135,7 @@ file(GLOB KT_V2_NATIVE_TESTS tests/native/test_*.cpp)
 add_executable(kt_v2_native_tests tests/native/main.cpp ${KT_V2_NATIVE_TESTS})
 target_link_libraries(kt_v2_native_tests PRIVATE kt_v2_portable)
 target_include_directories(kt_v2_native_tests PRIVATE tests/native)
+target_compile_definitions(kt_v2_native_tests PRIVATE KT_SOURCE_DIR="${KT_ROOT}")
 if(WIN32)
   target_compile_definitions(kt_v2_native_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   # ws2_32: test_winhttp_client.cpp's loopback socket server (tests only, not shipped).

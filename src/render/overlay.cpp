@@ -17,11 +17,18 @@ void shadowed(ImDrawList* d, ImVec2 at, ImU32 colour, const std::string& text) {
 }
 }  // namespace
 
-void draw_esp(const EspFrame& frame, const LiveOptions& o, const std::function<std::string(const std::string&)>& item_name) {
+void draw_esp_status(const std::string& text) {
+    if (text.empty()) return;
+    shadowed(ImGui::GetBackgroundDrawList(), ImVec2(12, 12), IM_COL32(242, 242, 242, 230), text);
+}
+
+std::size_t draw_esp(const EspFrame& frame, const LiveOptions& o,
+                     const std::function<std::string(const std::string&)>& item_name) {
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
     ImDrawList* d = ImGui::GetBackgroundDrawList();
     const auto f = [](double v) { return static_cast<float>(v); };
-    for (const EspMark& m : build_esp_marks(frame, o, screen.x, screen.y, item_name)) {
+    const std::vector<EspMark> marks = build_esp_marks(frame, o, screen.x, screen.y, item_name);
+    for (const EspMark& m : marks) {
         const ImU32 c = rgb(m.colour, m.dim ? 90 : 255);
         if (m.has_box) {
             d->AddRect(ImVec2(f(m.x0) - 1, f(m.y0) - 1), ImVec2(f(m.x1) + 1, f(m.y1) + 1), IM_COL32(0, 0, 0, m.dim ? 60 : 160));
@@ -36,6 +43,7 @@ void draw_esp(const EspFrame& frame, const LiveOptions& o, const std::function<s
         if (!m.text.empty()) shadowed(d, at, c, m.text);
         if (!m.warning.empty()) shadowed(d, ImVec2(at.x + a.x + gap, at.y), IM_COL32(255, 60, 60, 255), m.warning);
     }
+    return marks.size();
 }
 
 void draw_crosshair(const LiveOptions& o) {

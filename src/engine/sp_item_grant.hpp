@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "data/mp_item_grant.hpp"
+#include "contracts/item_grant.hpp"
 #include "engine/script_channel.hpp"
 
 namespace kt {

@@ -60,7 +60,7 @@ trap 'rm -f "$found" "$listed"' EXIT
 grep -v '^[[:space:]]*\(#\|$\)' "$exceptions" | sort -u >"$listed" || true
 
 # The list may only shrink: lower this cap whenever an exception is removed, never raise it.
-max_exceptions=15
+max_exceptions=10
 count=$(wc -l <"$listed" | tr -d ' ')
 if [ "$count" -gt "$max_exceptions" ]; then
     echo "check_layers: $exceptions has $count entries, more than the $max_exceptions allowed - fix the include instead" >&2

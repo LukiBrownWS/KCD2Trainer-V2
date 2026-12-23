@@ -181,9 +181,17 @@ void MainWindow::frame(const UiServices& s, MenuToggle& toggle, std::uint64_t fr
         return;
     }
 
-    if (s.esp) {
-        s.esp->set_request(esp_request(o));
-        draw_esp(s.esp->frame(), o, [&s](const std::string& id) { return s.items ? s.items->item_name(id) : std::string(); });
+    {
+        const EspRequest request = esp_request(o);
+        EspFrame frame;
+        std::size_t drawn = 0;
+        if (s.esp) {
+            s.esp->set_request(request);
+            frame = s.esp->frame();
+            drawn = draw_esp(frame, o, [&s](const std::string& id) { return s.items ? s.items->item_name(id) : std::string(); });
+        }
+        esp_status_ = esp_status_text(s.esp != nullptr, s.esp ? s.esp->unavailable_reason() : std::string(), request, frame, drawn);
+        draw_esp_status(esp_status_);
     }
     draw_crosshair(o);
     if (r.show_quick_bar) draw_quick_bar(o, s.actions ? s.actions->peek() : GameActionsView{});
@@ -404,7 +412,9 @@ void MainWindow::draw_favourites(RowContext& c) {
 }
 
 void MainWindow::draw_esp_page(const UiServices& s, RowContext& c) {
-    if (s.esp && !s.esp->unavailable_reason().empty()) coloured_text(kOrange, "ESP niedostępne: " + s.esp->unavailable_reason());
+    if (!s.esp) coloured_text(kOrange, "ESP niedostępne: brak dostawcy danych o świecie gry");
+    else if (!s.esp->unavailable_reason().empty()) coloured_text(kOrange, "ESP niedostępne: " + s.esp->unavailable_reason());
+    else if (!esp_status_.empty()) ImGui::TextWrapped("%s", esp_status_.c_str());
     if (!begin_columns("columns")) return;
     next_column();
     card(c, "ESP postaci", {"esp.enabled", "esp.max_distance", "esp.hidden", "esp.relations", "esp.enemy.colour", "esp.wall_check"});

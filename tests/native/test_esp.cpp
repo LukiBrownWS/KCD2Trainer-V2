@@ -158,6 +158,41 @@ TEST(esp_herbs_far_away_work_without_the_loot_esp) {
     CHECK(build_esp_marks(f, o, 1600, 900, nullptr).empty());
 }
 
+TEST(esp_marks_leave_out_what_would_draw_nothing) {
+    LiveOptions o;
+    on(o, {"esp.enabled"});
+    for (const char* id : {"esp.box", "esp.name", "esp.distance", "esp.snapline"}) o.set(id, 0);
+    const EspFrame f = frame_of({{'p', {0, 10, 0}, "", "Kuno"}});
+    CHECK(build_esp_marks(f, o, 1600, 900, nullptr).empty());  // nothing visible: not counted as on screen
+    o.set("esp.name", 1);
+    CHECK_EQ(build_esp_marks(f, o, 1600, 900, nullptr).size(), 1u);
+}
+
+TEST(esp_status_counts_objects_and_never_shows_missing_data_as_zero) {
+    EspRequest none, req;
+    req.kinds = "pw";
+    req.actor_range = 150;
+    CHECK(esp_status_text(true, "", none, EspFrame{}, 0).empty());  // ESP switched off: nothing to say
+    CHECK(has(esp_status_text(false, "", req, EspFrame{}, 0), "brak dostawcy"));
+    const std::string mp = esp_status_text(true, "to sesja KCD:MP", req, EspFrame{}, 0);
+    CHECK(has(mp, "niedostępne") && has(mp, "KCD:MP"));
+    const std::string wait = esp_status_text(true, "", req, EspFrame{}, 0);
+    CHECK(has(wait, "czekam") && !has(wait, "0 obiekt"));
+    EspFrame cam;
+    cam.valid = true;
+    const std::string list = esp_status_text(true, "", req, cam, 0);
+    CHECK(has(list, "lista") && !has(list, "0 obiekt"));
+    const std::string empty = esp_status_text(true, "", req, frame_of({}), 0);
+    CHECK(has(empty, "0 obiektów") && has(empty, "150 m"));
+    const std::string some =
+        esp_status_text(true, "", req, frame_of({{'p', {0, 10, 0}, "", "a"}, {'p', {0, -10, 0}, "", "b"}}), 1);
+    CHECK(has(some, "2 obiekty") && has(some, "1 na ekranie"));
+    const std::string off = esp_status_text(true, "", req, frame_of({{'p', {0, -10, 0}, "", "b"}}), 0);
+    CHECK(has(off, "1 obiekt ") && has(off, "poza ekranem"));
+    const std::string many = esp_status_text(true, "", req, frame_of(std::vector<EspEntity>(12, EspEntity{'p', {0, 10, 0}, "", "x"})), 12);
+    CHECK(has(many, "12 obiektów"));
+}
+
 TEST(esp_dump_chunks_when_requested) {
     const char* dir = std::getenv("KT_DUMP_SP_GRANT");
     if (!dir || !*dir) return;

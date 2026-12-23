@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 
-#include "data/mp_item_grant.hpp"
-#include "data/mp_poller.hpp"
+#include "contracts/item_grant.hpp"
+#include "contracts/multiplayer_state.hpp"
 #include "items/item_repository.hpp"
 
 namespace kt::render {

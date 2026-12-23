@@ -29,6 +29,7 @@ maleć: nowe naruszenie i nieaktualny wpis oba kończą test błędem.
 | `multiplayer_state.hpp` | `MultiplayerState`, `ServerStatus`, `VitalsReply`, `OwnInventory`, `ProbeState` | `data/mp_poller` (E) |
 | `companion_config.hpp` | `MpConfig`, port domyślny, `parse_mp_config`, `valid_companion_host` | — (czyste) |
 | `esp.hpp` | `IEspSource`, `EspFrame`, `EspEntity`, `EspRequest` | `engine/esp_scan` (D, Lua); docelowo natywny dostawca (C) |
+| `item_grant.hpp` | `IItemGrantService`, `ItemGrantRequest`, `GrantResult`, `GrantServiceView`, walidacja i opisy wyników | `engine/sp_item_grant` (D), `data/mp_item_grant` (E) |
 | `game_actions.hpp` | `IGameActions`, akcje i przełączniki gracza/świata | `engine/sp_game_actions` (D) |
 | `geometry.hpp` | `Vec3`, `Camera`, `project()` (rzutowanie ESP, z testami) | — (czyste) |
 
@@ -70,20 +71,26 @@ Usunięte w iteracji 1 (2026-12-23):
 - `render/projection.hpp` używany przez dostawcę Lua → `contracts/geometry.hpp`; `net/json` (parser, nie
   sieć) → `core/json`; `data/game_actions` (kontrakt) → `contracts/game_actions`.
 
+Usunięte w iteracji 2 (2026-12-23):
+- Typy nadań przedmiotów i `IItemGrantService` leżały w `data/mp_item_grant.hpp` (E), a używały ich UI i
+  dostawca SP (D) → `contracts/item_grant.hpp`; w `data/` zostaje adapter HTTP i serwis companiona.
+- `render/mp_panel_model.hpp` dołączał `data/mp_poller.hpp` → `contracts/multiplayer_state.hpp`.
+- ESP: licznik obiektów od dostawcy i narysowanych oraz powód, gdy nic nie ma (`esp_status_text`, w rogu
+  ekranu i na stronie ESP); brak danych nie jest pokazywany jako 0. `overlay.esp` w rejestrze ma profil SP
+  (D7). `FEATURE_MATRIX.md` jest sprawdzana testem `feature_matrix_matches_the_registry` (id, kategoria,
+  profil, status); naprawiony uszkodzony wiersz `sword.combat_stamina`.
+
 Pozostaje (kolejne iteracje):
-1. **Nadania przedmiotów:** typy i `IItemGrantService` leżą w `data/mp_item_grant.hpp` (E); używa ich UI
-   i dostawca SP (D). Wydzielić do `contracts/item_grant.hpp`.
-2. **Katalog przedmiotów (C) używany wprost przez UI** (`item_repository`, `item_database`,
+1. **Katalog przedmiotów (C) używany wprost przez UI** (`item_repository`, `item_database`,
    `item_search`, `item_details`, `item_icons`) — interfejs katalogu w `contracts/` albo czyste typy
-   katalogu w A.
-3. **Jeden target CMake** `kt_v2_portable` dla A, C, D, E i części B → osobne biblioteki na warstwę
+   katalogu w A (9 wyjątków w `scripts/layer_exceptions.txt`).
+2. **Jeden target CMake** `kt_v2_portable` dla A, C, D, E i części B → osobne biblioteki na warstwę
    (linkowanie tylko w dół).
-4. **`GameEngine`** łączy natywny attach (C) z kanałem Lua (D) — rozdzielić, żeby natywny dostawca ESP
+3. **`GameEngine`** łączy natywny attach (C) z kanałem Lua (D) — rozdzielić, żeby natywny dostawca ESP
    (kamera i lista encji z silnika) nie zależał od Lua.
-5. **`trainer_entry.cpp`** składa wszystko z globali; MP i Lua są włączane warunkami rozsianymi po
+4. **`trainer_entry.cpp`** składa wszystko z globali; MP i Lua są włączane warunkami rozsianymi po
    `InitializeTrainer()` — wydzielić składanie dostawców, żeby brak Lua/companiona był jawnym stanem.
-6. **`/kt_link`** w tekstach UI i w ścieżce companiona (`mp_poller`, `mp_item_grant`, `ui_common`,
-   `mp_panel_model`, `item_browser_panel`).
-7. **ESP:** brak widocznego licznika obiektów i powodu „nic nie ma”; `overlay.esp` ma w rejestrze profil
-   SP+MP, choć w KCD:MP ESP jest niedostępne (D7) — rejestr i `FEATURE_MATRIX.md` do uzgodnienia
-   (w macierzy jest też uszkodzony pierwszy wiersz, `ŔĹ» s`).
+5. **`/kt_link`** w tekstach UI i w ścieżce companiona (`mp_poller`, `mp_item_grant`,
+   `contracts/item_grant.cpp` — opisy odmów, `ui_common`, `mp_panel_model`, `item_browser_panel`).
+6. **Test „bez companiona i bez Lua menu otwiera się, każda niedostępna funkcja ma powód”** z atrapą
+   dostawców — jeszcze nie istnieje.

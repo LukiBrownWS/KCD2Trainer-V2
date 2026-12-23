@@ -24,4 +24,11 @@ struct EspMark {
 std::vector<EspMark> build_esp_marks(const EspFrame& frame, const LiveOptions& o, double width, double height,
                                      const std::function<std::string(const std::string&)>& item_name);
 
+// The ESP's own status line: how many objects the provider returned and how many are drawn, or why there
+// are none. "" while the ESP asks for nothing. Missing data is never shown as zero: a camera or a list
+// that has not been read yet is said so. has_source: a provider is wired at all; reason: its
+// unavailable_reason().
+std::string esp_status_text(bool has_source, const std::string& reason, const EspRequest& request, const EspFrame& frame,
+                            std::size_t drawn);
+
 }  // namespace kt::render

@@ -1,0 +1,75 @@
+// docs/FEATURE_MATRIX.md and build_default_registry() must say the same: every id once, with the same
+// profile and status (the spec: "docs/FEATURE_MATRIX.md i rejestr mówią to samo").
+#include "features/registry.hpp"
+#include "test.hpp"
+
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace kt;
+
+namespace {
+std::string trim(std::string s) {
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\r')) s.pop_back();
+    while (!s.empty() && s.front() == ' ') s.erase(s.begin());
+    return s;
+}
+const char* profile_text(Profile p) {
+    return p == Profile::SinglePlayer ? "SP" : p == Profile::Multiplayer ? "MP" : "SP+MP";
+}
+const char* category_text(Category c) {
+    static const char* const k[] = {"Sword", "Ranged", "Damage",     "Visuals", "Player", "Items",  "World",
+                                    "Horse", "Dog",    "Activities", "Trade",   "System", "Combat"};
+    const auto i = static_cast<std::size_t>(c);
+    return i < sizeof(k) / sizeof(k[0]) ? k[i] : "?";
+}
+const char* status_text(FeatureStatus s) {
+    switch (s) {
+        case FeatureStatus::Implemented: return "Implemented";
+        case FeatureStatus::Tested: return "Tested";
+        case FeatureStatus::RealGameVerified: return "RealGameVerified";
+        case FeatureStatus::Unavailable: return "Unavailable";
+        case FeatureStatus::NotImplemented: return "NotImplemented";
+    }
+    return "?";
+}
+}  // namespace
+
+TEST(feature_matrix_matches_the_registry) {
+    std::ifstream in(std::string(KT_SOURCE_DIR) + "/docs/FEATURE_MATRIX.md", std::ios::binary);
+    CHECK(in.good());
+    if (!in) return;
+    std::map<std::string, std::vector<std::string>> rows;  // id -> (category, profile, status)
+    std::string line;
+    int duplicates = 0;
+    while (std::getline(in, line)) {
+        if (line.rfind("| `", 0) != 0) continue;
+        std::vector<std::string> cells;
+        std::stringstream ss(line.substr(1));
+        for (std::string c; std::getline(ss, c, '|');) cells.push_back(trim(c));
+        if (cells.size() < 4 || cells[0].size() < 2) continue;
+        const std::string id = cells[0].substr(1, cells[0].size() - 2);
+        duplicates += rows.count(id) ? 1 : 0;
+        rows[id] = {cells[1], cells[2], cells[3]};
+    }
+    CHECK_EQ(duplicates, 0);
+    const FeatureRegistry reg = build_default_registry();
+    CHECK_EQ(rows.size(), reg.all().size());
+    for (const FeatureDescriptor& f : reg.all()) {
+        const auto it = rows.find(f.id);
+        if (it == rows.end()) {
+            std::printf("    FEATURE_MATRIX.md has no row for %s\n", f.id.c_str());
+            CHECK(false);
+            continue;
+        }
+        const std::vector<std::string>& r = it->second;
+        if (r[0] != category_text(f.category) || r[1] != profile_text(f.profile) || r[2] != status_text(f.status)) {
+            std::printf("    %s: matrix %s/%s/%s, registry %s/%s/%s\n", f.id.c_str(), r[0].c_str(), r[1].c_str(),
+                        r[2].c_str(), category_text(f.category), profile_text(f.profile), status_text(f.status));
+            CHECK(false);
+        }
+    }
+}
