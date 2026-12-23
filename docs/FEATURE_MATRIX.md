@@ -1,0 +1,139 @@
+# FEATURE_MATRIX.md — inwentaryzacja funkcji KCD2Trainer-V2
+
+Wygenerowane z `build_default_registry()` 2026-12-23. „Potwierdzone” oznacza wyłącznie dowód z prawdziwej gry.
+„Po załadowaniu” i „po połączeniu” mają w KCD:MP jedną kolumnę: loader wstrzykuje DLL do gry uruchomionej przez launcher KCD:MP,
+więc nie mamy jeszcze dowodu rozróżniającego te dwa stany (zadanie dla pętli Ralph).
+
+„Przetestowana w grze” = *wykonalna i przetestowana*. „Wymaga testu w grze” = zaimplementowana i przetestowana automatycznie,
+status docelowy nada dopiero dowód z gry.
+Status „do zbadania” = nie przeprowadzono jeszcze analizy wykonalności; to nie jest ocena „niemożliwe”.
+Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Active`), attach silnika, wykrycie sesji MP; w SP także menu i blokada kamery (Stage 2A).
+
+| Funkcja | Kategoria | Profil | Rejestr | SP w grze | KCD:MP w grze | Dane / interfejs | Status |
+|---|---|---|---|---|---|---|---|
+| `ŔĹ» s` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `sword.exhaust_enemies` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `sword.max_weapon_skills` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `sword.auto_block` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `sword.auto_combo` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `sword.combat_advisor` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `ranged.steady_aim` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `ranged.infinite_ammo` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `overlay.crosshair` | Ranged | SP+MP | Tested | nie potwierdzone | nie potwierdzone (rysowanie własne) | Lua gry, główny wątek | wymaga testu w grze |
+| `ranged.max_marksmanship` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `ranged.aim_assist` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `damage.multiplier` | Damage | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `damage.one_hit_kill` | Damage | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `damage.taken` | Damage | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `damage.kill_target` | Damage | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `damage.heal_target` | Damage | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `overlay.esp` | Visuals | SP+MP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.fov` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `visuals.hide_hud` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `visuals.hide_compass` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `visuals.hide_stats` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `visuals.hide_cursor_dot` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `visuals.always_clean` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `visuals.quest_esp` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | do ustalenia | do zbadania |
+| `player.god_mode` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.inf_stamina` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.no_hunger` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.no_exhaustion` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.no_alcoholism` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.no_bleeding` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.no_fall_damage` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.regen` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.speed` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.noclip` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.super_jump` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `stealth.invisible` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `stealth.boost` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.heal` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.restore_needs` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.cure` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.wash` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.clear_wanted` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.max_all` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.unlock_all_perks` | Player | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `items.money_floor` | Items | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `items.repair_all` | Items | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `items.own_stolen` | Items | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `items.remove_stolen` | Items | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `world.time_ratio` | World | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `world.freeze_time` | World | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `world.fake_hour` | World | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `world.fast_travel_anywhere` | World | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `world.reveal_map` | World | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `world.teleport_marker` | World | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `world.teleport_forward` | World | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `world.save_game` | World | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `world.quick_save` | World | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.god_mode` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.inf_stamina` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.speed` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.heal` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.summon` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.mount` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.dismount` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.inventory` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.max_stats` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.autopilot` | Horse | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dog.god_mode` | Dog | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dog.heal` | Dog | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dog.feed` | Dog | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dog.summon` | Dog | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dog.attack_target` | Dog | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dog.cancel` | Dog | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dice.easy_ai` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dice.advantage` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dice.next_throw` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `activities.infinite_lockpicks` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `activities.lockpick_target` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `activities.max_thievery` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `activities.max_alchemy` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `activities.max_craftsmanship` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `activities.max_survival` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `activities.auto_minigames` | Activities | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `trade.max_speech` | Trade | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `trade.restock_target` | Trade | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `trade.reputation_target` | Trade | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `trade.reputation_nearby` | Trade | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `trade.dialogue_helper` | Trade | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `mp.own_character_info` | Player | MP | Tested | brak (tylko MP) | **nieudane**: companion nie odpowiada | HTTP `kt_vitals` | wymaga zależności: `kt_vitals` na serwerze |
+| `mp.own_inventory_browser` | Items | MP | Tested | brak (tylko MP) | **nieudane**: companion nie odpowiada | HTTP `kt_vitals` | wymaga zależności: `kt_vitals` na serwerze |
+| `mp.item_catalog` | Items | MP | Tested | brak (tylko MP) | nie potwierdzone | jak `items.browser` | wymaga testu w grze |
+| `mp.session_info` | System | MP | Tested | brak (tylko MP) | **potwierdzone** (`trainer.log`: `mp: session ok`) | HTTP `http_status` serwera | przetestowana w grze |
+| `mp.camera_fov` | Visuals | MP | Unavailable | brak (tylko MP) | nie zbadane natywnie | brak udokumentowanego API FOV | do zbadania |
+| `mp.function_availability_diagnostics` | System | MP | Tested | brak (tylko MP) | nie potwierdzone | stan własny trainera | wymaga testu w grze |
+| `visuals.npc_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.animal_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.horse_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.loot_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.quest_esp_v2` | Visuals | SP+MP | NotImplemented | brak implementacji | brak implementacji | do ustalenia | do zbadania |
+| `visuals.box_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.name_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.distance_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.snaplines` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `visuals.world_markers` | Visuals | SP+MP | NotImplemented | brak implementacji | brak implementacji | do ustalenia | do zbadania |
+| `visuals.player_esp` | Visuals | MP | Unavailable | brak (tylko MP) | nie realizowane | pozycje innych graczy | nie realizowana (przewaga nad innymi graczami) |
+| `damage.ignore_hits` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.needs_rate` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `progress.skill_xp` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.immune_ailments` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `progress.unlock_abilities` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `crafting.easy_smithing` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `crafting.safe_sharpening` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `crafting.sharpening_speed` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `player.state_panel` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `items.sp_grant` | Items | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | `items.sp_grant`: `inventory:CreateItem` | wymaga testu w grze |
+| `mp.item_grant` | Items | MP | Tested | brak (tylko MP) | **nieudane**: serwer bez companiona (12002); 0 udanych dodań | HTTP `kt_grant` → `GivePlayerItem` | wymaga zależności: `kt_vitals` na serwerze |
+| `items.browser` | Items | SP+MP | Tested | nie potwierdzone | wybór przedmiotu użyty (`history.json`); okno nie zgłoszone osobno | pliki `Tables.pak`, mody serwera | wymaga testu w grze |
+
+## Zliczenie
+
+- do zbadania: 67
+- wymaga testu w grze: 45
+- wymaga zależności: `kt_vitals` na serwerze: 3
+- przetestowana w grze: 1
+- nie realizowana (przewaga nad innymi graczami): 1
+- razem: 117

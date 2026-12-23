@@ -3,6 +3,14 @@
 Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny obraz — nie historia
 (historia jest w `WORKLOG.md`).
 
+## Stan na 2026-12-23 (po audycie)
+
+- Praca na gałęzi `ralph/kcd2trainer-v2`; specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje:
+  `FEATURE_MATRIX.md`.
+- **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
+  Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).
+- **Cel testów:** serwer 0.52.0 (protokół 128). Zainstalowany klient 0.53.0 go nie obsługuje.
+
 ## Stage 2A (renderer D3D12 + overlay ImGui) — status: ZAMKNIĘTY — REAL-GAME TEST PASSED (2026-12-22)
 
 **Stage 2A jest zakończony.** Nie otwieramy go ponownie bez wykazanej regresji (zgodnie z

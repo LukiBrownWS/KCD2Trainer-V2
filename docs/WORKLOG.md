@@ -592,3 +592,18 @@ KCD2Trainer-V2.exe: ecd7b8ba0a5c92ac04b9d0bc0538559bd9bf7c741989a22c1f354f8d87b6
 KCD2Trainer-V2.dll: 1b7a3714e07dacfed7706a84904e9e5a0e4907f0095439f578f4f88c1ccda259
 KCD2Trainer-V2-ItemGiver.exe: c52dabb169c4454863824473dc233aba09f2300daa88af68b72a52d0dbf1c293
 ```
+
+## 2026-12-23 — Audyt (Claude + Codex), bariery wyjątków, przygotowanie pętli Ralph
+
+- **Gałąź:** `ralph/kcd2trainer-v2`; wcześniejsza niezacommitowana praca zapisana jako `72fa0db`.
+- **Audyt Codex** (tylko odczyt): 0 Critical; 4 Important (kod linku po zwykłym HTTP; unload z trwającymi wątkami;
+  późne wstrzyknięcie bez overlaya; brak rozszerzalnego systemu gamemode); Minor m.in. brak bariery wyjątków,
+  `check_distribution` bez ItemGiver, `ResizeBuffers1`.
+- **Naprawione** (`674b882`): bariera wyjątków `core/guard.hpp` na callbackach DXGI, wątku init i wątkach MP;
+  `check_distribution` obejmuje ItemGiver; test e2e na żywo szukał angielskiego tekstu.
+- **Wyniki:** czysty build, 420 testów natywnych, Lua 52+100+14+9+50+57, `check_distribution: OK`. Prawdziwy
+  `KcdMp.Server` 0.52.0 z companionem 2.2.0: załadowany, `http_status` z `protocol 128`, odmowy `not_linked`,
+  testy na żywo przeszły (przed poprawką barier; sam test e2e poprawiony w tym samym przebiegu).
+- **Gra:** ostatnia sesja użytkownika (01:21, DLL z `build-final`, przed `72fa0db`): DLL i renderer `Active`,
+  attach po ok. 7 s, `mp: session ok`, companion nie odpowiada (12002), 0 udanych dodań przedmiotów.
+- **Nie sprawdzone w grze:** `72fa0db`, `674b882`.
