@@ -5,6 +5,10 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
 
 ## Stan na 2026-12-23 (po audycie)
 
+- Po rundzie implementacji: wykrywanie KCD:MP w trakcie, późne wstrzyknięcie, `ResizeBuffers1`, przypięta DLL —
+  sprawdzone na prawdziwej DLL w atrapie (`scripts/dll_smoke.sh`); companion i nadanie — na prawdziwym serwerze z
+  graczem wirtualnym (`scripts/live_companion.sh`). Lista testów w grze: `MP_REAL_TEST_REPORT.md`.
+
 - Praca na gałęzi `ralph/kcd2trainer-v2`; specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje:
   `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).

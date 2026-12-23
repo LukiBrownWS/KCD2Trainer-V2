@@ -122,6 +122,9 @@ uruchamiaj bezpośrednio plikiem `kt_v2_native_tests.exe`.
 
 ## Testy w prawdziwej grze
 
+Lista otwartych testów w grze: `docs/MP_REAL_TEST_REPORT.md`. Bez klienta: `scripts/dll_smoke.sh` (prawdziwa DLL w
+atrapie D3D12, część `test.sh`) i `scripts/live_companion.sh` (prawdziwy serwer, gracz wirtualny).
+
 Pętla nie gra sama. Przygotowuje build, lokalny serwer i krótką procedurę (`docs/MANUAL_SMOKE_TEST_*.md`), a po
 sesji użytkownika czyta logi i zapisuje, co zostało potwierdzone. Bez nowych logów nie poprawiaj „na domysł”.
 
