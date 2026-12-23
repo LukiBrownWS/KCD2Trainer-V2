@@ -11,7 +11,7 @@
 namespace kt::render {
 
 struct PanelLine {
-    enum class Kind { Heading, Text, Unavailable, Reason, LinkCode, Note };
+    enum class Kind { Heading, Text, Unavailable, Reason, Note };
     Kind kind;
     std::string text;
 };

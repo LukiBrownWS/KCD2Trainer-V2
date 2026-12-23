@@ -110,3 +110,8 @@ nie jest test w grze.
 
 ## Open Questions
 
+- (iteracja 3) Powiązanie z companionem po adresie IP (D14) jest **tylko do odczytu**: adres nie dowodzi, że
+  prosi trener tego gracza (wspólna sieć, CGNAT), więc `kt_grant` odmawia nadań (`address_link_read_only`) i
+  dodawanie przedmiotów w KCD:MP jest w trenerze niedostępne z powodem. Czy tak zostaje, czy operator serwera
+  ma móc to świadomie włączyć (opcja w `kt_settings.lua`)? Bez decyzji użytkownika zostaje „tylko odczyt”.
+

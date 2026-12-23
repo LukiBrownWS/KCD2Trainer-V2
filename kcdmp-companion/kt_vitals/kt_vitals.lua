@@ -5,11 +5,15 @@
 -- mode (see README.md). Uses only the documented KCD:MP server API (docs.kcd-mp.com):
 --   RegisterCommand, SendClientMessage, GetPlayerName, GetPlayerUid, IsPlayerConnected, IsPlayerInWorld,
 --   IsPlayerDead, GetPlayerHealth, GetPlayerMaxHealth, GetPlayerStamina, GetPlayerMaxStamina,
---   GetPlayerInventory, GetServerTime, SetTimer, KillTimer, JsonEncode, Log
+--   GetPlayerInventory, GetPlayers, GetPlayerIP, GetServerTime, SetTimer, KillTimer, JsonEncode, Log
 -- plus luanet (documented: trusted server Lua has the .NET class library) for one TCP listener.
 --
--- Flow: the trainer shows a random 10-character code; the player types `/kt_link <code>` in chat;
--- the trainer then sends `GET /kt/v1/vitals` with header `X-KT-Link: <code>` and receives JSON
+-- Flow (2.3.0, no chat command): the trainer makes a random 10-character code per run and sends
+-- `GET /kt/v1/vitals` with header `X-KT-Link: <code>`. An unknown code is bound to the one connected
+-- player whose GetPlayerIP is the request's peer address; none -> 403 no_player_at_address, several ->
+-- 403 ambiguous_address, that player already bound to another live code -> 403 linked_elsewhere.
+-- Such a link answers only from that address. (`/kt_link <code>` in chat still binds a code, for
+-- older trainers.) A linked request receives JSON
 -- {"v":1,"linked":true,"inWorld":..,"dead":..,"health":..,"maxHealth":..,"stamina":..,"maxStamina":..}.
 -- `GET /kt/v1/inventory` (same header) answers {"v":1,"linked":true,"inWorld":..,"total":n,"items":[[class,
 -- amount, condition 0..100 or -1, quality 1..4 or 0, worn 1/0, own name of a tagged item?], ...]}; "total"
@@ -21,7 +25,7 @@
 -- This file itself never changes any player's state. Optional modules register further routes on
 -- the same listener and link (kt_grant.lua: POST /kt/v1/grant - off unless the operator enables it).
 
-local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.2.1" }
+local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.3.0" }
 
 local CODE_LEN = 10
 local CODE_CHARS = "^[0-9A-HJKMNP-TV-Z]+$"  -- Crockford base32 upper-case, as the trainer makes them
@@ -31,6 +35,13 @@ local MAX_LIST_BYTES = 56000  -- the trainer reads at most 64 KiB; also below th
 
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
+-- "a.b.c.d" for an IPv4 peer, also when .NET reports it IPv4-mapped ("::ffff:a.b.c.d"); "" for nil.
+function M.normalize_address(a)
+  if type(a) ~= "string" then return "" end
+  a = trim(a):lower()
+  return a:match("^::ffff:(%d+%.%d+%.%d+%.%d+)$") or a
+end
+
 -- api: a table with the KCD:MP functions listed above (the real globals in a game mode, mocks in tests).
 -- opts: rate_per_second (default 4), burst (default 8), color (chat line colour),
 --       link_ttl_minutes (default 720 = 12 h; 0 = a link lasts until disconnect / relink / /kt_unlink).
@@ -39,6 +50,9 @@ function M.new(api, opts)
   local self = {
     links = {},     -- code -> { pid = n, name = s }
     by_pid = {},    -- pid -> code
+    -- code -> "name\0uid" of the player an automatic link first bound it to (kept for good; the game
+    -- mode passes a global table so it also survives a /reload)
+    bound = type(opts.bound) == "table" and opts.bound or {},
     buckets = {},   -- remote address -> { tokens = n, at = ms }
     rate = opts.rate_per_second or 4,
     burst = opts.burst or 8,
@@ -59,11 +73,57 @@ function M.new(api, opts)
     return (ok and type(uid) == "string") and uid or ""
   end
 
+  local function ip_of(pid)
+    if type(api.GetPlayerIP) ~= "function" then return "" end
+    local ok, ip = pcall(api.GetPlayerIP, pid)
+    return (ok and type(ip) == "string") and M.normalize_address(ip) or ""
+  end
+
   -- Is `link` still the same person it was made for? Names are not unique; the uid (when the
-  -- player's game sent one) is - both must still match.
+  -- player's game sent one) is - both must still match. An automatic link also needs the player
+  -- still at the address it was made for.
   local function still_valid(link)
     return api.IsPlayerConnected(link.pid) and api.GetPlayerName(link.pid) == link.name and
-           uid_of(link.pid) == link.uid
+           uid_of(link.pid) == link.uid and (not link.by_address or ip_of(link.pid) == link.ip)
+  end
+
+  -- Automatic link (no chat command): the request's peer address is compared with GetPlayerIP of
+  -- every connected player. Only exactly one match links, and only when that player has no other
+  -- live link (the first trainer from the player's address wins; a second one is refused, never
+  -- silently swapped in). Returns the link, or nil and the error code.
+  local function auto_link(code, remote, now)
+    if type(api.GetPlayers) ~= "function" or type(api.GetPlayerIP) ~= "function" then return nil, "not_linked" end
+    if type(code) ~= "string" or #code ~= CODE_LEN or not code:match(CODE_CHARS) then return nil, "not_linked" end
+    local addr = M.normalize_address(remote)
+    if addr == "" or addr == "?" then return nil, "no_player_at_address" end
+    local ok, pids = pcall(api.GetPlayers)
+    if not ok or type(pids) ~= "table" then return nil, "not_linked" end
+    local found
+    for _, pid in ipairs(pids) do
+      if api.IsPlayerConnected(pid) and ip_of(pid) == addr then
+        if found then return nil, "ambiguous_address" end
+        found = pid
+      end
+    end
+    if not found then return nil, "no_player_at_address" end
+    -- a code bound once stays that player's: never re-bound to whoever is at the address later
+    -- (after a disconnect or an expired link)
+    local who = tostring(api.GetPlayerName(found)) .. "\0" .. uid_of(found)
+    if self.bound[code] and self.bound[code] ~= who then return nil, "not_linked" end
+    local held = self.by_pid[found]
+    local other = held and held ~= code and self.links[held]
+    if other and still_valid(other) then return nil, "linked_elsewhere" end
+    local stale = self.links[code]
+    if stale then self.by_pid[stale.pid] = nil end
+    self.unlink(found)
+    -- by_address: proves only "someone at the player's IP" - modules that change the character
+    -- (kt_grant) refuse such a link
+    local link = { pid = found, name = api.GetPlayerName(found), uid = uid_of(found), ip = addr, peer = addr,
+                   at = now, by_address = true }
+    self.bound[code] = who
+    self.links[code] = link
+    self.by_pid[found] = code
+    return link
   end
 
   -- A player (re)connected on this pid: a link left from a previous holder of the pid must not carry
@@ -81,6 +141,12 @@ function M.new(api, opts)
     local code = trim(args or "")
     if #code ~= CODE_LEN or not code:match(CODE_CHARS) then
       tell(pid, "usage: /kt_link <the 10-character code shown in KCD2Trainer-V2's Multiplayer panel>")
+      return false
+    end
+    -- a code an automatic link has used keeps its address pin and its player: /kt_link must not
+    -- turn it into a link that answers from anywhere
+    if self.bound[code] then
+      tell(pid, "that code is already in use - restart the trainer for a new code")
       return false
     end
     local holder = self.links[code]
@@ -202,13 +268,22 @@ function M.new(api, opts)
     end
     local code = header(head, "x-kt-link")
     local link = code and self.links[code]
-    if not link or not still_valid(link) then
+    -- a link answers only the address it was made from / first used from (the code travels over plain HTTP)
+    if link and link.peer and M.normalize_address(remote) ~= link.peer then
       return reply(403, { v = M.PROTOCOL, error = "not_linked" })
     end
+    if not link or not still_valid(link) then
+      local why
+      link, why = auto_link(code, remote, now or 0)
+      if not link then return reply(403, { v = M.PROTOCOL, error = why }) end
+    end
+    if not link.peer then link.peer = M.normalize_address(remote) end  -- a /kt_link link: pinned on first use
     local t = now or 0
     if self.link_ttl > 0 and link.at and (t - link.at > self.link_ttl or t < link.at) then
-      self.unlink(link.pid)  -- expired: the player must /kt_link again
-      return reply(403, { v = M.PROTOCOL, error = "link_expired" })
+      self.unlink(link.pid)  -- expired: an automatic link is checked afresh, a /kt_link one must be typed again
+      local why
+      if link.by_address then link, why = auto_link(code, remote, t) end
+      if not link or not link.by_address then return reply(403, { v = M.PROTOCOL, error = why or "link_expired" }) end
     end
     if route then
       local ok, status, value = pcall(route, { link = link, pid = link.pid, body = body or "", now = now or 0,
@@ -426,7 +501,7 @@ function KtVitalsInit(opts)
   opts = M.check_options(opts, Log)
   local api = {
     RegisterCommand = RegisterCommand, SendClientMessage = SendClientMessage, GetPlayerName = GetPlayerName,
-    GetPlayerUid = GetPlayerUid, IsPlayerConnected = IsPlayerConnected, IsPlayerInWorld = IsPlayerInWorld,
+    GetPlayerUid = GetPlayerUid, GetPlayers = GetPlayers, GetPlayerIP = GetPlayerIP, IsPlayerConnected = IsPlayerConnected, IsPlayerInWorld = IsPlayerInWorld,
     IsPlayerDead = IsPlayerDead, GetPlayerHealth = GetPlayerHealth, GetPlayerMaxHealth = GetPlayerMaxHealth,
     GetPlayerStamina = GetPlayerStamina, GetPlayerMaxStamina = GetPlayerMaxStamina,
     GetServerTime = GetServerTime, SetTimer = SetTimer, JsonEncode = JsonEncode, Log = Log,
@@ -435,6 +510,8 @@ function KtVitalsInit(opts)
     IsPlayerAdmin = IsPlayerAdmin, JsonDecode = JsonDecode,
   }
   KtVitalsExit()  -- a listener left over from before a reload in this same Lua state
+  KT_VITALS_BOUND = KT_VITALS_BOUND or {}  -- which player each code was bound to survives a /reload of the mode
+  opts.bound = KT_VITALS_BOUND
   active = M.new(api, opts)
   if opts.grant then
     local ok, grant = pcall(require, "kt_grant")

@@ -1,5 +1,7 @@
 #include "contracts/item_grant.hpp"
 
+#include "contracts/companion_link.hpp"
+
 #include <charconv>
 #include <cmath>
 #include <utility>
@@ -89,7 +91,7 @@ std::string describe_grant_result(const GrantResult& g) {
             std::string s = "Brak odpowiedzi (próba " + std::to_string(g.attempts) + " z " +
                             std::to_string(kGrantMaxAttempts) +
                             ") – ponawiam TĘ SAMĄ prośbę; serwer dodaje najwyżej raz na prośbę";
-            if (g.code == "not_linked") s += ". Połącz się ponownie przez /kt_link, żeby serwer mógł odpowiedzieć";
+            if (is_companion_link_refusal(g.code)) s += " (" + companion_link_refusal_text(g.code) + ")";
             else if (!g.message.empty()) s += " (" + g.message + ")";
             return s;
         }
@@ -116,11 +118,9 @@ std::string describe_grant_result(const GrantResult& g) {
             return s;
         }
         case GrantState::Refused: {
-            if (g.code == "not_linked")
-                return "Odmowa: brak połączenia – wpisz na czacie gry komendę /kt_link z zakładki Multiplayer";
-            if (g.code == "link_expired")
-                return "Odmowa: połączenie wygasło – wpisz ponownie na czacie gry komendę /kt_link z zakładki Multiplayer";
-            const std::string known = refusal_text(g.code);
+            if (is_companion_link_refusal(g.code))
+                return "Odmowa: " + companion_link_refusal_text(g.code) + " [" + g.code + "]";
+            const std::string known = g.code == kAddressLinkReadOnly ? address_link_read_only_text() : refusal_text(g.code);
             const std::string text = !known.empty() ? known : g.message.empty() ? g.code : g.message;
             return "Odmowa: " + text + (g.code.empty() ? "" : " [" + g.code + "]");
         }

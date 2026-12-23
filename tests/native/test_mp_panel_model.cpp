@@ -50,7 +50,7 @@ TEST(mp_panel_shows_session_and_vitals_when_ok) {
     CHECK(has(lines, PanelLine::Kind::Text, "Zdrowie: 73.5 / 100.0"));
     CHECK(has(lines, PanelLine::Kind::Text, "Wytrzymałość: 40.0 / 120.0"));
     CHECK(!has(lines, PanelLine::Kind::Unavailable, ""));
-    CHECK(!has(lines, PanelLine::Kind::LinkCode, ""));  // no need to show the code once linked
+    for (const auto& l : lines) CHECK(l.text.find("01Z0ZABJPX") == std::string::npos);  // the code is never shown
 }
 
 TEST(mp_panel_unknown_fields_say_unknown_not_zero) {
@@ -69,22 +69,28 @@ TEST(mp_panel_unavailable_sections_carry_exact_reasons) {
     s.session_state = kt::ProbeState::Failed;
     s.session_reason = "the server answered HTTP 503: nobody can join it right now";
     s.vitals_state = kt::ProbeState::Failed;
-    s.vitals_reason = "not linked yet: type the /kt_link command below in the game chat";
+    s.vitals_reason = "z tego samego adresu IP gra kilku graczy";
     s.vitals.outcome = kt::VitalsOutcome::NotLinked;
     const auto lines = build_mp_panel(s);
     CHECK(has(lines, PanelLine::Kind::Reason, "HTTP 503"));
-    CHECK(has(lines, PanelLine::Kind::Reason, "not linked yet"));
-    CHECK(has(lines, PanelLine::Kind::LinkCode, "/kt_link 01Z0ZABJPX"));
+    CHECK(has(lines, PanelLine::Kind::Reason, "kilku graczy"));
     CHECK(!has(lines, PanelLine::Kind::Text, "Zdrowie"));
 }
 
-TEST(mp_panel_not_configured_companion_still_offers_the_link_command) {
-    auto s = base();
-    s.vitals_state = kt::ProbeState::NotConfigured;
-    s.vitals_reason = "companion not configured: set companion_port";
-    const auto lines = build_mp_panel(s);
-    CHECK(has(lines, PanelLine::Kind::Reason, "companion_port"));
-    CHECK(has(lines, PanelLine::Kind::LinkCode, "/kt_link 01Z0ZABJPX"));
+// No chat step anywhere: the panel never shows a link command or the link code (the companion links by address).
+TEST(mp_panel_never_asks_for_a_chat_command) {
+    for (auto state : {kt::ProbeState::NotConfigured, kt::ProbeState::Failed, kt::ProbeState::Pending}) {
+        auto s = base();
+        s.vitals_state = state;
+        s.vitals_reason = "companion not configured: set companion_port";
+        s.vitals.outcome = kt::VitalsOutcome::NotLinked;
+        const auto lines = build_mp_panel(s);
+        CHECK(has(lines, PanelLine::Kind::Reason, "companion_port") || state == kt::ProbeState::Pending);
+        for (const auto& l : lines) {
+            CHECK(l.text.find("/kt_link") == std::string::npos);
+            CHECK(l.text.find("01Z0ZABJPX") == std::string::npos);
+        }
+    }
 }
 
 TEST(mp_panel_marks_a_dead_character) {

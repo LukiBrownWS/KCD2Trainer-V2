@@ -32,6 +32,7 @@ maleć: nowe naruszenie i nieaktualny wpis oba kończą test błędem.
 | `item_grant.hpp` | `IItemGrantService`, `ItemGrantRequest`, `GrantResult`, `GrantServiceView`, walidacja i opisy wyników | `engine/sp_item_grant` (D), `data/mp_item_grant` (E) |
 | `game_actions.hpp` | `IGameActions`, akcje i przełączniki gracza/świata | `engine/sp_game_actions` (D) |
 | `geometry.hpp` | `Vec3`, `Camera`, `project()` (rzutowanie ESP, z testami) | — (czyste) |
+| `companion_link.hpp` | kody odmów powiązania z companionem i ich opisy (bez komend czatu) | — (czyste) |
 
 ## Co skąd pochodzi (inwentarz, 2026-12-23)
 
@@ -55,8 +56,9 @@ zamiast wyniku — nie blokuje to menu ani funkcji natywnych.
 `MultiplayerPoller`).
 
 **Przez companiona (`kt_vitals`/`kt_grant`, HTTP):** zdrowie/wytrzymałość i ekwipunek z serwera,
-dodawanie przedmiotów (`MultiplayerPoller`, `MultiplayerItemGrantService`). Dziś wymaga `/kt_link KOD` na
-czacie — do usunięcia (wymaganie użytkownika: żaden krok nie wymaga `/kt_link`).
+dodawanie przedmiotów (`MultiplayerPoller`, `MultiplayerItemGrantService`). Bez komendy na czacie:
+companion (kt_vitals 2.3.0) wiąże losowy kod trenera z jedynym graczem o `GetPlayerIP` równym adresowi
+żądania; inaczej funkcja jest niedostępna z powodem (`contracts/companion_link`, D14).
 
 **UI, które działa samo (bez Lua i companiona):** menu, wyszukiwarka, profile opcji i skróty, przeglądarka
 przedmiotów (katalog, szukanie, eksport), historia, folder logów, klawisz paniki, celownik.
@@ -80,6 +82,12 @@ Usunięte w iteracji 2 (2026-12-23):
   (D7). `FEATURE_MATRIX.md` jest sprawdzana testem `feature_matrix_matches_the_registry` (id, kategoria,
   profil, status); naprawiony uszkodzony wiersz `sword.combat_stamina`.
 
+Usunięte w iteracji 3 (2026-12-23):
+- `/kt_link` w tekstach UI i w ścieżce companiona → powiązanie po adresie IP w kt_vitals 2.3.0; odmowy
+  (`no_player_at_address`, `ambiguous_address`, `linked_elsewhere`, `not_linked`, `link_expired`) opisuje
+  `contracts/companion_link` (A) dla `mp_poller`, `mp_item_grant` i opisów nadań. UI nie pokazuje kodu ani
+  komendy (`LinkCode`, `draw_link_command`, `needs_link` usunięte).
+
 Pozostaje (kolejne iteracje):
 1. **Katalog przedmiotów (C) używany wprost przez UI** (`item_repository`, `item_database`,
    `item_search`, `item_details`, `item_icons`) — interfejs katalogu w `contracts/` albo czyste typy
@@ -90,7 +98,5 @@ Pozostaje (kolejne iteracje):
    (kamera i lista encji z silnika) nie zależał od Lua.
 4. **`trainer_entry.cpp`** składa wszystko z globali; MP i Lua są włączane warunkami rozsianymi po
    `InitializeTrainer()` — wydzielić składanie dostawców, żeby brak Lua/companiona był jawnym stanem.
-5. **`/kt_link`** w tekstach UI i w ścieżce companiona (`mp_poller`, `mp_item_grant`,
-   `contracts/item_grant.cpp` — opisy odmów, `ui_common`, `mp_panel_model`, `item_browser_panel`).
-6. **Test „bez companiona i bez Lua menu otwiera się, każda niedostępna funkcja ma powód”** z atrapą
+5. **Test „bez companiona i bez Lua menu otwiera się, każda niedostępna funkcja ma powód”** z atrapą
    dostawców — jeszcze nie istnieje.

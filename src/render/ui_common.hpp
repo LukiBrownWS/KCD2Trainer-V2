@@ -55,21 +55,10 @@ inline ImVec4 grant_colour(GrantState s) {
     }
 }
 
-// "/kt_link CODE" with a copy button.
-inline void draw_link_command(const std::string& code) {
-    const std::string command = "/kt_link " + code;
-    ImGui::TextUnformatted("Wpisz na czacie gry:");
-    ImGui::SameLine();
-    ImGui::TextColored(kBlue, "%s", command.c_str());
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Kopiuj##link")) ImGui::SetClipboardText(command.c_str());
-}
-
 // Shared top of the Player and World tabs. False = nothing to draw below.
 inline bool draw_actions_header(const GameActionsView& v) {
     if (!v.available) {
         coloured_text(kOrange, "Niedostępne: " + v.reason);
-        if (v.needs_link && !v.link_code.empty()) draw_link_command(v.link_code);
         return false;
     }
     if (v.waiting) coloured_text(kOrange, "Czekam na postać – wczytaj zapis.");

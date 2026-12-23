@@ -20,7 +20,7 @@
 -- request_id makes a grant idempotent: the same id from the same player answers the first result
 -- again (replayed=true) and never gives twice - a trainer that lost the reply can safely re-send.
 
-local G = { VERSION = "1.1.0", GRANT_PATH = "/kt/v1/grant", CAPS_PATH = "/kt/v1/capabilities" }
+local G = { VERSION = "1.2.0", GRANT_PATH = "/kt/v1/grant", CAPS_PATH = "/kt/v1/capabilities" }
 
 G.REQUIRED_API = { "GivePlayerItem", "GetPlayerInventory", "GetItemInfo", "IsPlayerAdmin", "IsPlayerInWorld",
                    "GetPlayerName", "SendClientMessage", "JsonDecode", "Log" }
@@ -131,6 +131,12 @@ function G.attach(core, api, cfg, memory)
     if not s.enabled then return "grant_disabled", "the server operator has not enabled item grants" end
   end
 
+  -- A link made from the request's address alone (kt_vitals 2.3.0) shows only that someone at the
+  -- player's IP asks - enough to read the player's own values, not to change their character.
+  local ADDRESS_ONLY = "address_link_read_only"
+  local ADDRESS_ONLY_TEXT = "a link made from your IP address alone is read-only; adding items needs proof that " ..
+                            "this trainer is yours, which the server cannot get without a step in the game"
+
   function self.prune(now)
     local ttl = (tonumber(s.cache_minutes) or 15) * 60000
     for k, e in pairs(self.cache) do
@@ -161,6 +167,7 @@ function G.attach(core, api, cfg, memory)
     if type(api.IsPlayerAdmin) == "function" then admin = api.IsPlayerAdmin(ctx.pid) == true end
     local allowed = code == nil and (s.who == "everyone" or admin)
     if code == nil and not allowed then code, message = "not_admin", "only server admins may add items here" end
+    if code == nil and ctx.link.by_address then code, message = ADDRESS_ONLY, ADDRESS_ONLY_TEXT end
     local cats
     if s.allow then
       cats = {}
@@ -194,6 +201,7 @@ function G.attach(core, api, cfg, memory)
     end
     local code, message = disabled_reason()
     if code then return refuse(503, code, message) end
+    if ctx.link.by_address then return refuse(403, ADDRESS_ONLY, ADDRESS_ONLY_TEXT) end
     if not v1 then return refuse(400, "bad_request", "not a v1 grant request") end
     if not rid_ok then return refuse(400, "bad_request_id", "request_id must be 16-32 hex characters") end
     local pid = ctx.pid

@@ -1,7 +1,7 @@
-// The one-time code that ties this trainer instance to the player's own server-side pid: the
-// player types `/kt_link <code>` in chat (a plain, non-secret command the kt_vitals companion
-// registers - the SDK forbids a secret command's handler to store its argument), and
-// the trainer then presents the same code in the X-KT-Link header. 10 Crockford base32 characters
+// This trainer run's random identifier, sent in the X-KT-Link header. The kt_vitals companion
+// (2.3.0+) binds it, on first contact, to the one connected player whose GetPlayerIP is the
+// request's address (contracts/companion_link.hpp) - no chat command. A server operator's older
+// companion still accepts `/kt_link <code>`, but the trainer never asks for it. 10 Crockford base32 characters
 // (50 bits) from 10 random bytes - each byte mod 32, unbiased because 256 is a multiple of 32.
 #pragma once
 #include <cstddef>

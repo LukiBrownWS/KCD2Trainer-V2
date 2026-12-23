@@ -291,7 +291,8 @@ się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie u�
 - `mp.session_info` (Tested): status serwera z udokumentowanego `http_status`. Klucze potwierdzone
   na prawdziwej odpowiedzi serwera.
 - `mp.own_character_info` (Tested): zdrowie i stamina z companiona serwerowego
-  `kcdmp-companion/kt_vitals`, wiązanego kodem `/kt_link`. Potwierdzone na żywym serwerze: 403,
+  `kcdmp-companion/kt_vitals`, wiązanego od 2.3.0 po adresie IP bez komendy na czacie (D14; nadania
+  przy takim powiązaniu odrzucane: `address_link_read_only`). Wcześniej kodem `/kt_link`. Potwierdzone na żywym serwerze: 403,
   404, 429, odporność na zerwane połączenia, hot reload oraz pełny przebieg e2e z pollerem trenera
   (`not_linked`). **Odpowiedź 200 z wartościami prawdziwego gracza NIE jest potwierdzona**, bo
   serwer 0.52 nie przyjmuje klienta 0.53.

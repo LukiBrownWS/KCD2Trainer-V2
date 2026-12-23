@@ -269,8 +269,14 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   Parser akceptuje stringi i obiekty z `name`. Inny kształt daje „cannot tell”, nie zgadujemy.
 - **`companion_port` trzeba wpisać ręcznie w `mp.ini`.** Nie ma udokumentowanego sposobu, żeby
   serwer ogłosił port companiona klientowi natywnemu.
-- **Kod linku jest widoczny w `trainer.log`** (lokalny plik, w linii `not linked yet: type
-  /kt_link ...`). Daje dostęp tylko do odczytu własnych dwóch wartości przez jedną sesję.
+- **Powiązanie po adresie IP (kt_vitals 2.3.0, D14) nie odróżni gracza od nie-gracza z tego samego
+  publicznego IP.** Ktoś z tej samej sieci, kto nie jest na serwerze, mógłby powiązać się z postacią
+  przed trenerem gracza i odczytać jej zdrowie i ekwipunek; trener gracza pokaże wtedy `linked_elsewhere`.
+  Zmienić postaci nie może: nadania przy takim powiązaniu są odrzucane (`address_link_read_only`), więc
+  dodawanie przedmiotów w KCD:MP jest dziś niedostępne z powodem. Przy dwóch graczach z jednego
+  IP, VPN albo przekierowaniu funkcje companiona są niedostępne z powodem. Niesprawdzone w prawdziwej
+  grze: czy `GetPlayerIP` gracza i adres TCP trenera z tego samego komputera są równe (np. przy IPv6).
+- Kod linku nie trafia już do tekstów UI ani do powodów w `trainer.log` (od 2026-12-23).
 - **Explicit unload (FreeLibrary) nie jest w pełni bezpieczny dla nowych wątków.** Problem jest
   utajony: w projekcie nic nie woła `FreeLibrary`, a zakończenie procesu pomija unload.
   - Worker MP jest czekany najwyżej 5 s. Timeouty WinHTTP są liczone per faza, więc trwające

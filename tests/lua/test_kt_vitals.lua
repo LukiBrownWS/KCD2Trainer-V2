@@ -136,7 +136,8 @@ do -- rate limit per remote address
   local limited = 0
   for _ = 1, 20 do if kv.handle(req(CODE), "9.9.9.9", 1000) == 429 then limited = limited + 1 end end
   check(limited == 12, "burst of 8 then 429 (got " .. limited .. " limited)")
-  check(kv.handle(req(CODE), "8.8.8.8", 1000) == 200, "other address not affected")
+  -- (403, not 429: the link answers only the address it was first used from)
+  check(kv.handle(req(CODE), "8.8.8.8", 1000) ~= 429, "other address not rate-limited")
   check(kv.handle(req(CODE), "9.9.9.9", 1500) == 200, "tokens refill over time")
 end
 
@@ -252,7 +253,7 @@ do -- GET /kt/v1/inventory: the linked player's own records, compact rows
   status = kv.handle(req(CODE, INV), "r", 0)
   check(status == 500, "a raising API is a 500")
   api.GetPlayerInventory = nil
-  status, body = kv.handle(req(CODE, INV), "r2", 0)
+  status, body = kv.handle(req(CODE, INV), "r", 0)  -- the address the link was first used from
   check(status == 503 and body:find("server_api_missing", 1, true), "a server without the API says so")
 end
 
@@ -271,6 +272,171 @@ do
   check(listener == nil, "no listener when the port cannot be opened")
   check(why and why:find("0.0.0.0:27880", 1, true) and why:find("already in use", 1, true), "the reason names the address and the likely cause")
   luanet = nil
+end
+
+-- Automatic link by address: no /kt_link. The request's peer address is matched against
+-- GetPlayerIP of every connected player; only exactly one match links, and only once per pid.
+local function auto_mock()
+  local api = mock()
+  api.GetPlayers = function()
+    local out = {}
+    for pid in pairs(api.players) do out[#out + 1] = pid end
+    table.sort(out)
+    return out
+  end
+  api.GetPlayerIP = function(pid) return api.players[pid] and api.players[pid].ip or "" end
+  return api
+end
+local CODE2 = "1234567890"
+
+do -- the one player at the request's address is linked without a chat command
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  api.players[5] = { name = "Hans", ip = "10.0.0.9", in_world = true, health = 90, stamina = 90 }
+  local kv = M.new(api)
+  local status, body = kv.handle(req(CODE), "10.0.0.5", 0)
+  check(status == 200 and body:find('"health":50', 1, true), "auto link answers with the matching player's own vitals")
+  check(#api.messages == 0, "auto link sends no chat message and needs none")
+  status, body = kv.handle(req(CODE), "10.0.0.5", 1)
+  check(status == 200 and body:find('"health":50', 1, true), "the code stays linked to that player")
+  status, body = kv.handle(req(CODE), "::ffff:10.0.0.5", 2)
+  check(status == 200, "an IPv4-mapped IPv6 peer is the same address")
+end
+
+do -- nobody at the address: refused with its own reason, no link made
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api)
+  local status, body = kv.handle(req(CODE), "10.0.0.77", 0)
+  check(status == 403 and body:find("no_player_at_address", 1, true), "no player at the address is refused")
+  status = kv.handle(req(CODE), "10.0.0.5", 1)
+  check(status == 200, "the code was not bound by the refused request")
+end
+
+do -- two players behind one address: ambiguous, nobody is linked
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  api.players[6] = { name = "Theresa", ip = "10.0.0.5", in_world = true, health = 70, stamina = 20 }
+  local kv = M.new(api)
+  local status, body = kv.handle(req(CODE), "10.0.0.5", 0)
+  check(status == 403 and body:find("ambiguous_address", 1, true), "two players at one address are refused")
+  check(kv.handle(req(CODE), "10.0.0.5", 1) == 403, "still refused: no guess between the two")
+end
+
+do -- first trainer wins: a second code from the same address cannot take the player over
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api)
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "first code links")
+  local status, body = kv.handle(req(CODE2), "10.0.0.5", 1)
+  check(status == 403 and body:find("linked_elsewhere", 1, true), "a second code for a linked player is refused")
+  check(kv.handle(req(CODE), "10.0.0.5", 2) == 200, "the first link is untouched")
+end
+
+do -- a known code used from another address does not reach the player
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api)
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "linked from the player's address")
+  local status, body = kv.handle(req(CODE), "10.0.0.66", 1)
+  check(status == 403 and body:find("not_linked", 1, true), "the same code from another address is refused")
+end
+
+do -- the player leaves and someone else gets the pid: the old link is gone, the new one is the newcomer's own
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api)
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "linked")
+  api.players[4] = { name = "Ulrich", ip = "10.0.0.8", in_world = true, health = 10, stamina = 10 }
+  check(kv.handle(req(CODE), "10.0.0.5", 1) == 403, "the old trainer does not reach the pid's new holder")
+  local status, body = kv.handle(req(CODE2), "10.0.0.8", 2)
+  check(status == 200 and body:find('"health":10', 1, true), "the new holder's own trainer links")
+end
+
+do -- an automatic link past its time is checked afresh, not refused
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api, { link_ttl_minutes = 1 })
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "linked")
+  check(kv.handle(req(CODE), "10.0.0.5", 120000) == 200, "expired automatic link is renewed from the address")
+  api.players[4].ip = "10.0.0.6"
+  local status, body = kv.handle(req(CODE), "10.0.0.5", 400000)
+  check(status == 403 and body:find("no_player_at_address", 1, true), "a player who moved address is not reached from the old one")
+end
+
+do -- a code bound once belongs to that player for good: after they leave, another player at the address is not reached
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api)
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "Henry's trainer linked")
+  api.players[4] = nil
+  kv.unlink(4)
+  api.players[5] = { name = "Hans", uid = "u-x", ip = "10.0.0.5", in_world = true, health = 99, stamina = 99 }
+  local status, body = kv.handle(req(CODE), "10.0.0.5", 1)
+  check(status == 403 and not body:find('"health"', 1, true), "Henry's old code is not re-bound to Hans")
+  check(kv.handle(req(CODE2), "10.0.0.5", 2) == 200, "Hans's own trainer links")
+end
+
+do -- the same after the link's time runs out
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api, { link_ttl_minutes = 1 })
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "linked")
+  api.players[4] = { name = "Hans", uid = "u-x", ip = "10.0.0.5", in_world = true, health = 99, stamina = 99 }
+  local status, body = kv.handle(req(CODE), "10.0.0.5", 120000)
+  check(status == 403 and not body:find('"health"', 1, true), "an expired code is not renewed for someone else")
+end
+
+do -- /kt_link cannot strip an automatic link's address pin
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api)
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "linked by address")
+  check(not kv.link(4, CODE), "/kt_link with an address-bound code is refused")
+  check(kv.handle(req(CODE), "10.0.0.66", 1) == 403, "still answers only its own address")
+  api.players[6] = { name = "Ulrich", uid = "u-u", ip = "10.0.0.7", in_world = true, health = 1, stamina = 1 }
+  api.players[4] = nil
+  kv.unlink(4)
+  check(not kv.link(6, CODE), "a code once bound to Henry cannot be typed in by someone else")
+end
+
+do -- a /kt_link code answers only the address it was first used from (it travels over plain HTTP)
+  local api = mock()
+  api.players[1] = { name = "A", uid = "u-a", in_world = true, health = 5, stamina = 5 }
+  local kv = M.new(api)
+  kv.link(1, CODE)
+  check(kv.handle(req(CODE), "10.0.0.1", 0) == 200, "first use pins the address")
+  local status, body = kv.handle(req(CODE), "10.0.0.2", 1)
+  check(status == 403 and not body:find('"health"', 1, true), "a captured code from another address is refused")
+  check(kv.handle(req(CODE), "10.0.0.1", 2) == 200, "the pinned address still works")
+  kv.link(1, CODE)  -- typed again: a fresh link, pinned again on its first use
+  check(kv.handle(req(CODE), "10.0.0.3", 3) == 200, "relinking starts a new pin")
+end
+
+do -- the "bound for good" memory survives a /reload of the mode (KtVitalsInit makes a new instance)
+  local saved = KT_VITALS_BOUND
+  KT_VITALS_BOUND = { [CODE] = "Henry\0u-h" }
+  local api = auto_mock()
+  api.players[5] = { name = "Hans", uid = "u-x", ip = "10.0.0.5", in_world = true, health = 9, stamina = 9 }
+  local kv = M.new(api, { bound = KT_VITALS_BOUND })
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 403, "a code bound before the reload is not re-bound to someone else")
+  KT_VITALS_BOUND = saved
+end
+
+do -- a malformed code is never bound
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api)
+  check(kv.handle(req("short"), "10.0.0.5", 0) == 403, "a malformed code is refused")
+  check(kv.handle(req(nil), "10.0.0.5", 0) == 403, "no code is refused")
+end
+
+do -- a server without GetPlayerIP/GetPlayers: no automatic link, refused as before
+  local api = mock()
+  api.players[4] = { name = "Henry", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api)
+  local status, body = kv.handle(req(CODE), "10.0.0.5", 0)
+  check(status == 403 and body:find("not_linked", 1, true), "no address API: not linked")
 end
 
 print(string.format("%d checks, %d failures", count, failures))

@@ -130,7 +130,8 @@ TEST(mp_poller_reads_the_inventory_only_while_it_is_looked_at_and_linked) {
     CHECK_EQ(http.calls[kInv], 2);  // no link: only the vitals probe asks
     s = p.snapshot();
     CHECK(s.inventory_state == ProbeState::Failed);
-    CHECK(s.inventory_reason.find("/kt_link") != std::string::npos);
+    CHECK(s.inventory_reason.find("/kt_link") == std::string::npos);  // no chat step
+    CHECK(s.inventory_reason.find("nie powiązał") != std::string::npos);
     CHECK(!s.inventory);  // never a stale list
 }
 

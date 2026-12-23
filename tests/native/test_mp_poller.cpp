@@ -191,10 +191,33 @@ TEST(mp_poller_vitals_refusals_and_no_last_known_good) {
     poller.tick(1.0);
     const auto s = poller.snapshot();
     CHECK(s.vitals_state == ProbeState::Failed);
-    CHECK(s.vitals_reason.find("brak połączenia") != std::string::npos);
+    CHECK(s.vitals_reason.find("nie powiązał") != std::string::npos);
+    CHECK(s.vitals_reason.find("/kt_link") == std::string::npos);    // no chat step
     CHECK(s.vitals_reason.find("01Z0ZABJPX") == std::string::npos);  // review M6: the code stays out of reasons/logs
-    CHECK_EQ(s.link_code, std::string("01Z0ZABJPX"));                 // ... and is shown from the snapshot instead
     CHECK_EQ(s.vitals.health, 0.0);  // the earlier 80 is not kept as a stale value
+}
+
+// The automatic link's refusals each say why the feature is unavailable; none asks for a chat command.
+TEST(mp_poller_automatic_link_refusals_have_their_own_reasons) {
+    const std::pair<const char*, const char*> cases[] = {
+        {"no_player_at_address", "adresu IP"},
+        {"ambiguous_address", "kilku graczy"},
+        {"linked_elsewhere", "innym trenerem"},
+    };
+    for (const auto& [code, words] : cases) {
+        FakeHttp http;
+        http.status_replies.push_back(ok(kStatus));
+        http.vitals_replies.push_back({true, 403, std::string(R"({"v":1,"error":")") + code + R"("})", ""});
+        MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+        poller.tick(0.0);
+        const auto s = poller.snapshot();
+        CHECK(s.vitals_state == ProbeState::Failed);
+        CHECK(s.vitals.outcome == kt::VitalsOutcome::NotLinked);
+        CHECK(s.vitals_reason.find(words) != std::string::npos);
+        CHECK(s.vitals_reason.find("niedostępna") != std::string::npos);
+        CHECK(s.vitals_reason.find("/kt_link") == std::string::npos);
+        CHECK(s.inventory_reason == s.vitals_reason);
+    }
 }
 
 TEST(mp_poller_vitals_transport_failure_backs_off) {

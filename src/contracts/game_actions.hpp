@@ -119,8 +119,6 @@ struct GameActionsView {
     std::array<double, kPlayerToggles> value{};  // of the toggles that have one
     std::array<std::string, kPlayerToggles> toggle_note;
     std::array<ActionNote, kActionKinds> notes;  // the last result of each action
-    std::string link_code;                       // KCD:MP: for "/kt_link CODE"
-    bool needs_link = false;
 
     bool supports(ActionKind k) const { return (supported >> static_cast<int>(k)) & 1u; }
     bool supports(PlayerToggle t) const { return (toggles_supported >> static_cast<int>(t)) & 1u; }

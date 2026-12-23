@@ -714,3 +714,26 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
 - Testy 443 → 446. Gra działała: `--no-smoke`, smoke pominięty.
 - Przegląd Codex: 0×P1; 2×P2 (liczenie narysowanych, kategoria w teście macierzy), 2×P3 (tekst o kamerze,
   nieaktualne opisy) — wszystkie poprawione; poprawki nie przeszły drugiego przeglądu.
+
+## 2026-12-23 — Reset architektury, iteracja 3: companion bez `/kt_link` (D14)
+
+- kt_vitals 2.3.0: nieznany kod `X-KT-Link` wiązany z jedynym połączonym graczem, którego `GetPlayerIP` jest
+  adresem żądania (`GetPlayers`). Odmowy `no_player_at_address`, `ambiguous_address`, `linked_elsewhere`.
+  Link odpowiada tylko z adresu, z którego powstał (link z `/kt_link`: przypięty przy pierwszym użyciu).
+- Trener: `contracts/companion_link` (A) — opisy odmów po polsku, bez komend czatu. UI nie pokazuje kodu ani
+  komendy (`PanelLine::Kind::LinkCode`, `draw_link_command`, `GameActionsView::needs_link`/`link_code`,
+  `GrantServiceView::link_code` usunięte). Item Giver nie każe wpisywać `/kt_link`.
+- Przegląd Codex, runda 1: **P1** adres IP to nie tożsamość (urządzenie z tej samej sieci; ponowne wiązanie
+  kodu po rozłączeniu/TTL), P2 `/kt_link` zdejmował przypięcie adresu, P2 pusty uid. Poprawki (testy Lua RED →
+  GREEN): kod raz powiązany należy do gracza na zawsze; `/kt_link` nie przyjmuje takiego kodu; **powiązanie po
+  adresie jest tylko do odczytu** — kt_grant 1.2.0 odmawia (`address_link_read_only`), bo nadanie zmienia
+  postać. Skutek: dodawanie przedmiotów w KCD:MP z trenera jest niedostępne z powodem. Pusty uid bez zmian.
+- Runda 2: 0×P1; P2 link `/kt_link` działał z każdego adresu → przypięcie przy pierwszym użyciu; P3 pamięć
+  powiązań ginęła przy `/reload` → `KT_VITALS_BOUND`. Poprawki rundy 2 nie przeszły trzeciego przeglądu.
+- Testy natywne pisane przed kodem, ale pierwszej wersji nie uruchomiono w stanie RED (kod zmieniony w tym samym
+  kroku); test `address_link_read_only`: RED (2 błędy) → GREEN. Testy 446 → 449; Lua kt_vitals 57 → 90,
+  kt_grant 100 → 103.
+- `build-reset/`, `--no-smoke` (gra działała, smoke pominięty): wszystko przeszło, `check_distribution: OK`.
+  Serwer 0.52.0 (`live_companion.sh`): prawdziwy companion odmawia `no_player_at_address` (API
+  `GetPlayers`/`GetPlayerIP` działa); nadanie przez link `/kt_link` gracza wirtualnego: `Dodano 2×` (0 → 2).
+  **Powiązania po adresie z prawdziwym graczem nie sprawdzono.**

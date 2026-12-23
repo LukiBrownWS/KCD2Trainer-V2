@@ -246,9 +246,6 @@ void ItemBrowserPanel::draw_grant_status(const GrantServiceView& v) {
     if (!v.local && v.available) {
         if (!v.caps.known) coloured_text(kOrange, v.caps_error.empty() ? "Pytam serwer o zasady…" : v.caps_error);
         else if (!v.caps.enabled) coloured_text(kOrange, "Serwer: " + v.caps.message);
-        const bool needs_link = v.caps_error.find("/kt_link") != std::string::npos || v.current.code == "not_linked" ||
-                                v.current.code == "link_expired";
-        if (needs_link && !v.link_code.empty()) draw_link_command(v.link_code);
     }
     if (v.current.state != GrantState::Idle) coloured_text(grant_colour(v.current.state), describe_grant_result(v.current));
     if (v.batch.total > 1) ImGui::TextWrapped("%s", describe_batch(v.batch).c_str());
@@ -553,7 +550,6 @@ void ItemBrowserPanel::draw_own_inventory(const MultiplayerState& state, std::ui
     icon_texture_ = icon_texture;
     if (state.inventory_state != ProbeState::Ok || !state.inventory) {
         coloured_text(kOrange, state.inventory_reason.empty() ? "Czekam na odpowiedź serwera…" : state.inventory_reason);
-        if (!state.link_code.empty() && state.vitals_state != ProbeState::Ok) draw_link_command(state.link_code);
         return;
     }
     ImGui::SetNextItemWidth(320);

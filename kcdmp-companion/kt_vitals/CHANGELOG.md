@@ -1,5 +1,15 @@
 # Changelog — kt_vitals / kt_grant
 
+## kt_vitals 2.3.0 + kt_grant 1.2.0 (2026-12-23)
+
+- Powiązanie bez komendy na czacie: nieznany kod trenera jest wiązany z jedynym połączonym graczem, którego
+  `GetPlayerIP` jest adresem żądania (`GetPlayers`). Odmowy: `no_player_at_address`, `ambiguous_address`,
+  `linked_elsewhere`. Link z adresu odpowiada tylko z tego adresu; po `link_ttl_minutes` jest sprawdzany na nowo.
+- `/kt_link` i `/kt_unlink` zostają dla zgodności; trener ich nie wymaga. `/kt_link` nie przyjmuje kodu
+  powiązanego po adresie; taki kod nigdy nie przechodzi na innego gracza.
+- `kt_grant`: powiązanie tylko po adresie jest do odczytu — nadanie i `capabilities` dają
+  `address_link_read_only`.
+
 ## kt_vitals 2.2.1 (2026-12-23)
 
 - Gdy nie da się otworzyć portu, log serwera podaje adres i port oraz prawdopodobną przyczynę (port zajęty albo zły

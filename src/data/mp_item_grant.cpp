@@ -8,6 +8,7 @@
 #include <cmath>
 #include <utility>
 
+#include "contracts/companion_link.hpp"
 #include "core/json.hpp"
 
 namespace kt {
@@ -103,9 +104,7 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
             g.message = "companion zgłosił błąd wewnętrzny przed odpowiedzią";
         } else {
             g.state = GrantState::Refused;
-            g.message = error == "not_linked"     ? "brak połączenia"
-                        : error == "link_expired" ? "połączenie wygasło"
-                                                  : error;
+            g.message = is_companion_link_refusal(error) ? companion_link_refusal_text(error) : error;
         }
         return g;
     }
@@ -172,8 +171,8 @@ GrantCapabilities parse_capabilities(int http_status, const std::string& body, s
         why = "companion tego serwera nie obsługuje dodawania przedmiotów (brak modułu kt_grant albo starszy kt_vitals)";
         return c;
     }
-    if (http_status == 403 && json && str_of(v, "error") == "not_linked") {
-        why = "brak połączenia: wpisz na czacie gry komendę /kt_link";
+    if (http_status == 403 && json && is_companion_link_refusal(str_of(v, "error"))) {
+        why = companion_link_refusal_text(str_of(v, "error"));
         return c;
     }
     if (http_status != 200 || !json) {
@@ -188,7 +187,7 @@ GrantCapabilities parse_capabilities(int http_status, const std::string& body, s
     c.known = true;
     c.enabled = g->get("enabled") && g->get("enabled")->as_bool();
     c.code = str_of(*g, "code");
-    c.message = str_of(*g, "message");
+    c.message = c.code == kAddressLinkReadOnly ? address_link_read_only_text() : str_of(*g, "message");
     c.who = str_of(*g, "who");
     c.version = str_of(v, "version");
     c.admin = g->get("admin") && g->get("admin")->as_bool();
@@ -246,7 +245,6 @@ GrantServiceView MultiplayerItemGrantService::view() const {
     v.history = history_;
     v.batch = batch_;
     v.last_request = last_request_;
-    v.link_code = code_;
     v.character = session_.player_name.value_or(std::string());
     return v;
 }
@@ -331,10 +329,9 @@ namespace {
 bool stops_batch(const GrantResult& g) {
     if (g.state == GrantState::NotDelivered || g.state == GrantState::Unknown) return true;
     if (g.state != GrantState::Refused) return false;
-    for (const char* c : {"not_linked", "link_expired", "grant_disabled", "server_api_missing", "no_grant_module",
-                          "not_admin", "no_uid"})
+    for (const char* c : {"grant_disabled", "server_api_missing", "no_grant_module", "not_admin", "no_uid"})
         if (g.code == c) return true;
-    return false;
+    return is_companion_link_refusal(g.code);
 }
 }  // namespace
 
@@ -475,7 +472,7 @@ void MultiplayerItemGrantService::tick(double now) {
     // request says nothing about the lost attempt: it must never read as "nothing was added". The
     // session ones may clear (re-link, back in the world): keep asking; the replay then tells.
     const bool after_lost = unknown_before && g.state == GrantState::Refused && !g.replayed;
-    const bool may_clear = g.code == "not_linked" || g.code == "link_expired" || g.code == "quota" ||
+    const bool may_clear = is_companion_link_refusal(g.code) || g.code == "quota" ||
                            g.code == "rate_limited" || g.code == "not_in_world" || g.code == "disconnected";
     const bool relink = after_lost && may_clear;
     if ((outcome_unknown || (limiter && !after_lost) || relink) && attempt < kGrantMaxAttempts) {

@@ -92,7 +92,6 @@ struct GrantServiceView {
     std::vector<GrantResult> history;  // finished requests, newest first (at most kGrantHistoryMax)
     GrantBatchReport batch;            // the last submit/submit_batch
     std::optional<ItemGrantRequest> last_request;  // the last request actually sent ("Repeat Last Grant")
-    std::string link_code;             // to show "/kt_link CODE" when the server says not linked
     std::string character;             // this session's -KcdMp_name (may be empty)
 };
 

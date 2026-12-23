@@ -296,8 +296,8 @@ int main(int argc, char** argv) {
 
     std::printf("\nSerwer: %s:%d, companion port: %d\n", args.server_host.c_str(), args.server_port,
                 args.companion_port);
-    std::printf("Kod połączenia: %s\n", args.link_code.c_str());
-    std::printf("Wpisz na czacie gry: /kt_link %s\n", args.link_code.c_str());
+    std::printf("Companion wiąże ten program z Twoją postacią po adresie IP (uruchom go na komputerze z grą);\n"
+                "nic nie trzeba wpisywać na czacie.\n");
 
     // Fetch initial capabilities
     kt::GrantCapabilities caps;
@@ -452,7 +452,7 @@ int main(int argc, char** argv) {
             print_capabilities(caps, caps_error);
         } else if (cmd == "link") {
             std::printf("Kod połączenia: %s\n", args.link_code.c_str());
-            std::printf("Wpisz na czacie gry: /kt_link %s\n", args.link_code.c_str());
+            std::puts("(identyfikator tego programu; companion wiąże go z Twoją postacią po adresie IP)");
         } else {
             std::printf("Nieznana komenda: %s. Wpisz help.\n", cmd.c_str());
         }

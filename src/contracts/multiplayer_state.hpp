@@ -61,7 +61,7 @@ struct MultiplayerState {
     ProbeState vitals_state = ProbeState::Pending;
     std::string vitals_reason;  // why, whenever vitals_state != Ok
     VitalsReply vitals;         // values meaningful only when vitals_state == Ok
-    std::string link_code;
+    std::string link_code;  // sent as X-KT-Link so the companion recognises this trainer; never shown
 
     ProbeState inventory_state = ProbeState::Pending;
     std::string inventory_reason;                   // why, whenever inventory_state != Ok

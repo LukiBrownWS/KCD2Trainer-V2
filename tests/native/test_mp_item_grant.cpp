@@ -179,7 +179,9 @@ TEST(grant_capabilities_parse) {
     CHECK(!c.known);
     CHECK(why.find("kt_grant") != std::string::npos);
     c = parse_capabilities(403, R"({"v":1,"error":"not_linked"})", why);
-    CHECK(!c.known && why.find("/kt_link") != std::string::npos);
+    CHECK(!c.known && why.find("/kt_link") == std::string::npos && why.find("nie powiązał") != std::string::npos);
+    c = parse_capabilities(403, R"({"v":1,"error":"ambiguous_address"})", why);
+    CHECK(!c.known && why.find("kilku graczy") != std::string::npos);
 }
 
 TEST(grant_service_single_item_end_to_end_with_fake_companion) {
@@ -295,7 +297,24 @@ TEST(grant_service_not_linked_on_a_first_attempt_is_a_refusal) {
     rig.run(1);
     const auto v = rig.svc.view();
     CHECK(v.current.state == GrantState::Refused);
-    CHECK(describe_grant_result(v.current).find("/kt_link") != std::string::npos);
+    const std::string text = describe_grant_result(v.current);
+    CHECK(text.find("/kt_link") == std::string::npos && text.find("nie powiązał") != std::string::npos);
+}
+
+TEST(grant_service_automatic_link_refusals_are_refusals_with_their_reason) {
+    for (const char* code : {"no_player_at_address", "ambiguous_address", "linked_elsewhere"}) {
+        Rig rig;
+        rig.http.caps.push_back(ok(200, kCapsOn));
+        rig.run(1);
+        rig.http.grants.push_back(ok(403, std::string(R"({"v":1,"error":")") + code + R"("})"));
+        CHECK(rig.svc.submit(req()).empty());
+        rig.run(1);
+        const auto v = rig.svc.view();
+        CHECK(v.current.state == GrantState::Refused);
+        CHECK_EQ(v.current.code, std::string(code));
+        const std::string text = describe_grant_result(v.current);
+        CHECK(text.find("niedostępna") != std::string::npos && text.find("/kt_link") == std::string::npos);
+    }
 }
 
 TEST(grant_service_server_refusals_are_shown_with_the_reason) {
@@ -592,7 +611,24 @@ TEST(grant_lost_reply_is_still_followed_up_when_the_companion_goes_silent) {
     CHECK(rig.svc.view().current.state == GrantState::Unknown);  // may have been added: never "nothing added"
 }
 
-TEST(grant_link_expired_is_a_refusal_with_the_link_hint) {
+// kt_grant refuses to change a character over a link made from the address alone; the trainer says so in Polish.
+TEST(grant_over_an_address_link_is_read_only_with_a_reason) {
+    std::string why;
+    const auto c = parse_capabilities(
+        200,
+        R"({"v":1,"grant":{"enabled":false,"code":"address_link_read_only","message":"a link made from your IP address alone is read-only","max_amount":100}})",
+        why);
+    CHECK(c.known && !c.enabled && c.code == "address_link_read_only");
+    CHECK(c.message.find("tylko do odczytu") != std::string::npos);
+    ItemGrantRequest r = req();
+    const auto g = interpret_grant_reply(
+        ok(403, R"({"v":1,"ok":false,"status":"refused","code":"address_link_read_only","message":"read-only"})"), r);
+    CHECK(g.state == GrantState::Refused);
+    const std::string text = describe_grant_result(g);
+    CHECK(text.find("tylko do odczytu") != std::string::npos && text.find("/kt_link") == std::string::npos);
+}
+
+TEST(grant_link_expired_is_a_refusal_that_renews_by_itself) {
     Rig rig;
     rig.http.caps.push_back(ok(200, kCapsOn));
     rig.run(1);
@@ -602,7 +638,8 @@ TEST(grant_link_expired_is_a_refusal_with_the_link_hint) {
     const auto v = rig.svc.view();
     CHECK(v.current.state == GrantState::Refused);
     CHECK_EQ(v.current.code, std::string("link_expired"));
-    CHECK(describe_grant_result(v.current).find("/kt_link") != std::string::npos);
+    const std::string text = describe_grant_result(v.current);
+    CHECK(text.find("/kt_link") == std::string::npos && text.find("odnowi") != std::string::npos);
 }
 
 TEST(grant_batch_runs_sequentially_with_a_report) {

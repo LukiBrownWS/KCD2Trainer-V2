@@ -29,10 +29,10 @@ Logi: `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` i `loader.log`, `%LOCALAP
 | 3 | KCD:MP załadowany po trainerze | atrapa z pustym `KcdMp_client.dll` | loader w menu gry, potem połączenie | `session: switched to multiplayer`, `mp: worker started`, panel MP |
 | 4 | Zmiana rozdzielczości / trybu ekranu, Alt+Tab z otwartym menu | `ResizeBuffers`, `ResizeBuffers1` (także z nową kolejką) w atrapie; Alt+Tab nie | w trakcie sesji | brak `-> Error`, brak `exception stopped`, mysz nie zostaje zablokowana |
 | 5 | Status sesji | prawdziwy serwer 0.52.0 | połączony gracz | `mp: session ok` |
-| 6 | `/kt_link` wpisane przez gracza | gracz wirtualny na prawdziwym serwerze | wpisz kod z zakładki Multiplayer na czacie | panel pokazuje zdrowie i staminę; serwer: `linked` |
+| 6 | Powiązanie po adresie IP, bez komendy na czacie (kt_vitals 2.3.0) | prawdziwy serwer 0.52.0: odmowa `no_player_at_address` (gracz wirtualny nie ma adresu); samo powiązanie z adresu tylko w testach Lua na atrapie | wejdź na serwer z companionem 2.3.0, nic nie wpisuj | panel pokazuje zdrowie i staminę; przy kilku graczach z jednego IP — „niedostępna” z powodem |
 | 7 | Dodanie przedmiotu | gracz wirtualny: `granted`, rekordy 0 → 2 | dodaj przedmiot; sprawdź ekwipunek **w grze** | `granted`, przedmiot w ekwipunku i po ponownym wejściu; anty-cheat nie zabiera (`[audit] mode = "enforce"`) |
 | 8 | Nadanie niezapisane przez serwer | gracz wirtualny | — | trainer pokazuje „NIE potwierdzono” |
-| 9 | Rozłączenie, restart serwera, ponowne wejście | nie | rozłącz, połącz; po restarcie serwera ponów `/kt_link` | brak crasha, status wraca bez restartu gry |
+| 9 | Rozłączenie, restart serwera, ponowne wejście | nie | rozłącz, połącz; po restarcie serwera nic nie wpisuj | brak crasha, status wraca bez restartu gry |
 | 10 | 30 minut gry na serwerze | nie | normalna rozgrywka, kilka otwarć menu | brak crasha z `KCD2Trainer-V2.dll` na stosie |
 | 11 | Funkcje oznaczone w `FEATURE_MATRIX.md` „wymaga testu w grze” | testy jednostkowe / Lua | SP i MP osobno | zgodnie z opisem funkcji |
 

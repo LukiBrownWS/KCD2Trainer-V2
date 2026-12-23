@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "contracts/companion_link.hpp"
 
 namespace kt {
 namespace {
@@ -166,9 +167,9 @@ void MultiplayerPoller::poll_vitals(double now) {
                 reason = "połączono, ale serwer zgłasza, że Twojej postaci nie ma w świecie gry (wczytywanie?)";
                 break;
             case VitalsOutcome::NotLinked:
-                // The code itself is shown by the panel from the snapshot, never put in a reason
-                // (reasons are logged).
-                reason = "brak połączenia: wpisz na czacie gry komendę /kt_link pokazaną poniżej";
+                // The companion links by address; its refusal code says why it could not. The link
+                // code itself never goes into a reason (reasons are logged).
+                reason = companion_link_refusal_text(companion_refusal_code(resp.body));
                 break;
             case VitalsOutcome::RateLimited:
                 reason = "companion odrzucił zapytanie: za dużo zapytań na sekundę";
@@ -229,7 +230,9 @@ void MultiplayerPoller::poll_inventory(double now) {
                 inventory = std::make_shared<const OwnInventory>(std::move(r.inventory));
                 break;
             case InventoryOutcome::NotInWorld: reason = "serwer zgłasza, że Twojej postaci nie ma w świecie gry"; break;
-            case InventoryOutcome::NotLinked: reason = "brak połączenia: wpisz na czacie gry komendę /kt_link"; break;
+            case InventoryOutcome::NotLinked:
+                reason = companion_link_refusal_text(companion_refusal_code(resp.body));
+                break;
             case InventoryOutcome::RateLimited: reason = "companion odrzucił zapytanie: za dużo zapytań na sekundę"; break;
             case InventoryOutcome::NotSupported:
                 reason = resp.status == 404 ? "companion na serwerze nie podaje ekwipunku – operator musi wgrać kt_vitals 2.2.0 lub nowszy"

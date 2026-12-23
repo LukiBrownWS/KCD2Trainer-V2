@@ -1,6 +1,6 @@
 // Item grant in KCD:MP - the trainer side of "Add to inventory".
 // The trainer never creates items itself: it asks the server operator's kt_grant companion module
-// (kcdmp-companion/kt_vitals/kt_grant.lua, over the same /kt_link link as kt_vitals) to call the
+// (kcdmp-companion/kt_vitals/kt_grant.lua, over the same address-based link as kt_vitals) to call the
 // server's own documented GivePlayerItem for the linked player. The server decides (operator
 // policy, catalogue check, quotas) and reports what its inventory records show afterwards.
 //

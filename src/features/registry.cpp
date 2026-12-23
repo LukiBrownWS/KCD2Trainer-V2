@@ -152,8 +152,8 @@ struct New {
 constexpr std::array<New, 17> kNew = {{
     {"mp.own_character_info", Category::Player, Profile::Multiplayer,
      "Stage 2B MP: the player's own server-authoritative health/stamina (GetPlayerHealth/"
-     "GetPlayerStamina of their own pid) from the server operator's kt_vitals companion, linked by a "
-     "one-time /kt_link code; unit- and mock-integration-tested, not yet confirmed on a real server"},
+     "GetPlayerStamina of their own pid) from the server operator's kt_vitals companion, linked by the "
+     "request's address matched to GetPlayerIP (no chat command; refused when ambiguous); unit- and mock-integration-tested, not yet confirmed on a real server"},
     {"mp.own_inventory_browser", Category::Items, Profile::Multiplayer,
      "the player's own inventory as the server records it (GetPlayerInventory of the linked pid) from the "
      "server operator's kt_vitals companion 2.2.0+; unit- and mock-integration-tested, not yet confirmed "
@@ -250,7 +250,8 @@ FeatureRegistry build_default_registry() {
     registry.add({"mp.item_grant", Category::Items, Profile::Multiplayer, FeatureStatus::Tested,
                   "Add to inventory through the server operator's kt_grant companion module, which calls the "
                   "server's documented GivePlayerItem for the linked player under the operator's policy; "
-                  "idempotent request ids, server-side inventory confirmation"});
+                  "idempotent request ids, server-side inventory confirmation; refused (address_link_read_only) "
+                  "over a link made from the player's IP alone"});
     registry.add({"items.browser", Category::Items, Profile::Both, FeatureStatus::Tested,
                   "read-only item browser over the game's own item tables (Tables.pak + localization) and "
                   "the KCD:MP server mods: categories, search, details, copy and export of definitions"});

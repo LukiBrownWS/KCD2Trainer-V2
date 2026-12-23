@@ -60,10 +60,6 @@ std::vector<PanelLine> build_mp_panel(const MultiplayerState& s) {
     } else {
         out.push_back({K::Unavailable, "Niedostępne"});
         out.push_back({K::Reason, s.vitals_reason.empty() ? "(bez podanej przyczyny)" : s.vitals_reason});
-        if (!s.link_code.empty() &&
-            (s.vitals_state == ProbeState::NotConfigured || s.vitals.outcome == VitalsOutcome::NotLinked)) {
-            out.push_back({K::LinkCode, "/kt_link " + s.link_code});
-        }
     }
     out.push_back({K::Note, "Wszystkie wartości pochodzą z serwera: z publicznego statusu KCD:MP i z companiona kt_vitals operatora."});
     return out;

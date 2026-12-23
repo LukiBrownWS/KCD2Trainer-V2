@@ -1,4 +1,4 @@
-# kt_vitals 2.2 + kt_grant 1.1 — companion serwerowy KCD2Trainer-V2 dla KCD:MP
+# kt_vitals 2.3 + kt_grant 1.1 — companion serwerowy KCD2Trainer-V2 dla KCD:MP
 
 Pakiet instaluje **operator serwera KCD:MP** w swoim trybie gry. Daje trenerowi KCD2Trainer-V2
 konkretnego gracza trzy rzeczy, wszystkie wyłącznie dla **tego samego** gracza:
@@ -16,7 +16,7 @@ oficjalne API (docs.kcd-mp.com), za zgodą operatora.
 
 | Plik | Rola |
 |---|---|
-| `kt_vitals.lua` | `/kt_link`, `/kt_unlink`, nasłuch TCP, `GET /kt/v1/vitals`, `GET /kt/v1/inventory`, router dla modułów |
+| `kt_vitals.lua` | powiązanie po adresie IP (opcjonalnie `/kt_link`, `/kt_unlink`), nasłuch TCP, `GET /kt/v1/vitals`, `GET /kt/v1/inventory`, router dla modułów |
 | `kt_grant.lua` | `GET /kt/v1/capabilities`, `POST /kt/v1/grant` (polityka, walidacja, `GivePlayerItem`, potwierdzenie) |
 | `kt_settings.lua` | **konfiguracja operatora** (port, wygasanie linku, polityka nadawania) |
 | `kt_host_example.lua` | kompletny przykład wpięcia w tryb gry (5 linii) |
@@ -96,12 +96,27 @@ zawęża nasłuch do `127.0.0.1`. Zły typ wartości (np. `per_minute = "10"`,
 
 ## Uprawnienia i linkowanie
 
-- Gracz kopiuje ze strony „Multiplayer” trenera komendę `/kt_link KOD` i wpisuje ją w czacie.
-  **Serwer sam ustala pid** gracza, który wpisał komendę. Treść żądania nie zawiera pid, więc trener
-  nie może wskazać innego gracza.
-- Link jest ważny dla tej samej osoby (pid + nick + `GetPlayerUid`). Wygasa po `link_ttl_minutes`
-  (odpowiedź `link_expired`), znika przy rozłączeniu, ponownym połączeniu na tym pid i po
-  `/kt_unlink` (gracz sam unieważnia swój kod).
+- **Bez komendy na czacie (od 2.3.0).** Trener wysyła swój losowy kod (`X-KT-Link`, nowy przy każdym
+  uruchomieniu). Przy pierwszym żądaniu z nieznanym kodem companion porównuje adres, z którego przyszło
+  żądanie, z `GetPlayerIP(pid)` każdego połączonego gracza (`GetPlayers`). **Serwer sam ustala pid**;
+  treść żądania nie zawiera pid, więc trener nie może wskazać innego gracza.
+- Odmowy (403, trener pokazuje je jako „funkcja niedostępna” z powodem):
+  `no_player_at_address` — z tego adresu nie gra nikt (VPN, przekierowanie, trener na innym komputerze);
+  `ambiguous_address` — z tego adresu gra kilku graczy (wspólna sieć): companion nie zgaduje;
+  `linked_elsewhere` — postać jest już powiązana z innym kodem (pierwszy trener wygrywa, drugi nie
+  przejmuje powiązania).
+- Link z adresu odpowiada tylko na żądania z tego samego adresu i tylko póki gracz ma ten adres, nick
+  i `GetPlayerUid`. Po `link_ttl_minutes` jest sprawdzany na nowo (bez udziału gracza). Znika przy
+  rozłączeniu i ponownym połączeniu na tym pid. Kod raz powiązany należy do tego gracza na zawsze: po
+  rozłączeniu albo wygaśnięciu nie zostanie powiązany z kimś innym z tego adresu.
+- **Powiązanie po adresie jest tylko do odczytu.** Adres IP nie jest tożsamością (wspólna sieć, CGNAT):
+  ktoś z tego samego publicznego adresu, kto sam nie gra, mógłby wysłać żądanie przed trenerem gracza i
+  odczytać jego zdrowie i ekwipunek (trener gracza dostaje wtedy `linked_elsewhere`). Dlatego `kt_grant`
+  odmawia nadań przy takim powiązaniu (`address_link_read_only`) — nikt nie zmieni cudzej postaci.
+- `/kt_link KOD` i `/kt_unlink` nadal działają (zgodność ze starszymi trenerami), ale trener ich nie
+  wymaga i nie pokazuje. `/kt_link` nie przyjmie kodu, który był już powiązany po adresie. Link z
+  `/kt_link` odpowiada tylko z adresu, z którego został użyty pierwszy raz (kod idzie zwykłym HTTP).
+  Pamięć „kod → gracz” (`KT_VITALS_BOUND`) przeżywa `/reload` trybu gry.
 - Kto może nadawać przedmioty, decyduje wyłącznie operator (`grant.who`). Trener nie wymusza rangi
   admina.
 
@@ -157,7 +172,9 @@ danych do migracji. Pamięć `request_id` żyje tylko w pamięci procesu.
 ## Test akceptacyjny: Jaspis ×5
 
 1. Operator: `grant = { enabled = true, who = "everyone" }` (albo `admins` i nadana ranga), `/reload`.
-2. Gracz: `/kt_link KOD`, potem w trenerze strona „Przedmioty” → wyszukaj „Jaspis”.
+2. **Od 2.3.0 z KCD2Trainer-V2 ten test kończy się odmową** `address_link_read_only` (trener nie
+   prosi o `/kt_link`, a powiązanie po adresie jest tylko do odczytu, D14). Poniższe kroki dotyczą
+   ścieżki zgodności (kod związany wcześniej przez `/kt_link`). Strona „Przedmioty” → wyszukaj „Jaspis”.
    Sprawdź: ID `e0db7ff2-cde0-455f-9af8-ce4f39055196`, kategoria „Crafting material”, waga 0,55.
 3. Amount 5, zaznacz „Health / condition” = 100, jakość „item's own” → „Add to Inventory” → „Add”.
 4. Oczekiwane:
@@ -169,8 +186,9 @@ danych do migracji. Pamięć `request_id` żyje tylko w pamięci procesu.
 ## Bezpieczeństwo
 
 - Endpoint to zwykły HTTP. Jeśli nadawanie jest włączone, wystaw port tylko tam, gdzie to konieczne.
-- Kod linku (50 bitów, nowy przy każdym uruchomieniu trenera) wiąże żądania z jednym graczem.
-  `/kt_link` nie jest komendą `secret`, bo SDK zabrania przechowywania jej argumentu, a companion musi
+- Kod linku (50 bitów, nowy przy każdym uruchomieniu trenera) wiąże żądania z jednym graczem; powiązanie
+  powstaje po adresie IP (wyżej: „Uprawnienia i linkowanie”).
+  `/kt_link` (opcjonalny) nie jest komendą `secret`, bo SDK zabrania przechowywania jej argumentu, a companion musi
   go przechować.
 
 ## Testy

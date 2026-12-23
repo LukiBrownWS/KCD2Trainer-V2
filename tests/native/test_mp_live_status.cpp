@@ -50,13 +50,15 @@ TEST(live_poller_end_to_end_when_requested) {
     CHECK(s.session_state == kt::ProbeState::Ok);
     CHECK(s.vitals_state == kt::ProbeState::Failed);
     CHECK(s.vitals.outcome == kt::VitalsOutcome::NotLinked);
-    CHECK(s.vitals_reason.find("/kt_link") != std::string::npos);  // tells the player what to do
+    // a reason, and never a chat command to type
+    CHECK(!s.vitals_reason.empty() && s.vitals_reason.find("/kt_link") == std::string::npos);
     std::printf("  live e2e: session=%s vitals_reason=%s\n", s.server.gamemode.c_str(), s.vitals_reason.c_str());
 }
 #endif
 
 #ifdef _WIN32
 #include "data/mp_item_grant.hpp"
+#include "contracts/companion_link.hpp"
 
 // Opt-in end-to-end against a REAL KcdMp.Server running kt_vitals + kt_grant (grants enabled).
 // KT_LIVE_KCDMP_STATUS=host:port and KT_LIVE_KTVITALS_PORT=<port>. No player is linked, so the real
@@ -78,7 +80,7 @@ TEST(live_item_grant_service_against_a_real_companion_when_requested) {
     auto v = svc.view();
     CHECK(v.available);
     CHECK(!v.caps.known);
-    CHECK(v.caps_error.find("/kt_link") != std::string::npos);
+    CHECK(!v.caps_error.empty() && v.caps_error.find("/kt_link") == std::string::npos);
     kt::ItemGrantRequest r;
     r.item_id = "000a72ec-f904-4e06-8c57-2eac8ab6ec73";  // a real base-game class GUID (shieldCuman_06)
     r.item_name = "Cuman shield";
@@ -87,7 +89,7 @@ TEST(live_item_grant_service_against_a_real_companion_when_requested) {
     svc.tick(now += 0.5);
     v = svc.view();
     CHECK(v.current.state == kt::GrantState::Refused);
-    CHECK_EQ(v.current.code, std::string("not_linked"));
+    CHECK(kt::is_companion_link_refusal(v.current.code));  // no player at the test's address
     CHECK_EQ(v.current.attempts, 1);
     std::printf("  live grant: %s\n", kt::describe_grant_result(v.current).c_str());
 }

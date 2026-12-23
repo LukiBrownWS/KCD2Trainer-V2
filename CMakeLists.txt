@@ -53,6 +53,7 @@ set(KT_V2_PORTABLE_SOURCES
   src/contracts/game_actions.cpp
   src/contracts/companion_config.cpp
   src/contracts/item_grant.cpp
+  src/contracts/companion_link.cpp
   src/render/mp_panel_model.cpp
   src/render/esp_view.cpp
   src/render/hotkeys.cpp

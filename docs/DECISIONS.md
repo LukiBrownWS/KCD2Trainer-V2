@@ -248,3 +248,25 @@ z identycznymi klasami.
 - **Wyładowanie:** osobny wątek wyłącza funkcje, czeka do 3 s na przywrócenie wartości gry i zdejmuje
   hooki. DLL zostaje w pamięci, więc ponowne włączenie wymaga restartu gry.
 - **Opcje:** `config/options`, trzy profile w `settings.json`. Włączone funkcje wracają po starcie.
+
+## D14 — Companion wiąże trenera z postacią po adresie IP, bez `/kt_link` (2026-12-23)
+
+- **Wymaganie użytkownika** (spec „ARCHITECTURE RESET”): żaden krok nie wymaga `/kt_link`, czatu ani
+  schowka. Zastępuje ścieżkę z D3/D8 (kod wpisywany na czacie), która zostaje w companionie tylko dla
+  zgodności i nie jest pokazywana w trenerze.
+- **Mechanizm (kt_vitals 2.3.0):** nieznany kod `X-KT-Link` jest wiązany z jedynym połączonym graczem
+  (`GetPlayers`), którego `GetPlayerIP` równa się adresowi żądania TCP. Udokumentowane API serwera, bez
+  zmian po stronie klienta gry.
+- **Dlaczego nie da się przejąć cudzej postaci:** adres TCP jest ustalany przez serwer (nie da się go
+  podać w żądaniu); dwóch graczy z jednego adresu = odmowa `ambiguous_address`; postać ma najwyżej jeden
+  żywy kod (`linked_elsewhere` dla drugiego, bez cichej podmiany); link odpowiada tylko z adresu, dla
+  którego powstał, i tylko póki gracz ma ten adres, nick i uid. Zostaje granica: osoba z tego samego
+  publicznego IP, która sama nie gra, mogłaby powiązać się pierwsza — trener gracza widzi wtedy
+  `linked_elsewhere` (opisane w README companiona i `KNOWN_ISSUES.md`).
+- **Gdy się nie da** (VPN, przekierowanie, wspólna sieć): funkcja jest niedostępna z powodem
+  (`contracts/companion_link`), bez wezwania do wpisania czegokolwiek.
+- **Po przeglądzie Codex (P1: adres IP to nie tożsamość):** powiązanie po adresie jest **tylko do
+  odczytu** — `kt_grant` odmawia (`address_link_read_only`), bo nadanie zmienia postać, a serwer nie ma
+  dowodu, że prosi trener tego gracza. Kod raz powiązany nigdy nie przechodzi na innego gracza (rozłączenie,
+  TTL); `/kt_link` nie przyjmuje kodu powiązanego po adresie. Skutek: dodawanie przedmiotów w KCD:MP z tego
+  trenera jest niedostępne z powodem (pytanie do użytkownika w spec, „Open Questions”).

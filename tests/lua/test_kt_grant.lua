@@ -522,5 +522,22 @@ do -- the vitals route and 404 still work with routes attached
   check(st == 404, "GET on the grant path is 404")
 end
 
+-- A link made only from the request's address proves no more than "someone at the player's IP":
+-- enough to read the player's own values, never enough to change their character.
+do
+  local api = mock()
+  api.players[7] = { name = "Henry", uid = "u-henry", in_world = true, ip = "10.0.0.1" }
+  api.GetPlayers = function() return { 7 } end
+  api.GetPlayerIP = function(pid) return api.players[pid] and api.players[pid].ip or "" end
+  local core = V.new(api, { rate_per_second = 1000, burst = 1000 })
+  G.attach(core, api, { enabled = true, who = "everyone" })
+  local st, caps = get_caps(core)
+  check(st == 200 and caps.grant.enabled == false and caps.grant.code == "address_link_read_only",
+        "capabilities over an address link: grants off, with the reason")
+  local s2, r = post(core, req())
+  check(s2 == 403 and r.code == "address_link_read_only", "a grant over an address link is refused")
+  check(#api.gives == 0, "nothing was given")
+end
+
 print(string.format("%d checks, %d failures", count, failures))
 os.exit(failures == 0 and 0 or 1)
