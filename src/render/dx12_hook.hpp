@@ -80,6 +80,8 @@ struct HookCallbacks {
     void (*on_resize_buffers)(IDXGISwapChain* swap_chain, bool before);
     // Drawing has been switched off after an exception (once): nothing will be drawn again.
     void (*on_draw_failed)() = nullptr;
+    // ResizeBuffers1 moved the swap chain to this queue (the GPU was drained just before).
+    void (*on_present_queue)(IDXGISwapChain* swap_chain, ID3D12CommandQueue* queue) = nullptr;
 };
 
 // Plain, host-testable building blocks install()/remove() are built from (see test_dx12_hook.cpp).
@@ -184,6 +186,8 @@ bool saw_independent_present();
 ID3D12CommandQueue* pick_queue(const std::uintptr_t* words, std::size_t word_count,
                                ID3D12CommandQueue* const* seen, std::size_t seen_count);
 ID3D12CommandQueue* find_queue_of_swap_chain(IDXGISwapChain* swap_chain);
+// The one queue all the buffers of a ResizeBuffers1 call present on; null when they differ.
+IUnknown* common_queue(IUnknown* const* queues, std::size_t count);
 
 // True once any *armed* on_create_swap_chain call has actually fired for a real, non-dummy
 // CreateSwapChainForHwnd or CreateSwapChain call (i.e. this hook captured an actual

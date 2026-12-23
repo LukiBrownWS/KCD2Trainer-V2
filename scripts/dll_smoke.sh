@@ -37,6 +37,7 @@ healthy resize
 expect resize 'Dx12Renderer: status .* -> Active'
 run resize1 8 --resize1
 healthy resize1
+expect resize1 'Dx12Renderer: drawing on the queue given to ResizeBuffers1'
 expect resize1 'Dx12Renderer: status .* -> Active'
 
 run unload 10 --unload   # the trainer pins itself: an ejector cannot unmap code its hooks and threads use

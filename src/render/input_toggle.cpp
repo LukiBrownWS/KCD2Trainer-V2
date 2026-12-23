@@ -28,6 +28,7 @@ void MenuToggle::on_key(int vk, bool down, bool repeat) {
     }
 }
 
-bool MenuToggle::is_open() const { return open_.load(std::memory_order_acquire); }
+// disabled_ is checked here too: a key press already past on_key()'s check may set open_ after disable().
+bool MenuToggle::is_open() const { return !disabled_.load() && open_.load(std::memory_order_acquire); }
 
 }  // namespace kt::render

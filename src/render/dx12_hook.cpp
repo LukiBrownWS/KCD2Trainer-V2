@@ -268,6 +268,24 @@ HRESULT STDMETHODCALLTYPE resize_buffers_trampoline(IDXGISwapChain* self, UINT b
     return hr;
 }
 
+// The overlay has to draw on the queue the buffers present on. One queue per buffer (multi-GPU
+// alternate-frame rendering) is not supported: drawing goes off instead of losing the device.
+void present_queues_changed(IDXGISwapChain* chain, IUnknown* const* queues) {
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (FAILED(chain->GetDesc(&desc))) return;
+    IUnknown* one = common_queue(queues, desc.BufferCount);
+    ID3D12CommandQueue* queue = nullptr;
+    if (one) one->QueryInterface(IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue));
+    if (queue) {
+        if (g_callbacks.on_present_queue)
+            run_guarded("dx12_hook: present queue", [&] { g_callbacks.on_present_queue(chain, queue); });
+        queue->Release();  // borrowed by the renderer, as from the creation hook
+    } else {
+        kt::log::warn("dx12_hook: ResizeBuffers1 gave the buffers different queues - drawing switched off");
+        note_draw_failed(g_draw_latch.state("dx12_hook: per-buffer queues", [] { throw 0; }));
+    }
+}
+
 // The same as ResizeBuffers for callers of the newer entry point: without it our back-buffer references
 // make their resize fail with DXGI_ERROR_INVALID_CALL.
 HRESULT STDMETHODCALLTYPE resize_buffers1_trampoline(IDXGISwapChain3* self, UINT buffer_count, UINT width,
@@ -281,7 +299,10 @@ HRESULT STDMETHODCALLTYPE resize_buffers1_trampoline(IDXGISwapChain3* self, UINT
     if (armed) resize_guarded(base, /*before=*/true);
     HRESULT hr = original ? original(self, buffer_count, width, height, format, flags, node_masks, queues)
                            : E_UNEXPECTED;
-    if (armed && SUCCEEDED(hr)) resize_guarded(base, /*before=*/false);
+    if (armed && SUCCEEDED(hr)) {
+        if (queues) present_queues_changed(base, queues);
+        resize_guarded(base, /*before=*/false);
+    }
     return hr;
 }
 
@@ -538,6 +559,13 @@ ID3D12CommandQueue* pick_queue(const std::uintptr_t* words, std::size_t word_cou
             found = seen[q];
         }
     return found;
+}
+
+IUnknown* common_queue(IUnknown* const* queues, std::size_t count) {
+    if (!queues || !count) return nullptr;
+    for (std::size_t i = 1; i < count; ++i)
+        if (queues[i] != queues[0]) return nullptr;
+    return queues[0];
 }
 
 ID3D12CommandQueue* find_queue_of_swap_chain(IDXGISwapChain* swap_chain) {

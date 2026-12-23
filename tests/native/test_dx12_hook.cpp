@@ -128,3 +128,13 @@ TEST(dx12_hook_picks_the_one_seen_queue_stored_in_a_swap_chain) {
     CHECK(kt::render::pick_queue(both, 2, seen, 2) == nullptr);  // ambiguous: never guess
     CHECK(kt::render::pick_queue(none, 2, seen, 2) == nullptr);
 }
+
+TEST(dx12_hook_common_present_queue_needs_every_buffer_on_one_queue) {
+    IUnknown* a = reinterpret_cast<IUnknown*>(std::uintptr_t{0xA000});
+    IUnknown* b = reinterpret_cast<IUnknown*>(std::uintptr_t{0xB000});
+    IUnknown* same[] = {a, a};
+    IUnknown* mixed[] = {a, b};
+    CHECK(kt::render::common_queue(same, 2) == a);
+    CHECK(kt::render::common_queue(mixed, 2) == nullptr);
+    CHECK(kt::render::common_queue(nullptr, 2) == nullptr);
+}

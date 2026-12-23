@@ -150,6 +150,7 @@ bool Dx12Renderer::do_install(std::string& why) {
     callbacks.on_present = &Dx12Renderer::trampoline_on_present;
     callbacks.on_resize_buffers = &Dx12Renderer::trampoline_on_resize_buffers;
     callbacks.on_draw_failed = &Dx12Renderer::trampoline_on_draw_failed;
+    callbacks.on_present_queue = &Dx12Renderer::trampoline_on_present_queue;
     if (!kt::render::install(callbacks, why)) {
         if (s_active == this) s_active = nullptr;
         return false;
@@ -195,6 +196,10 @@ void Dx12Renderer::trampoline_on_draw_failed() {
     if (!s_active) return;
     s_active->menu_toggle_.disable();
     kt::render::return_focus_to_game();
+}
+
+void Dx12Renderer::trampoline_on_present_queue(IDXGISwapChain* swap_chain, ID3D12CommandQueue* queue) {
+    if (s_active) s_active->handle_present_queue(swap_chain, queue);
 }
 
 void Dx12Renderer::trampoline_on_resize_buffers(IDXGISwapChain* swap_chain, bool before) {
@@ -267,6 +272,21 @@ bool Dx12Renderer::find_existing_swap_chain(IDXGISwapChain* swap_chain, HWND& hw
     swap_chain1 = one;
     kt::log::info("Dx12Renderer: adopting a swap chain created before the hooks (late injection)");
     return true;
+}
+
+void Dx12Renderer::handle_present_queue(IDXGISwapChain* swap_chain, ID3D12CommandQueue* queue) {
+    std::lock_guard<std::mutex> state_lock(state_mutex_);
+    if (!swap_chain || !queue) return;
+    void* key = reinterpret_cast<void*>(swap_chain);
+    {
+        std::lock_guard<std::mutex> lock(pending_swap_chains_mutex_);
+        if (auto it = pending_swap_chains_.find(key); it != pending_swap_chains_.end()) it->second.queue = queue;
+    }
+    if (key == bound_key_) bound_entry_.queue = queue;  // a later rebind must use it too
+    if (swap_chain == current_swap_chain_) {
+        queue_ = queue;  // borrowed, like the creation hook's
+        kt::log::info("Dx12Renderer: drawing on the queue given to ResizeBuffers1");
+    }
 }
 
 void Dx12Renderer::handle_before_present(IDXGISwapChain* swap_chain) {

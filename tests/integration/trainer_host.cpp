@@ -113,9 +113,12 @@ int wmain(int argc, wchar_t** argv) {
                 IDXGISwapChain3* three = nullptr;
                 CHECK_HR(chain->QueryInterface(IID_IDXGISwapChain3, reinterpret_cast<void**>(&three)));
                 const UINT masks[] = {1, 1};
-                IUnknown* queues[] = {queue, queue};
+                ID3D12CommandQueue* second = nullptr;  // presents and renders on another queue from now on
+                CHECK_HR(device->CreateCommandQueue(&qd, IID_ID3D12CommandQueue, reinterpret_cast<void**>(&second)));
+                IUnknown* queues[] = {second, second};
                 CHECK_HR(three->ResizeBuffers1(2, 800, 600, DXGI_FORMAT_R8G8B8A8_UNORM, 0, masks, queues));
                 three->Release();
+                queue = second;
             }
             std::printf("host: resized at %.1f s\n", t);
             resize = 0;

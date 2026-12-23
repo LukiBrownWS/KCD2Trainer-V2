@@ -202,6 +202,9 @@ protected:
     virtual bool find_existing_swap_chain(IDXGISwapChain* swap_chain, HWND& hwnd, ID3D12CommandQueue*& queue,
                                           IDXGISwapChain1*& swap_chain1);
 
+    // The swap chain now presents on this queue (ResizeBuffers1).
+    void handle_present_queue(IDXGISwapChain* swap_chain, ID3D12CommandQueue* queue);
+
     // (Re)builds every GPU/ImGui resource for the given hwnd/queue/swap-chain triple (the one
     // captured by the most recent on_create_swap_chain for this swap chain). Returns false (with
     // `why` set) on any failure. Called synchronously from handle_before_present() whenever the
@@ -334,6 +337,7 @@ private:
     static void trampoline_on_present(IDXGISwapChain* swap_chain, HRESULT hr);
     static void trampoline_on_resize_buffers(IDXGISwapChain* swap_chain, bool before);
     static void trampoline_on_draw_failed();
+    static void trampoline_on_present_queue(IDXGISwapChain* swap_chain, ID3D12CommandQueue* queue);
 
     // V1 focus-steal port: the IsExclusiveFullscreenFn (win32_input.hpp) passed to install_win32_
     // input() from ensure_imgui_context_and_win32_backend() below - same static-trampoline pattern

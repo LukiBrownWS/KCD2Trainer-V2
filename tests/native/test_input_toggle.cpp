@@ -1,3 +1,6 @@
+#include <atomic>
+#include <thread>
+
 #include "render/input_toggle.hpp"
 #include "test.hpp"
 
@@ -41,4 +44,22 @@ TEST(menu_toggle_disabled_closes_the_menu_and_stays_closed) {
     CHECK(!t.is_open());
     t.on_key(t.open_key(), true, false);
     CHECK(!t.is_open());
+}
+
+// The window thread may be inside on_key() while the Present thread disables the menu.
+TEST(menu_toggle_stays_closed_when_a_key_press_races_with_disable) {
+    int left_open = 0;
+    for (int round = 0; round < 3000; ++round) {
+        kt::render::MenuToggle t;
+        std::atomic<bool> started{false};
+        std::thread keys([&] {
+            started = true;
+            for (int i = 0; i < 200; ++i) t.on_key(t.open_key(), true, false);
+        });
+        while (!started) {}
+        t.disable();
+        keys.join();
+        left_open += t.is_open() ? 1 : 0;
+    }
+    CHECK_EQ(left_open, 0);
 }

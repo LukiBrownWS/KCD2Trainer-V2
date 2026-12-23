@@ -13,6 +13,7 @@
 #include "core/guard.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
+#include "core/tick_gate.hpp"
 #include "data/data_source.hpp"
 #include "data/link_code.hpp"
 #include "data/mp_item_grant.hpp"
@@ -59,7 +60,7 @@ MultiplayerPoller* g_mp_poller = nullptr;
 MultiplayerDataSource* g_mp_source = nullptr;
 MultiplayerItemGrantService* g_grant = nullptr;  // Stage 5: KCD:MP "Add to inventory" (heap, never deleted)
 std::atomic<bool> g_stop{false};
-std::atomic<bool> g_in_multiplayer{false};  // set when KCD:MP appears after a single-player start
+TickGate g_sp_tick;  // closed when KCD:MP appears after a single-player start
 // Serialises the init thread's tick-hook install against UnloadTrainerHooksOnly(): unload sets
 // g_stop under this lock, install checks g_stop under it, so a hook can never be installed after
 // unload has already removed hooks (review I5 TOCTOU).
@@ -123,7 +124,8 @@ void record_action(const GameAction& a, const ActionNote& n) {
 // draw_frame() later reads from a different thread (see dx12_renderer.cpp's
 // player_state_source_ use, under state_mutex_).
 void on_main_tick() {
-    if (g_in_multiplayer.load()) return;
+    const auto pass = g_sp_tick.enter();
+    if (!pass) return;
     const double now = now_seconds();
     g_player_state_poller.poll_if_due(now);
     if (g_sp_grant) g_sp_grant->on_main_tick(now);
@@ -360,7 +362,9 @@ void switch_to_multiplayer_if_detected(SessionWatch& watch) {
     std::lock_guard<std::mutex> lock(g_hook_install_mutex);
     if (g_stop.load()) return;
     log_session("switched to ", *now);
-    g_in_multiplayer.store(true);  // the main tick stops calling into Single Player code
+    // No Single Player code on the game thread from here on, including a tick that is running now.
+    if (!g_sp_tick.close(std::chrono::milliseconds(2000)))
+        log::warn("session: a Single Player tick was still running 2 s after the switch");
     if (g_player_features) g_player_features->all_off();
     set_sp_unavailable(kMultiplayerReason);
     start_mp_services(*now);

@@ -104,6 +104,11 @@ public:
     // ::IsWindow() call, which would always report a fake test HWND as invalid regardless of intent.
     void set_bound_window_alive(bool alive) { window_alive_ = alive; }
 
+    void simulate_present_queue(int id, std::uintptr_t queue) {
+        handle_present_queue(fake_swap_chain_base(id), reinterpret_cast<ID3D12CommandQueue*>(queue));
+    }
+    std::uintptr_t last_reinit_queue_for_test() const { return last_reinit_queue_; }
+
     // Late injection: what the real implementation reads out of a swap chain it never saw created.
     void set_existing_swap_chain_findable(bool v) { findable_ = v; }
 
@@ -125,6 +130,7 @@ protected:
     bool reinit_gpu_resources(HWND hwnd, ID3D12CommandQueue* queue, IDXGISwapChain1* swap_chain,
                                std::string& why) override {
         ++reinit_calls_;
+        last_reinit_queue_ = reinterpret_cast<std::uintptr_t>(queue);
         // C-1 (independent review, Critical): match production's own reinit_gpu_resources() null
         // check (dx12_renderer.cpp's real implementation fails immediately with "missing
         // hwnd/queue/swap-chain" if any of these is null). Before this fix, this fake silently
@@ -208,6 +214,7 @@ private:
     std::string recreate_why_;
     bool reinit_ok_ = true;
     std::string reinit_why_;
+    std::uintptr_t last_reinit_queue_ = 0;
     bool findable_ = false;
     bool window_alive_ = true;  // I-4: default alive, matching every pre-existing test's assumption.
     // V1 focus-steal port: default false, matching DXGI's own non-fullscreen default state.
@@ -925,4 +932,16 @@ TEST(dx12_renderer_keeps_looking_until_the_queue_of_an_existing_swap_chain_is_kn
     r.set_existing_swap_chain_findable(true);
     for (int i = 0; i < 120; ++i) r.simulate_present(1, S_OK);
     CHECK(r.status() == RendererStatus::Active);
+}
+
+// ResizeBuffers1 may hand the swap chain another queue: drawing on the old one is out of step.
+TEST(dx12_renderer_follows_the_present_queue_given_to_resize_buffers1) {
+    FakeDx12Renderer r;
+    CHECK(r.try_install());
+    r.simulate_create_swap_chain(1);
+    r.simulate_present(1, S_OK);
+    r.simulate_present_queue(1, 0x3000);
+    r.simulate_present(1, DXGI_ERROR_DEVICE_REMOVED);  // forces a rebind of the same chain
+    r.simulate_present(1, S_OK);
+    CHECK_EQ(r.last_reinit_queue_for_test(), std::uintptr_t{0x3000});
 }
