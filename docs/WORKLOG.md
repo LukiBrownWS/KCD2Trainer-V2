@@ -610,3 +610,10 @@ KCD2Trainer-V2-ItemGiver.exe: c52dabb169c4454863824473dc233aba09f2300daa88af68b7
 - **Przegląd Codex `674b882`:** 4×P2. Naprawione: wyjątek przy wysyłaniu lub zapisie historii zapętlał albo
   blokował serię nadań; wyjątek przy `ResizeBuffers` wyłącza teraz rysowanie. Dwie otwarte w `KNOWN_ISSUES.md`.
   424 testy natywne (w tym na żywo z serwerem 0.52.0), Lua, `check_distribution: OK`.
+
+SHA256 (czysty build po `cd7ac14`, nie uruchomiony w grze):
+```
+KCD2Trainer-V2.exe: 7eed76bedc71bdf871d03023bb6c9ff785f01993c032da79d870b0086db3e9fc
+KCD2Trainer-V2.dll: e2de828d14666ccf92182fe09612c4586666b06da304398c1d8c0b2dd16b9488
+KCD2Trainer-V2-ItemGiver.exe: c8552526f0c82b7a2228f2dcc1398a871512b9b83f61a9cd07ce009c409d0ad4
+```

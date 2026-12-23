@@ -428,3 +428,5 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   zainicjalizowany; workery działają dalej.
 - **(Przegląd Codex, P2, otwarte) Błąd rysowania przy otwartym menu:** overlay znika, a wejście nadal jest
   przechwytywane, dopóki gracz nie zamknie menu (ESC lub klawisz menu).
+- **(Przegląd Codex, P2, otwarte) `DrawLatch`:** sprawdzenie flagi i rysowanie nie są atomowe; liczy się tylko,
+  gdyby gra wołała `Present` i `ResizeBuffers` równolegle z różnych wątków.
