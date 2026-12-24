@@ -56,6 +56,10 @@ if [ -z "$LUA_BIN" ]; then
 fi
 "$LUA_BIN" tests/lua/test_kt_vitals.lua
 "$LUA_BIN" tests/lua/test_kt_grant.lua
+# Contract of the companion with the KCD:MP 0.54.0 server API (snapshot of the used signatures; compared with
+# the official KcdMp.d.lua too when the file is there - KT_SDK_DEFS overrides the default download folder).
+KT_SDK_DEFS="${KT_SDK_DEFS:-/c/Users/$(whoami)/Downloads/kcdmp-054-docs/KcdMp.d.lua}" \
+  "$LUA_BIN" tests/lua/test_sdk_contract.lua
 "$LUA_BIN" tests/lua/test_sp_grant.lua "$BUILD_DIR"
 "$LUA_BIN" tests/lua/test_player_features.lua "$BUILD_DIR"
 "$LUA_BIN" tests/lua/test_sp_features.lua "$BUILD_DIR"

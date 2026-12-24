@@ -9,11 +9,17 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   sprawdzone na prawdziwej DLL w atrapie (`scripts/dll_smoke.sh`); companion i nadanie — na prawdziwym serwerze z
   graczem wirtualnym (`scripts/live_companion.sh`). Lista testów w grze: `MP_REAL_TEST_REPORT.md`.
 
-- Praca na gałęzi `ralph/kcd2trainer-v2`; specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje:
-  `FEATURE_MATRIX.md`.
+- **Migracja do KCD:MP 0.54.0 / protocol 138 (od 2026-12-24, D15):** praca na gałęzi `ralph/kcd2trainer-v2-054`
+  (`ralph/kcd2trainer-v2` = punkt odniesienia 0.52.0), build `build-054/`. Stan po iteracji 1: companion
+  (kt_vitals 2.4.0, kt_grant 1.3.0) przechodzi `live_companion.sh` w trybach `address` i `code` na prawdziwym
+  `KcdMp.Server 0.54.0` z graczem wirtualnym; test kontraktu API (`tests/lua/test_sdk_contract.lua`) pilnuje
+  27 używanych sygnatur względem `KcdMp.d.lua` 0.54.0. **Nie sprawdzone z prawdziwym klientem** (zainstalowany
+  0.53.0/138, test przez `KcdMp_launcher.exe` — `MP_REAL_TEST_REPORT.md`).
+- Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).
-- **Cel testów:** serwer 0.52.0 (protokół 128). Zainstalowany klient 0.53.0 go nie obsługuje.
+- **Cel testów:** serwer 0.54.0 (protokół 138) — wspólny protokół z zainstalowanym klientem 0.53.0. (Dawny cel
+  0.52.0/128 — tylko gałąź `ralph/kcd2trainer-v2`.)
 
 ## Stage 2A (renderer D3D12 + overlay ImGui) — status: ZAMKNIĘTY — REAL-GAME TEST PASSED (2026-12-22)
 

@@ -805,3 +805,12 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   `address` — `Dodano 3× Cuman shield – postać KtTester – potwierdzone … (0 → 3)`, bez `/kt_link`, gracz nie jest
   adminem; `code` — `Dodano 2×` (0 → 2), „NIE potwierdzono” dla nadania niezapisanego, `no_player_at_address`
   dla niepowiązanego adresu. Companion działa bez zmian kodu. To jest gracz wirtualny na serwerze — nie klient w grze.
+- **Test kontraktu API 0.54.0** (`tests/lua/test_sdk_contract.lua`, migawka `tests/lua/sdk_api_054.txt`: 27
+  sygnatur z `KcdMp.d.lua` 0.54.0, SHA256 w nagłówku): (1) każda nazwa API używana w źródłach companiona musi być
+  w migawce, (2) migawka musi równać się oficjalnemu `KcdMp.d.lua`, gdy plik jest pod ręką (`KT_SDK_DEFS`,
+  domyślnie `Downloads/kcdmp-054-docs/`). RED (brak migawki) → `--regenerate` → GREEN; mutacje: usunięcie
+  `GivePlayerItem` z migawki → 2 błędy, `GetPlayerIP(pid, extra)` → 1 błąd. Podpięty w `test.sh`.
+  Pełna regresja `build-054` (`--no-smoke`): 458 testów natywnych, Lua 95/123/144/14/9/50/57, `check_layers` i
+  `check_targets` OK, `check_distribution: OK`.
+- **Dalej (iteracje 2–5):** odczyt wersji `KcdMp_client.dll` do diagnostyki sesji; macierz funkcji i teksty
+  0.52.0/128 → 0.54.0/138; procedura testu przez `KcdMp_launcher.exe`; przegląd Codex; raport końcowy.
