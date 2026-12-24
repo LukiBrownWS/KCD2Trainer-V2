@@ -841,6 +841,10 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   (`mp.session_info`, `mp.item_grant`), CHANGELOG/README companiona, `PROJECT_STATE.md`.
 - **Pełna regresja `build-054` (`--no-smoke`):** `check_layers` OK, `check_targets` OK, 472 testy natywne, Lua
   95/123/22/144/14/9/50/57, `check_distribution: OK`.
-- **Dalej (iteracje 3–5):** przegląd Codex tej iteracji (poller, `kt_freeroam`, skrypt pakietu); teksty 0.52.0/128 w
+- **Codex `f5a083a` — NIEPRZEJRZANE:** przegląd przerwany przez limit użycia Codex („usage limit … try again at Jan 14th,
+  2027”, exit 1; log w `%TEMP%\cx\review-f5a.log`). Przed przerwaniem Codex sprawdzał twierdzenia procedury; jedno
+  było błędne („admina daje `server.toml`” — w rzeczywistości `KCDMP_ADMINS`, dokumentacja 0.54.0) i poprawiłem je
+  w `MP_REAL_TEST_REPORT.md`. Zmiana pozostaje nieprzejrzana niezależnie; ponowna próba w kolejnych iteracjach.
+- **Dalej (iteracje 3–5):** przegląd Codex tej iteracji (poller, `kt_freeroam`, skrypt pakietu), jeśli limit minie; teksty 0.52.0/128 w
   pozostałych dokumentach (`KNOWN_ISSUES.md`, README companiona); czysty build Release z `rm -rf build-054` i SHA256;
   raport końcowy `RALPH_REPORT.md`; test w grze 0.54.0 wykonuje użytkownik wg `MP_REAL_TEST_REPORT.md`.

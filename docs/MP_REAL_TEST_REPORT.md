@@ -38,8 +38,9 @@ Oczekiwany koniec: `headless check: OK`. Sumy kontrolne: `build-054/pkg-054/SHA2
 
 ## 2. Przygotowanie (raz)
 
-1. W launcherze (Options): wpisz nick (np. `BonifacyBrown`), **nie** będziesz adminem — admina daje `server.toml`, a tu
-   go nie ma. Wyłącz BSP/inne mody ładowane razem z V2.
+1. W launcherze (Options): wpisz nick (np. `BonifacyBrown`), **nie** będziesz adminem — stock `freeroam` awansuje tylko nazwy z
+   zmiennej środowiskowej `KCDMP_ADMINS` serwera, a w pakiecie jej nie ma (nie ustawiaj jej w oknie, z którego
+   startujesz serwer). Wyłącz BSP/inne mody ładowane razem z V2.
 2. Skopiuj `build-054/pkg-054/trainer/*` w stałe miejsce (np. `C:\KCD2Trainer-V2-054\`). Loader szuka `KCD2Trainer-V2.dll`
    obok siebie.
 3. Zamknij grę i serwery, które nie są testem. Logi sprzed testu: zachowaj `%LOCALAPPDATA%\KcdMp\client.log` jako

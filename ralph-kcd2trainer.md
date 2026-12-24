@@ -93,9 +93,11 @@ rozwiązanie na brak dostępu do jakiegoś API. Gdy funkcja wymagałaby takiego 
   `C:/Users/lukib/Downloads/kcdmp-054-docs/`, serwer w `C:/Users/lukib/Downloads/kcdmp-server-054/srv/windows`
   (`KcdMp.Server 0.54.0 (protocol 138)`); gałąź migracyjna `ralph/kcd2trainer-v2-054`, build `build-054/`.
   Klienta 0.54.0 (`KcdMp-0.54.0-win-x64.zip` z kcd-mp.com/download) pętla nie pobiera ani nie instaluje.
-- Zainstalowany klient: `C:\Users\lukib\Desktop\KCD2MULTIPLAYER\` — **0.53.0, protocol 138** (iteracja 1; ten sam
-  protokół co serwer 0.54.0, 0.53.0 podniosło 128→138). Sprawdź go w `%LOCALAPPDATA%\KcdMp\client.log`; jeśli to
-  0.54.0/138, test przez `KcdMp_launcher.exe` wobec własnego serwera ma pierwszeństwo nad graczem wirtualnym.
+- Zainstalowany klient: `C:\Users\lukib\Desktop\KCD2MULTIPLAYER\` — od 2026-12-24 16:58 **0.54.0** (`FileVersion`
+  `KcdMp_client.dll`, D16; samoaktualizacja launchera). `client.log` jest jeszcze z sesji 0.53.0/138; pierwszą sesją
+  0.54.0 będzie test użytkownika. Test przez `KcdMp_launcher.exe` wobec własnego serwera ma pierwszeństwo nad graczem
+  wirtualnym: pakiet `scripts/prepare_054_test_package.sh` → `build-054/pkg-054/`, procedura krok po kroku w
+  `docs/MP_REAL_TEST_REPORT.md` (iteracja 2). Git: `C:\Program Files\Git\cmd\git.exe` (nie `git` z MSYS2).
 
 ## Skills
 
