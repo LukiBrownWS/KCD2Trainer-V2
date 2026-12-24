@@ -270,3 +270,16 @@ z identycznymi klasami.
   dowodu, że prosi trener tego gracza. Kod raz powiązany nigdy nie przechodzi na innego gracza (rozłączenie,
   TTL); `/kt_link` nie przyjmuje kodu powiązanego po adresie. Skutek: dodawanie przedmiotów w KCD:MP z tego
   trenera jest niedostępne z powodem (pytanie do użytkownika w spec, „Open Questions”).
+- **Decyzja użytkownika (2026-12-24): „Włącz”; priorytet: nadawanie dla zwykłych graczy bez `/kt_link`
+  i bez rangi admina.** `kt_grant` 1.3.0 ma klucz `grant.allow_address_link` (brak klucza = `false`, tylko
+  odczyt). Dostarczany `kt_settings.lua`: `enabled = true`, `who = "everyone"`, `allow_address_link = true`.
+  Użytkownik zna skutek: ktoś z tego samego publicznego adresu może, póki z tego adresu łączy się jeden
+  gracz, nadać przedmioty jego postaci. Zostają: dokładnie jeden połączony gracz z adresu — sprawdzany
+  **przy każdym nadaniu** (`core.players_at`, odmowa `ambiguous_address` niezapamiętywana, więc ta sama
+  prośba może przejść później bez podwójnego nadania); przypięcie linku do gracza (pid, nick, uid) i
+  adresu; polityka `kt_grant` (limity, kategorie, `no_uid`); potwierdzenie z `GetPlayerInventory`;
+  ostrzeżenie trenera, gdy serwer nazwie inną postać niż `-KcdMp_name`. `capabilities` podaje
+  `"link": "address"`, a panel MP pisze, że postać ustalono po adresie IP.
+- **Przy okazji (prawdziwy `KcdMp.Server` 0.52.0):** `tostring()` obiektu .NET `IPAddress` w NLua daje
+  `"127.0.0.1: <hash>"`, więc w 2.3.0 powiązanie po adresie nie mogło zadziałać na żadnym serwerze.
+  Poprawione w kt_vitals 2.4.0 (`Address:ToString()` + `normalize_address`).

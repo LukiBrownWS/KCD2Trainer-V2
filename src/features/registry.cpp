@@ -250,8 +250,10 @@ FeatureRegistry build_default_registry() {
     registry.add({"mp.item_grant", Category::Items, Profile::Multiplayer, FeatureStatus::Tested,
                   "Add to inventory through the server operator's kt_grant companion module, which calls the "
                   "server's documented GivePlayerItem for the linked player under the operator's policy; "
-                  "idempotent request ids, server-side inventory confirmation; refused (address_link_read_only) "
-                  "over a link made from the player's IP alone"});
+                  "idempotent request ids, server-side inventory confirmation; over a link made from the "
+                  "player's IP alone only when the operator sets grant.allow_address_link (D14; the shipped "
+                  "kt_settings.lua does, for every player) and exactly one player connects from that address, "
+                  "else refused (address_link_read_only / ambiguous_address)"});
     registry.add({"items.browser", Category::Items, Profile::Both, FeatureStatus::Tested,
                   "read-only item browser over the game's own item tables (Tables.pak + localization) and "
                   "the KCD:MP server mods: categories, search, details, copy and export of definitions"});

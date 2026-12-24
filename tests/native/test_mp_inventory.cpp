@@ -216,6 +216,16 @@ TEST(mp_functions_report_what_works_on_this_server) {
     CHECK(find(f, "Dodawanie przedmiotów")->state == A::Works);
     CHECK(find(f, "Pole widzenia kamery")->state == A::Unavailable);
 
+    // D14: an ordinary player, linked by address, on a server that allows it - works, and says how
+    g.caps.who = "everyone";
+    g.caps.admin = false;
+    g.caps.link = "address";
+    f = render::build_mp_functions(s, g, catalog);
+    CHECK(find(f, "Dodawanie przedmiotów")->state == A::Works);
+    CHECK(find(f, "Dodawanie przedmiotów")->note.find("adresie IP") != std::string::npos);
+    g.caps.who = "admins";
+    g.caps.link.clear();
+
     g.caps.admin = false;
     f = render::build_mp_functions(s, g, catalog);
     CHECK(find(f, "Dodawanie przedmiotów")->state == A::Unavailable);

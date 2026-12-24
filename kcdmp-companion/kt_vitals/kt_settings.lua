@@ -9,8 +9,14 @@ return {
   burst = 8,
 
   grant = {
-    enabled = false,           -- true = players' trainers may ask the server for items
-    who = "admins",            -- "admins" (IsPlayerAdmin) or "everyone" (self-service: private/test servers)
+    enabled = true,            -- true = players' trainers may ask the server for items
+    who = "everyone",          -- "everyone" (every player, no admin rights) or "admins" (IsPlayerAdmin only)
+    -- true: a trainer linked automatically by the player's IP address (no /kt_link) may add items to
+    -- that player's character. Only when exactly ONE connected player comes from that address (checked
+    -- again on every grant); the link stays pinned to that player and that address. Known risk: someone
+    -- else at the same public address (shared network, CGNAT) could, while that player is the only one
+    -- connected from it, add items to that player's character. false (or key missing) = read-only.
+    allow_address_link = true,
     max_amount = 100,          -- per request (the server's own limit is 5000 per call)
     per_minute = 10,           -- grant requests per player per minute
     items_per_minute = 500,    -- items per player per minute

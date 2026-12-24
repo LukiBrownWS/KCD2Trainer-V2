@@ -439,5 +439,15 @@ do -- a server without GetPlayerIP/GetPlayers: no automatic link, refused as bef
   check(status == 403 and body:find("not_linked", 1, true), "no address API: not linked")
 end
 
+-- Found on a real KcdMp.Server (live_companion.sh address, 2026-12-24): NLua's tostring() of a .NET
+-- IPAddress gives "127.0.0.1: 1752773402" (value, then the object's hash) - the address must still compare.
+do
+  check(M.normalize_address("127.0.0.1: 1752773402") == "127.0.0.1", "NLua tostring suffix stripped")
+  check(M.normalize_address("::ffff:10.0.0.5: 42") == "10.0.0.5", "NLua suffix on an IPv4-mapped address")
+  check(M.normalize_address("::1") == "::1", "IPv6 loopback kept")
+  check(M.normalize_address("fe80::1:2") == "fe80::1:2", "IPv6 without the NLua suffix kept")
+  check(M.normalize_address(" 10.0.0.1 ") == "10.0.0.1", "trimmed")
+end
+
 print(string.format("%d checks, %d failures", count, failures))
 os.exit(failures == 0 and 0 or 1)

@@ -33,10 +33,25 @@ function RegisterCommand(name, handler)
   return true
 end
 
+-- live_mode.lua (written by scripts/live_companion.sh): "code" = the player types /kt_link (older
+-- trainers); "address" = NO chat command - the virtual player connects from 127.0.0.1, where the
+-- test's trainer also asks from, so the companion links them by address (D14).
+local okm, mode = pcall(require, "live_mode")
+mode = okm and mode or "code"
+function GetPlayers() return { PID } end
+function GetPlayerIP(pid)
+  if mode == "address" and pid == PID then return "127.0.0.1" end
+  return ""
+end
+
 function OnGameModeInit()
   KtVitalsInit(KtVitalsSettings())
-  commands.kt_link(PID, CODE)  -- what the player types in chat
-  Log("[live] virtual player linked")
+  if mode == "address" then
+    Log("[live] virtual player linked: by address only, no /kt_link, not an admin")
+  else
+    commands.kt_link(PID, CODE)  -- what the player types in chat
+    Log("[live] virtual player linked")
+  end
 end
 
 function OnGameModeExit() KtVitalsExit() end

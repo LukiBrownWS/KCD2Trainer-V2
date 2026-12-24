@@ -27,7 +27,8 @@ std::string companion_link_refusal_text(std::string_view code) {
 
 std::string address_link_read_only_text() {
     return "powiązanie ustalone tylko po adresie IP jest tylko do odczytu – serwer nie ma dowodu, że ten trener "
-           "należy do Ciebie, więc nie pozwala nim zmieniać postaci; dodawanie przedmiotów niedostępne";
+           "należy do Ciebie, więc nie pozwala nim zmieniać postaci; dodawanie przedmiotów niedostępne (operator "
+           "serwera może to włączyć: grant.allow_address_link = true w kt_settings.lua)";
 }
 
 std::string companion_refusal_code(const std::string& body) {

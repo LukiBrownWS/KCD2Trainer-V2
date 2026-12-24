@@ -449,11 +449,15 @@ do -- links expire (link_ttl_minutes) and can be revoked (/kt_unlink); codes nev
   for _, l in ipairs(api.logs) do check(not l:find(CODE, 1, true), "no link code in the server log") end
 end
 
-do -- the shipped kt_settings.lua parses, is a table, and is safe by default (grants OFF, admins)
+do -- the shipped kt_settings.lua parses; it turns grants ON for every player (user decision
+   -- 2026-12-24), while a server without the keys stays safe (module defaults: OFF, admins, read-only
+   -- address links)
   package.loaded["kt_settings"] = nil
   local s = require("kt_settings")
   check(type(s) == "table" and s.port == 27880 and type(s.grant) == "table", "kt_settings.lua loads")
-  check(s.grant.enabled == false and s.grant.who == "admins", "shipped defaults: grants off, admins only")
+  check(s.grant.enabled == true and s.grant.who == "everyone", "shipped: grants on for everyone")
+  check(G.DEFAULTS.enabled == false and G.DEFAULTS.who == "admins" and G.DEFAULTS.allow_address_link == false,
+        "module defaults (keys missing): grants off, admins only, address links read-only")
   local logs = {}
   local merged = G.settings(s.grant, function(l) logs[#logs + 1] = l end)
   check(#logs == 0, "shipped settings produce no warnings")
@@ -537,6 +541,92 @@ do
   local s2, r = post(core, req())
   check(s2 == 403 and r.code == "address_link_read_only", "a grant over an address link is refused")
   check(#api.gives == 0, "nothing was given")
+end
+
+-- D14 (user decision 2026-12-24): the operator may let address links add items
+-- (grant.allow_address_link = true). Every other safeguard stays: one player per address (checked
+-- again at the grant), the link pinned to that player and address, the grant policy, and the
+-- confirmation from the server's own inventory.
+local function address_setup(cfg)
+  local api = mock()
+  api.players[7] = { name = "Henry", uid = "u-henry", in_world = true, ip = "10.0.0.1" }
+  api.players[8] = { name = "Hans", uid = "u-hans", in_world = true, ip = "10.0.0.2" }
+  api.order = { 7, 8 }
+  api.GetPlayers = function()
+    local out = {}
+    for _, pid in ipairs(api.order) do if api.players[pid] then out[#out + 1] = pid end end
+    return out
+  end
+  api.GetPlayerIP = function(pid) return api.players[pid] and api.players[pid].ip or "" end
+  local core = V.new(api, { rate_per_second = 1000, burst = 1000 })
+  local grant = G.attach(core, api, cfg)
+  return api, core, grant
+end
+
+do -- allowed: an ordinary (non-admin) player's trainer adds an item to THAT player's character
+  local api, core = address_setup({ enabled = true, who = "everyone", allow_address_link = true })
+  local st, caps = get_caps(core)
+  check(st == 200 and caps.grant.enabled == true and caps.grant.code == nil, "address link + allow: grants on")
+  check(caps.grant.link == "address", "capabilities say the link is by address")
+  check(caps.grant.admin == false, "the player is not an admin")
+  local s2, r = post(core, req())
+  check(s2 == 200 and r.ok == true and r.status == "granted" and r.confirmed == true, "address grant confirmed")
+  check(#api.gives == 1 and api.gives[1].pid == 7, "given to the player at the request's address (pid 7)")
+  check(r.character == "Henry" and (api.inv[8] or {})[SWORD] == nil, "Henry got it, Hans did not")
+end
+
+do -- the setting is off by default (missing key = read-only)
+  local api, core = address_setup({ enabled = true, who = "everyone" })
+  local s2, r = post(core, req())
+  check(s2 == 403 and r.code == "address_link_read_only" and #api.gives == 0, "default: address link read-only")
+end
+
+do -- a wrong type falls back to off
+  local api, core, grant = address_setup({ enabled = true, who = "everyone", allow_address_link = "yes" })
+  check(grant.settings.allow_address_link == false, "allow_address_link='yes' -> false")
+  local s2 = post(core, req())
+  check(s2 == 403 and #api.gives == 0, "wrong type: nothing given")
+end
+
+do -- a second player appears at the same address after the link: refused, nothing given
+  local api, core = address_setup({ enabled = true, who = "everyone", allow_address_link = true })
+  local st = get_caps(core)
+  check(st == 200, "linked by address first")
+  api.players[9] = { name = "Kuno", uid = "u-kuno", in_world = true, ip = "10.0.0.1" }
+  api.order = { 7, 8, 9 }
+  local st2, caps = get_caps(core)
+  check(st2 == 200 and caps.grant.enabled == false and caps.grant.code == "ambiguous_address",
+        "capabilities: two players at the address -> grants off with the reason")
+  local s3, r = post(core, req({ request_id = "bbbbbbbbbbbbbbbb" }))
+  check(s3 == 403 and r.code == "ambiguous_address" and #api.gives == 0, "ambiguous at grant time: refused")
+  -- transient: once the other player leaves, the same request may succeed (not cached as refused)
+  api.players[9] = nil
+  local s4, r4 = post(core, req({ request_id = "bbbbbbbbbbbbbbbb" }), nil, 1500)
+  check(s4 == 200 and r4.ok == true and #api.gives == 1 and api.gives[1].pid == 7, "after the other leaves: granted to pid 7")
+end
+
+do -- from another address the link does not answer: no grant to Henry from Hans' address
+  local api, core = address_setup({ enabled = true, who = "everyone", allow_address_link = true })
+  get_caps(core)  -- links CODE to Henry (10.0.0.1)
+  local head = "POST /kt/v1/grant HTTP/1.1\r\nX-KT-Link: " .. CODE .. "\r\n\r\n"
+  local st = core.handle(head, "10.0.0.2", 1000, req())
+  check(st == 403 and #api.gives == 0, "the same code from another address is refused")
+end
+
+do -- who = "admins" still applies to address links
+  local api, core = address_setup({ enabled = true, who = "admins", allow_address_link = true })
+  local s2, r = post(core, req())
+  check(s2 == 403 and r.code == "not_admin" and #api.gives == 0, "admins-only server: refused for a player")
+end
+
+do -- the shipped kt_settings.lua: grants on, for everyone, over address links
+  local cfg = dofile("kcdmp-companion/kt_vitals/kt_settings.lua")
+  check(cfg.grant.enabled == true, "shipped: grant.enabled = true")
+  check(cfg.grant.who == "everyone", "shipped: who = everyone (no admin needed)")
+  check(cfg.grant.allow_address_link == true, "shipped: allow_address_link = true")
+  local api, core = address_setup(cfg.grant)
+  local s2, r = post(core, req())
+  check(s2 == 200 and r.ok == true and api.gives[1] and api.gives[1].pid == 7, "shipped settings: an ordinary player's grant works")
 end
 
 print(string.format("%d checks, %d failures", count, failures))

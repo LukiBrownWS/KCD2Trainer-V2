@@ -1,5 +1,16 @@
 # Changelog — kt_vitals / kt_grant
 
+## kt_vitals 2.4.0 + kt_grant 1.3.0 (2026-12-24)
+
+- **Poprawka znaleziona na prawdziwym `KcdMp.Server` 0.52.0:** `tostring()` obiektu .NET `IPAddress` w NLua
+  daje `"127.0.0.1: 1752773402"` (wartość + hash obiektu), więc powiązanie po adresie z 2.3.0 nigdy nie
+  pasowało do `GetPlayerIP` (zawsze `no_player_at_address`). Nasłuch używa teraz `Address:ToString()`, a
+  `normalize_address` usuwa także przyrostek NLua.
+- `kt_grant`: nowy klucz `grant.allow_address_link` (brak = `false`). Przy `true` trener powiązany po adresie
+  może nadawać przedmioty tej postaci (D14). Przy każdym nadaniu companion sprawdza na nowo, że z adresu łączy
+  się dokładnie jeden gracz (`ambiguous_address`, odmowa niezapamiętywana). `capabilities` podaje `link`.
+- Dostarczany `kt_settings.lua`: `enabled = true`, `who = "everyone"`, `allow_address_link = true`.
+
 ## kt_vitals 2.3.0 + kt_grant 1.2.0 (2026-12-23)
 
 - Powiązanie bez komendy na czacie: nieznany kod trenera jest wiązany z jedynym połączonym graczem, którego

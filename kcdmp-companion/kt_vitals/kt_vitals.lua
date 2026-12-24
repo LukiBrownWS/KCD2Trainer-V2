@@ -25,7 +25,7 @@
 -- This file itself never changes any player's state. Optional modules register further routes on
 -- the same listener and link (kt_grant.lua: POST /kt/v1/grant - off unless the operator enables it).
 
-local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.3.0" }
+local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.4.0" }
 
 local CODE_LEN = 10
 local CODE_CHARS = "^[0-9A-HJKMNP-TV-Z]+$"  -- Crockford base32 upper-case, as the trainer makes them
@@ -39,6 +39,8 @@ local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 function M.normalize_address(a)
   if type(a) ~= "string" then return "" end
   a = trim(a):lower()
+  -- NLua's tostring() of a .NET object appends ": <hash>" ("127.0.0.1: 1752773402" on a real server)
+  a = a:match("^(.-): %-?%d+$") or a
   return a:match("^::ffff:(%d+%.%d+%.%d+%.%d+)$") or a
 end
 
@@ -117,13 +119,27 @@ function M.new(api, opts)
     if stale then self.by_pid[stale.pid] = nil end
     self.unlink(found)
     -- by_address: proves only "someone at the player's IP" - modules that change the character
-    -- (kt_grant) refuse such a link
+    -- (kt_grant) refuse such a link unless the operator allows it (grant.allow_address_link)
     local link = { pid = found, name = api.GetPlayerName(found), uid = uid_of(found), ip = addr, peer = addr,
                    at = now, by_address = true }
     self.bound[code] = who
     self.links[code] = link
     self.by_pid[found] = code
     return link
+  end
+
+  -- How many connected players come from `addr` right now (nil when the server cannot tell). Modules
+  -- that change a character over an address link check this again on every request: a second
+  -- player at the same address after the link was made makes the address ambiguous again.
+  function self.players_at(addr)
+    if type(api.GetPlayers) ~= "function" or type(api.GetPlayerIP) ~= "function" then return nil end
+    local ok, pids = pcall(api.GetPlayers)
+    if not ok or type(pids) ~= "table" then return nil end
+    local n = 0
+    for _, pid in ipairs(pids) do
+      if api.IsPlayerConnected(pid) and ip_of(pid) == addr then n = n + 1 end
+    end
+    return n
   end
 
   -- A player (re)connected on this pid: a link left from a previous holder of the pid must not carry
@@ -408,7 +424,10 @@ function M.serve(instance, api, opts)
       pcall(function() tcp.SendBufferSize = 131072 end)
       pcall(function() tcp.SendTimeout = 1000 end)
       local remote = "?"
+      -- Address:ToString() is the plain text; tostring() of the .NET object adds NLua's ": <hash>"
+      -- (normalize_address strips that too, should a server's NLua differ)
       pcall(function() remote = tostring(tcp.Client.RemoteEndPoint.Address) end)
+      pcall(function() remote = tcp.Client.RemoteEndPoint.Address:ToString() end)
       local got, stream = pcall(function() return tcp:GetStream() end)
       if got then
         clients[#clients + 1] = { tcp = tcp, stream = stream, buf = {}, len = 0, at = now, remote = remote,

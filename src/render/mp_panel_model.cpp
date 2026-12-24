@@ -90,7 +90,12 @@ std::vector<MpFunction> build_mp_functions(const MultiplayerState& s, const Gran
         grant.note = g.caps_error.empty() ? "pytam serwer o zasady" : g.caps_error;
     } else if (!g.caps.enabled) grant.note = "serwer: " + g.caps.message;
     else if (g.caps.who == "admins" && !g.caps.admin) grant.note = "na tym serwerze przedmioty może dodawać tylko administrator";
-    else grant.state = A::Works;
+    else {
+        grant.state = A::Works;
+        if (g.caps.link == "address")
+            grant.note = "postać ustalona po adresie IP (jedyny gracz z tego adresu na serwerze); wynik potwierdza "
+                         "ekwipunek serwera";
+    }
     out.push_back(std::move(grant));
 
     out.push_back({"Pole widzenia kamery", A::Unavailable, "KCD:MP nie udostępnia zmiany pola widzenia własnej kamery"});

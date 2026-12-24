@@ -1,13 +1,16 @@
-# kt_vitals 2.3 + kt_grant 1.1 — companion serwerowy KCD2Trainer-V2 dla KCD:MP
+# kt_vitals 2.4 + kt_grant 1.3 — companion serwerowy KCD2Trainer-V2 dla KCD:MP
 
 Pakiet instaluje **operator serwera KCD:MP** w swoim trybie gry. Daje trenerowi KCD2Trainer-V2
 konkretnego gracza trzy rzeczy, wszystkie wyłącznie dla **tego samego** gracza:
 
 1. **kt_vitals:** odczyt jego zdrowia i staminy tak, jak liczy je serwer. Tylko odczyt.
 2. **Własny ekwipunek** (od 2.2.0): lista z `GetPlayerInventory` dla karty „Mój ekwipunek”. Tylko odczyt.
-3. **kt_grant** (opcjonalnie, domyślnie **wyłączony**): dodawanie przedmiotów ze strony „Przedmioty”. Serwer sam
-   wywołuje udokumentowane `GivePlayerItem` dla tego gracza, według zasad ustalonych przez operatora,
-   i potwierdza wynik odczytem `GetPlayerInventory`.
+3. **kt_grant**: dodawanie przedmiotów ze strony „Przedmioty”. Serwer sam wywołuje udokumentowane
+   `GivePlayerItem` dla tego gracza, według zasad ustalonych przez operatora, i potwierdza wynik odczytem
+   `GetPlayerInventory`. **Dostarczany `kt_settings.lua` włącza je dla każdego gracza (bez rangi admina)
+   i przy powiązaniu po adresie IP, bez `/kt_link`** (decyzja użytkownika D14, 2026-12-24). Bez tych
+   kluczy w konfiguracji moduł pozostaje wyłączony (`enabled = false`, `who = "admins"`, powiązanie po
+   adresie tylko do odczytu).
 
 Nic tu nie obchodzi zabezpieczeń klienta KCD:MP. Wszystko dzieje się po stronie serwera, przez
 oficjalne API (docs.kcd-mp.com), za zgodą operatora.
@@ -59,8 +62,9 @@ oficjalne API (docs.kcd-mp.com), za zgodą operatora.
 4. Ustaw `kt_settings.lua` (sekcja niżej). Otwórz lub przekieruj **TCP** na `port`, jeśli gracze
    łączą się spoza Twojej sieci.
 5. Zrestartuj serwer albo wykonaj `/reload`. Log serwera musi zawierać:
-   - `[kt_grant] 1.1.0: grants OFF - the server operator has not enabled item grants` (domyślnie)
-     albo `[kt_grant] 1.1.0: grants ON for everyone|admins, max N per request`;
+   - `[kt_grant] 1.3.0: grants ON for everyone, max 100 per request` (dostarczany `kt_settings.lua`)
+     albo `[kt_grant] 1.3.0: grants OFF - the server operator has not enabled item grants`
+     (`enabled = false` albo brak klucza);
    - `[kt_vitals] listening on TCP 0.0.0.0:<port>`.
 6. Podaj graczom numer portu, jeśli jest inny niż `27880`. Wpisują go w trenerze: strona „Multiplayer”,
    karta „Companion serwera”, „Zapisz i połącz”.
@@ -72,14 +76,18 @@ companion **nie otwiera portu** i pisze `[kt_vitals] NOT serving: no settings`. 
 zawęża nasłuch do `127.0.0.1`. Zły typ wartości (np. `per_minute = "10"`,
 `enabled = "true"`) albo nieznany klucz są zgłaszane w logu i zastępowane wartością domyślną.
 
+„Domyślnie” = wartość, gdy klucza brak. Dostarczany `kt_settings.lua` ustawia inaczej trzy klucze:
+`grant.enabled = true`, `grant.who = "everyone"`, `grant.allow_address_link = true`.
+
 | Klucz | Domyślnie | Znaczenie |
 |---|---|---|
 | `port` | `27880` | port TCP companiona |
 | `bind` | `"0.0.0.0"` | interfejs; `"127.0.0.1"` = tylko ta maszyna |
 | `link_ttl_minutes` | `720` | po ilu minutach link wygasa (`0` = do rozłączenia / nowego linku / `/kt_unlink`) |
 | `rate_per_second`, `burst` | `4`, `8` | limit zapytań HTTP na adres |
-| `grant.enabled` | `false` | włącza nadawanie przedmiotów (musi być dokładnie `true`) |
-| `grant.who` | `"admins"` | `"admins"` (`IsPlayerAdmin`) albo `"everyone"` — tryb self-service na serwerze prywatnym lub testowym |
+| `grant.enabled` | `false` | włącza nadawanie przedmiotów (musi być dokładnie `true`); dostarczany plik: `true` |
+| `grant.who` | `"admins"` | `"admins"` (`IsPlayerAdmin`) albo `"everyone"` (każdy gracz, bez rangi); dostarczany plik: `"everyone"` |
+| `grant.allow_address_link` | `false` | `true` = trener powiązany automatycznie po adresie IP (bez `/kt_link`) może nadawać przedmioty tej postaci; dostarczany plik: `true` (D14, ryzyko niżej) |
 | `grant.max_amount` | `100` | maksimum na jedno żądanie (serwer: 5000 na wywołanie) |
 | `grant.per_minute` | `10` | żądań na gracza na minutę |
 | `grant.items_per_minute` | `500` | sztuk na gracza na minutę |
@@ -109,10 +117,18 @@ zawęża nasłuch do `127.0.0.1`. Zły typ wartości (np. `per_minute = "10"`,
   i `GetPlayerUid`. Po `link_ttl_minutes` jest sprawdzany na nowo (bez udziału gracza). Znika przy
   rozłączeniu i ponownym połączeniu na tym pid. Kod raz powiązany należy do tego gracza na zawsze: po
   rozłączeniu albo wygaśnięciu nie zostanie powiązany z kimś innym z tego adresu.
-- **Powiązanie po adresie jest tylko do odczytu.** Adres IP nie jest tożsamością (wspólna sieć, CGNAT):
-  ktoś z tego samego publicznego adresu, kto sam nie gra, mógłby wysłać żądanie przed trenerem gracza i
-  odczytać jego zdrowie i ekwipunek (trener gracza dostaje wtedy `linked_elsewhere`). Dlatego `kt_grant`
-  odmawia nadań przy takim powiązaniu (`address_link_read_only`) — nikt nie zmieni cudzej postaci.
+- **Nadawanie przy powiązaniu po adresie decyduje `grant.allow_address_link`.** Adres IP nie jest
+  tożsamością (wspólna sieć, CGNAT): ktoś z tego samego publicznego adresu, kto sam nie gra, mógłby wysłać
+  żądanie przed trenerem gracza (trener gracza dostaje wtedy `linked_elsewhere`) i odczytać jego zdrowie i
+  ekwipunek, a przy `allow_address_link = true` także **dodać przedmioty jego postaci**. Operator świadomie
+  przyjmuje to ryzyko (D14); dostarczany `kt_settings.lua` je włącza. Przy `false` (albo braku klucza)
+  `kt_grant` odmawia (`address_link_read_only`).
+- Przy włączonym `allow_address_link` zostają: dokładnie jeden połączony gracz z tego adresu —
+  sprawdzane **przy każdym nadaniu**, nie tylko przy powiązaniu (drugi gracz z tego adresu → odmowa
+  `ambiguous_address`, nic nie zostaje nadane, ta sama prośba może przejść, gdy znowu jest jeden);
+  przypięcie do gracza (pid, nick, `GetPlayerUid`) i adresu; polityka `kt_grant`; potwierdzenie z
+  `GetPlayerInventory`. `GET /kt/v1/capabilities` podaje `"link": "address"`, a trener pokazuje, że
+  postać ustalono po adresie.
 - `/kt_link KOD` i `/kt_unlink` nadal działają (zgodność ze starszymi trenerami), ale trener ich nie
   wymaga i nie pokazuje. `/kt_link` nie przyjmie kodu, który był już powiązany po adresie. Link z
   `/kt_link` odpowiada tylko z adresu, z którego został użyty pierwszy raz (kod idzie zwykłym HTTP).
@@ -132,7 +148,7 @@ zawęża nasłuch do `127.0.0.1`. Zły typ wartości (np. `per_minute = "10"`,
    - `unconfirmed` — zlecone, ale rejestr tego nie pokazuje (czat: „NOT confirmed”);
    - odmowa z kodem (`not_admin`, `bad_amount`, `bad_item`, `unknown_item`, `category_denied`,
      `category_unknown`, `item_denied`, `no_uid`, `quota`, `not_in_world`, `disconnected`,
-     `grant_disabled`, `server_api_missing`);
+     `grant_disabled`, `server_api_missing`, `address_link_read_only`, `ambiguous_address`);
    - `give_error` (status `unknown`) — `GivePlayerItem` zgłosiło błąd; wynik zapamiętany, nigdy
      niepowtarzany.
 5. Trener ponawia zgubione odpowiedzi wyłącznie z tym samym `request_id` (do 6 prób). Brak
@@ -171,10 +187,10 @@ danych do migracji. Pamięć `request_id` żyje tylko w pamięci procesu.
 
 ## Test akceptacyjny: Jaspis ×5
 
-1. Operator: `grant = { enabled = true, who = "everyone" }` (albo `admins` i nadana ranga), `/reload`.
-2. **Od 2.3.0 z KCD2Trainer-V2 ten test kończy się odmową** `address_link_read_only` (trener nie
-   prosi o `/kt_link`, a powiązanie po adresie jest tylko do odczytu, D14). Poniższe kroki dotyczą
-   ścieżki zgodności (kod związany wcześniej przez `/kt_link`). Strona „Przedmioty” → wyszukaj „Jaspis”.
+1. Operator: dostarczany `kt_settings.lua` (`enabled = true`, `who = "everyone"`,
+   `allow_address_link = true`), `/reload`. Gracz: zwykły (bez rangi), jedyny z tego adresu IP, bez
+   `/kt_link`.
+2. Strona „Przedmioty” → wyszukaj „Jaspis”.
    Sprawdź: ID `e0db7ff2-cde0-455f-9af8-ce4f39055196`, kategoria „Crafting material”, waga 0,55.
 3. Amount 5, zaznacz „Health / condition” = 100, jakość „item's own” → „Add to Inventory” → „Add”.
 4. Oczekiwane:

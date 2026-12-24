@@ -40,6 +40,7 @@ TEST(live_poller_end_to_end_when_requested) {
     const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
     const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
     if (!target || !*target || !vport || !*vport) return;
+    if (std::getenv("KT_LIVE_ADDRESS_LINK")) return;  // that run has a player at the test's own address
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     kt::net::WinHttpClient http;
@@ -67,6 +68,7 @@ TEST(live_item_grant_service_against_a_real_companion_when_requested) {
     const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
     const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
     if (!target || !*target || !vport || !*vport) return;
+    if (std::getenv("KT_LIVE_ADDRESS_LINK")) return;  // that run has a player at the test's own address
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     kt::net::WinHttpClient http;
@@ -142,5 +144,57 @@ TEST(live_linked_player_vitals_and_confirmed_grant_when_requested) {
     v = svc.view();
     CHECK(v.current.state == kt::GrantState::GrantedUnconfirmed);
     std::printf("  live unrecorded give: %s\n", kt::describe_grant_result(v.current).c_str());
+}
+#endif
+
+#ifdef _WIN32
+// D14, the user's success path (scripts/live_companion.sh ... address): real server, real companion with
+// the shipped grant policy (enabled, who = "everyone", allow_address_link), one virtual NON-admin player
+// who typed no chat command and connects from 127.0.0.1 - the address this test's trainer asks from. The
+// companion must link by address, allow the grant, give it to THAT player's character and confirm it from
+// the inventory records. Real: the server process, its Lua/NLua, sockets (peer address), JSON, timers, the
+// whole trainer HTTP stack. Stand-ins (live_gamemode.lua): the player, GetPlayerIP, GetPlayerInventory and
+// GivePlayerItem - so this does NOT prove a real client's IP matching or a real inventory.
+TEST(live_address_linked_ordinary_player_grant_when_requested) {
+    const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
+    const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
+    if (!target || !*target || !vport || !*vport || !std::getenv("KT_LIVE_ADDRESS_LINK")) return;
+    std::wstring cmd = L"x.exe -KcdMp_name KtTester -KcdMp_connect ";
+    for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
+    const kt::SessionInfo session = kt::classify_session(false, cmd);
+    const kt::MpConfig config = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    kt::net::WinHttpClient http;
+    const char* code = "01Z0ZABJPX";  // the trainer's own per-run code; nobody types it anywhere
+
+    kt::MultiplayerPoller poller(http, session, config, code);
+    poller.tick(0.0);
+    CHECK(poller.snapshot().vitals_state == kt::ProbeState::Ok);  // linked with no /kt_link
+
+    double now = 1000.0;
+    int n = 0;
+    const std::string run = std::to_string(static_cast<unsigned long long>(std::time(nullptr)));
+    kt::MultiplayerItemGrantService svc(http, session, config, code,
+                                        [&] { return "beef" + run + std::to_string(1000 + ++n); }, nullptr,
+                                        [&now] { return now; });
+    svc.tick(now);
+    auto v = svc.view();
+    CHECK(v.caps.known && v.caps.enabled);
+    CHECK(!v.caps.admin && v.caps.who == "everyone");
+    CHECK_EQ(v.caps.link, std::string("address"));
+    kt::ItemGrantRequest r;
+    r.item_id = "000a72ec-f904-4e06-8c57-2eac8ab6ec73";
+    r.item_name = "Cuman shield";
+    r.amount = 3;
+    CHECK_EQ(svc.submit(r), std::string());
+    svc.tick(now += 0.5);
+    v = svc.view();
+    CHECK(v.current.state == kt::GrantState::Granted);
+    CHECK(v.current.confirmed);
+    CHECK_EQ(v.current.after - v.current.before, 3);
+    CHECK_EQ(v.current.character, std::string("KtTester"));
+    CHECK(!v.current.character_mismatch);
+    std::printf("  live address grant (no /kt_link, not admin): %s (records %d -> %d, character %s)\n",
+                kt::describe_grant_result(v.current).c_str(), v.current.before, v.current.after,
+                v.current.character.c_str());
 }
 #endif

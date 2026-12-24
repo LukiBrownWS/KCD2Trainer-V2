@@ -272,10 +272,22 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **Powiązanie po adresie IP (kt_vitals 2.3.0, D14) nie odróżni gracza od nie-gracza z tego samego
   publicznego IP.** Ktoś z tej samej sieci, kto nie jest na serwerze, mógłby powiązać się z postacią
   przed trenerem gracza i odczytać jej zdrowie i ekwipunek; trener gracza pokaże wtedy `linked_elsewhere`.
-  Zmienić postaci nie może: nadania przy takim powiązaniu są odrzucane (`address_link_read_only`), więc
-  dodawanie przedmiotów w KCD:MP jest dziś niedostępne z powodem. Przy dwóch graczach z jednego
+  **Od kt_grant 1.3.0 (decyzja użytkownika D14, 2026-12-24) dostarczany `kt_settings.lua` pozwala też
+  nadawać przedmioty przy takim powiązaniu (`allow_address_link = true`): taka osoba może wtedy dodać
+  przedmioty cudzej postaci**, póki z tego adresu łączy się dokładnie jeden gracz (sprawdzane przy każdym
+  nadaniu). Przy `allow_address_link = false` albo braku klucza nadania są odrzucane
+  (`address_link_read_only`). Przy dwóch graczach z jednego
   IP, VPN albo przekierowaniu funkcje companiona są niedostępne z powodem. Niesprawdzone w prawdziwej
   grze: czy `GetPlayerIP` gracza i adres TCP trenera z tego samego komputera są równe (np. przy IPv6).
+- **Nieudane podejście (kt_vitals 2.3.0, wykryte 2026-12-24 na prawdziwym `KcdMp.Server` 0.52.0):**
+  adres żądania brany z `tostring(tcp.Client.RemoteEndPoint.Address)` — NLua daje `"127.0.0.1: 1752773402"`
+  (wartość + hash obiektu), więc porównanie z `GetPlayerIP` nigdy nie pasowało i każde powiązanie po
+  adresie kończyło się `no_player_at_address`. Testy na mockach tego nie widziały (podają gotowy tekst).
+  Poprawka 2.4.0: `Address:ToString()` i usuwanie przyrostka w `normalize_address`; dowód:
+  `live_companion.sh … address` (0 → 3).
+- **Format `GetPlayerIP` u prawdziwego gracza jest niesprawdzony** (gracz wirtualny zwraca `"127.0.0.1"`).
+  Jeśli serwer podaje np. `ip:port`, powiązanie po adresie da `no_player_at_address` — trener pokaże powód;
+  wymaga testu z prawdziwym klientem (`docs/MP_REAL_TEST_REPORT.md`).
 - Kod linku nie trafia już do tekstów UI ani do powodów w `trainer.log` (od 2026-12-23).
 - **Explicit unload (FreeLibrary) nie jest w pełni bezpieczny dla nowych wątków.** Problem jest
   utajony: w projekcie nic nie woła `FreeLibrary`, a zakończenie procesu pomija unload.

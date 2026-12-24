@@ -66,6 +66,7 @@ struct GrantCapabilities {
     bool known = false;  // a capabilities reply was read
     bool enabled = false;
     std::string code, message, who, version;
+    std::string link;  // "address" (linked by the player's IP, D14) or "code"; empty from older companions
     bool admin = false, quality = false, health = false, unverified = false;
     int max_amount = 0, per_minute = 0, items_per_minute = 0;
     std::vector<std::string> categories;  // empty = every category

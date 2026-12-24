@@ -20,7 +20,7 @@
 -- request_id makes a grant idempotent: the same id from the same player answers the first result
 -- again (replayed=true) and never gives twice - a trainer that lost the reply can safely re-send.
 
-local G = { VERSION = "1.2.0", GRANT_PATH = "/kt/v1/grant", CAPS_PATH = "/kt/v1/capabilities" }
+local G = { VERSION = "1.3.0", GRANT_PATH = "/kt/v1/grant", CAPS_PATH = "/kt/v1/capabilities" }
 
 G.REQUIRED_API = { "GivePlayerItem", "GetPlayerInventory", "GetItemInfo", "IsPlayerAdmin", "IsPlayerInWorld",
                    "GetPlayerName", "SendClientMessage", "JsonDecode", "Log" }
@@ -41,6 +41,7 @@ G.DEFAULTS = {
   audit_log = true,          -- a server log line per grant (who, what, how many)
   cache_minutes = 15,        -- how long a request_id's result is kept for replays (at least 5)
   allow_without_uid = false, -- true: also players whose game sent no GetPlayerUid (identity by name only)
+  allow_address_link = false, -- true: a link made from the request's address alone may add items (D14)
 }
 
 local GUID = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"
@@ -73,7 +74,7 @@ function G.settings(cfg, log)
     return math.max(lo, math.min(math.floor(n), hi))
   end
   for _, key in ipairs({ "enabled", "allow_quality", "allow_health", "allow_unverified", "notify_player", "audit_log",
-                         "allow_without_uid" }) do
+                         "allow_without_uid", "allow_address_link" }) do
     if s[key] ~= true and s[key] ~= false then
       if log then log("[kt_grant] " .. key .. "=" .. tostring(s[key]) .. " is not true/false - using " .. tostring(G.DEFAULTS[key])) end
       s[key] = G.DEFAULTS[key]
@@ -136,6 +137,19 @@ function G.attach(core, api, cfg, memory)
   local ADDRESS_ONLY = "address_link_read_only"
   local ADDRESS_ONLY_TEXT = "a link made from your IP address alone is read-only; adding items needs proof that " ..
                             "this trainer is yours, which the server cannot get without a step in the game"
+  local AMBIGUOUS_TEXT = "several players now connect from your IP address - the server cannot tell which " ..
+                         "character is yours, so it adds nothing"
+
+  -- Why THIS link may not change the character right now, or nil. An address link needs the
+  -- operator's allow_address_link, and the address must still belong to exactly one connected
+  -- player (checked on every request: someone joining from the same address afterwards makes it
+  -- ambiguous again; the core pins the link to this player and this address already).
+  local function link_reason(link)
+    if not link.by_address then return nil end
+    if not s.allow_address_link then return ADDRESS_ONLY, ADDRESS_ONLY_TEXT end
+    local n = type(core.players_at) == "function" and core.players_at(link.ip) or nil
+    if n ~= 1 then return "ambiguous_address", AMBIGUOUS_TEXT end
+  end
 
   function self.prune(now)
     local ttl = (tonumber(s.cache_minutes) or 15) * 60000
@@ -167,7 +181,7 @@ function G.attach(core, api, cfg, memory)
     if type(api.IsPlayerAdmin) == "function" then admin = api.IsPlayerAdmin(ctx.pid) == true end
     local allowed = code == nil and (s.who == "everyone" or admin)
     if code == nil and not allowed then code, message = "not_admin", "only server admins may add items here" end
-    if code == nil and ctx.link.by_address then code, message = ADDRESS_ONLY, ADDRESS_ONLY_TEXT end
+    if code == nil then code, message = link_reason(ctx.link) end
     local cats
     if s.allow then
       cats = {}
@@ -177,6 +191,7 @@ function G.attach(core, api, cfg, memory)
     return result(200, {
       companion = "kt_vitals", version = G.VERSION, grant = {
         enabled = code == nil, code = code, message = message, who = s.who, admin = admin,
+        link = ctx.link.by_address and "address" or "code",
         max_amount = s.max_amount, per_minute = s.per_minute, items_per_minute = s.items_per_minute,
         quality = s.allow_quality == true, health = s.allow_health == true,
         unverified = s.allow_unverified == true, categories = cats,
@@ -201,7 +216,9 @@ function G.attach(core, api, cfg, memory)
     end
     local code, message = disabled_reason()
     if code then return refuse(503, code, message) end
-    if ctx.link.by_address then return refuse(403, ADDRESS_ONLY, ADDRESS_ONLY_TEXT) end
+    -- not cached: a link refusal is about the link, not this request (an ambiguous address may clear)
+    local lcode, lmessage = link_reason(ctx.link)
+    if lcode then return refuse(403, lcode, lmessage, { request_id = type(rid) == "string" and rid or nil }) end
     if not v1 then return refuse(400, "bad_request", "not a v1 grant request") end
     if not rid_ok then return refuse(400, "bad_request_id", "request_id must be 16-32 hex characters") end
     local pid = ctx.pid

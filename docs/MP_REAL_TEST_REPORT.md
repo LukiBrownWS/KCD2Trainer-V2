@@ -29,12 +29,34 @@ Logi: `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` i `loader.log`, `%LOCALAP
 | 3 | KCD:MP załadowany po trainerze | atrapa z pustym `KcdMp_client.dll` | loader w menu gry, potem połączenie | `session: switched to multiplayer`, `mp: worker started`, panel MP |
 | 4 | Zmiana rozdzielczości / trybu ekranu, Alt+Tab z otwartym menu | `ResizeBuffers`, `ResizeBuffers1` (także z nową kolejką) w atrapie; Alt+Tab nie | w trakcie sesji | brak `-> Error`, brak `exception stopped`, mysz nie zostaje zablokowana |
 | 5 | Status sesji | prawdziwy serwer 0.52.0 | połączony gracz | `mp: session ok` |
-| 6 | Powiązanie po adresie IP, bez komendy na czacie (kt_vitals 2.3.0) | prawdziwy serwer 0.52.0: odmowa `no_player_at_address` (gracz wirtualny nie ma adresu); samo powiązanie z adresu tylko w testach Lua na atrapie | wejdź na serwer z companionem 2.3.0, nic nie wpisuj | panel pokazuje zdrowie i staminę; przy kilku graczach z jednego IP — „niedostępna” z powodem |
-| 7 | Dodanie przedmiotu | gracz wirtualny: `granted`, rekordy 0 → 2 | dodaj przedmiot; sprawdź ekwipunek **w grze** | `granted`, przedmiot w ekwipunku i po ponownym wejściu; anty-cheat nie zabiera (`[audit] mode = "enforce"`) |
+| 6 | Powiązanie po adresie IP, bez komendy na czacie (kt_vitals 2.4.0) | prawdziwy serwer 0.52.0, gracz wirtualny pod `127.0.0.1` (`live_companion.sh … address`): powiązane, zdrowie odczytane. W 2.3.0 nie działało (przyrostek NLua w adresie, `KNOWN_ISSUES.md`) | wejdź na serwer z companionem 2.4.0, nic nie wpisuj | panel pokazuje zdrowie i staminę; przy kilku graczach z jednego IP — „niedostępna” z powodem |
+| 7 | **Dodanie przedmiotu przez zwykłego gracza (priorytet użytkownika, D14)** | gracz wirtualny, nie admin, bez `/kt_link`, dostarczana polityka: `granted`, rekordy 0 → 3, postać `KtTester` | procedura niżej | `granted`, przedmiot w ekwipunku **w grze** i po ponownym wejściu; anty-cheat nie zabiera (`[audit] mode = "enforce"`) |
 | 8 | Nadanie niezapisane przez serwer | gracz wirtualny | — | trainer pokazuje „NIE potwierdzono” |
 | 9 | Rozłączenie, restart serwera, ponowne wejście | nie | rozłącz, połącz; po restarcie serwera nic nie wpisuj | brak crasha, status wraca bez restartu gry |
 | 10 | 30 minut gry na serwerze | nie | normalna rozgrywka, kilka otwarć menu | brak crasha z `KCD2Trainer-V2.dll` na stosie |
 | 11 | Funkcje oznaczone w `FEATURE_MATRIX.md` „wymaga testu w grze” | testy jednostkowe / Lua | SP i MP osobno | zgodnie z opisem funkcji |
+
+## Procedura testu 7 (kryterium sukcesu użytkownika)
+
+Kryterium: zwykły gracz dodaje przedmiot w lokalnej sesji KCD:MP i przedmiot trafia do **jego** postaci.
+Dziś **niespełnione** — brak klienta zgodnego z protokołem 128 (wyżej). Kroki, gdy klient będzie:
+
+1. Serwer 0.52.0 z SDK (`C:/Users/lukib/Downloads/kcdmp-sdk/server/windows`, kopia), w `server.toml`
+   `[combat] tables` (eksport `tools/KcdMp.ExportTables.exe`, bez niego `unknown_item`).
+2. Do folderu trybu gry: `kt_vitals.lua`, `kt_grant.lua`, **dostarczany** `kt_settings.lua` (bez zmian:
+   `enabled = true`, `who = "everyone"`, `allow_address_link = true`) i 5 linii z `kt_host_example.lua`.
+   Log serwera: `[kt_grant] 1.3.0: grants ON for everyone`, `[kt_vitals] listening on TCP 0.0.0.0:27880`.
+3. Gracz **bez rangi admina**, jedyny z tego adresu IP: launcher KCD:MP → połącz z `127.0.0.1` → loader
+   `KCD2Trainer-V2.exe`. **Niczego nie wpisuj na czacie.** Port companiona w trenerze: `27880` (karta „Companion serwera”).
+4. INSERT → „Multiplayer”: „Twoja postać” = Działa; „Dodawanie przedmiotów” = Działa z notką „postać
+   ustalona po adresie IP”. Jeśli „niedostępne”: zapisz powód (np. `no_player_at_address` = format
+   `GetPlayerIP` inny niż adres TCP — `KNOWN_ISSUES.md`).
+5. „Przedmioty” → „Jaspis” → ilość 5 → „Add to Inventory”. Oczekiwane: trener „Dodano 5× … – postać
+   <Twój nick> – potwierdzone w rejestrze ekwipunku serwera (a → a+5)”; czat `[kt] added 5x Jasper`; log
+   serwera `[kt_grant] <nick> (pid N) <- 5x bsmt_jaspis … confirmed=true`; **w grze** 5 sztuk w ekwipunku,
+   także po ponownym wejściu.
+6. Kontrola tożsamości: drugi klient z tego samego IP → trener pokazuje `ambiguous_address`, nic nie zostaje
+   nadane.
 
 ## Czego test bez klienta nie może wykazać
 
@@ -46,5 +68,6 @@ Logi: `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` i `loader.log`, `%LOCALAP
 
 ```sh
 ./scripts/test.sh --build-dir <katalog>                                  # testy + smoke prawdziwej DLL
-./scripts/live_companion.sh <katalog> <SDK>/server/windows              # prawdziwy serwer, gracz wirtualny
+./scripts/live_companion.sh <katalog> <SDK>/server/windows              # prawdziwy serwer, gracz wirtualny, /kt_link
+./scripts/live_companion.sh <katalog> <SDK>/server/windows address      # to samo po adresie IP, zwykły gracz (D14)
 ```

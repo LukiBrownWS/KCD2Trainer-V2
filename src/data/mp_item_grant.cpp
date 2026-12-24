@@ -187,8 +187,11 @@ GrantCapabilities parse_capabilities(int http_status, const std::string& body, s
     c.known = true;
     c.enabled = g->get("enabled") && g->get("enabled")->as_bool();
     c.code = str_of(*g, "code");
-    c.message = c.code == kAddressLinkReadOnly ? address_link_read_only_text() : str_of(*g, "message");
+    c.message = c.code == kAddressLinkReadOnly          ? address_link_read_only_text()
+                : is_companion_link_refusal(c.code) ? companion_link_refusal_text(c.code)
+                                                    : str_of(*g, "message");
     c.who = str_of(*g, "who");
+    c.link = str_of(*g, "link");
     c.version = str_of(v, "version");
     c.admin = g->get("admin") && g->get("admin")->as_bool();
     c.quality = g->get("quality") && g->get("quality")->as_bool();

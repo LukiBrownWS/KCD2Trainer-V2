@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "data/mp_item_grant.hpp"
+#include "contracts/companion_link.hpp"
 #include "core/json.hpp"
 
 using namespace kt;
@@ -626,6 +627,36 @@ TEST(grant_over_an_address_link_is_read_only_with_a_reason) {
     CHECK(g.state == GrantState::Refused);
     const std::string text = describe_grant_result(g);
     CHECK(text.find("tylko do odczytu") != std::string::npos && text.find("/kt_link") == std::string::npos);
+    // the operator can switch it on (D14): the reason names the setting, not a chat command
+    CHECK(c.message.find("allow_address_link") != std::string::npos);
+}
+
+// D14 on: an ordinary player's trainer, linked by address, may add items; the view says how it is linked.
+TEST(grant_over_an_allowed_address_link_is_enabled_and_says_so) {
+    std::string why;
+    const auto c = parse_capabilities(
+        200,
+        R"({"v":1,"companion":"kt_vitals","version":"1.3.0","grant":{"enabled":true,"who":"everyone","admin":false,"link":"address","max_amount":100,"per_minute":10,"items_per_minute":500,"quality":true,"health":true,"unverified":false}})",
+        why);
+    CHECK(c.known && c.enabled && !c.admin && c.who == "everyone");
+    CHECK_EQ(c.link, std::string("address"));
+    const auto old = parse_capabilities(200, kCapsOn, why);
+    CHECK_EQ(old.link, std::string());  // an older companion does not say
+}
+
+// Two players at the same address after the link: kt_grant switches grants off; the reason is Polish.
+TEST(grant_capabilities_on_an_ambiguous_address_give_the_link_reason) {
+    std::string why;
+    const auto c = parse_capabilities(
+        200, R"({"v":1,"grant":{"enabled":false,"code":"ambiguous_address","message":"several players","max_amount":100}})",
+        why);
+    CHECK(c.known && !c.enabled);
+    CHECK_EQ(c.message, companion_link_refusal_text("ambiguous_address"));
+    ItemGrantRequest r = req();
+    const auto g = interpret_grant_reply(
+        ok(403, R"({"v":1,"ok":false,"status":"refused","code":"ambiguous_address","message":"several players"})"), r);
+    CHECK(g.state == GrantState::Refused);
+    CHECK(describe_grant_result(g).find("kilku graczy") != std::string::npos);
 }
 
 TEST(grant_link_expired_is_a_refusal_that_renews_by_itself) {
