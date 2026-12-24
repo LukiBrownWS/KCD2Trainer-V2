@@ -201,7 +201,7 @@ void MainWindow::draw_window(const UiServices& s, LiveOptions& o, std::uint64_t 
         else c.view.reason = "uruchamianie";
         c.error = &player_.error;
         c.binding = &binding_;
-        if (search_[0]) draw_search(c);
+        if (search_[0]) draw_search(s, c);
         else draw_page(s, c, frame_count, status);
         ImGui::EndChild();
     }
@@ -248,6 +248,18 @@ void MainWindow::draw_sidebar(const UiServices& s, LiveOptions& o) {
     line("Wyładowanie", key_name(static_cast<int>(o.get("ui.panic_key"))));
 }
 
+// What page_availability() needs to know about the providers - for a page and for search hits alike.
+static MenuInputs menu_inputs(const UiServices& s, const RowContext& c) {
+    MenuInputs in;
+    in.multiplayer = s.multiplayer != nullptr;
+    in.actions = s.actions ? &c.view : nullptr;
+    in.esp_provider = s.esp != nullptr;
+    if (s.esp) in.esp_reason = s.esp->unavailable_reason();
+    in.items = s.items != nullptr;
+    if (s.items) in.catalog = s.items->repo_status();
+    return in;
+}
+
 void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t frame_count, RendererStatus status) {
     const Page& p = find_page(page_);
     const float u = ImGui::GetFontSize() / 17.0f;
@@ -273,14 +285,7 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
     ImGui::Spacing();
 
     const std::string id = p.id;
-    MenuInputs in;
-    in.multiplayer = s.multiplayer != nullptr;
-    in.actions = s.actions ? &c.view : nullptr;
-    in.esp_provider = s.esp != nullptr;
-    if (s.esp) in.esp_reason = s.esp->unavailable_reason();
-    in.items = s.items != nullptr;
-    if (s.items) in.catalog = s.items->repo_status();
-    const PageAvailability avail = page_availability(id, in);
+    const PageAvailability avail = page_availability(id, menu_inputs(s, c));
     ImGui::BeginChild(p.id);  // each page scrolls on its own
     // The page still opens: what does not need the missing provider (the crosshair, settings) stays usable.
     // The item browser shows its catalogue's state itself.
@@ -333,8 +338,9 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
     ImGui::EndChild();
 }
 
-void MainWindow::draw_search(RowContext& c) {
+void MainWindow::draw_search(const UiServices& s, RowContext& c) {
     const std::string wanted = items::fold_case(search_);
+    const MenuInputs in = menu_inputs(s, c);
     bool any = false;
     for (const Page& p : pages()) {
         std::vector<std::string> hits;
@@ -346,8 +352,13 @@ void MainWindow::draw_search(RowContext& c) {
         }
         if (hits.empty()) continue;
         any = true;
-        if (begin_card(p.label))
+        if (begin_card(p.label)) {
+            // the same reason as on the page itself: a hit whose page cannot be used never shows without it
+            // (rows of a missing provider draw nothing, so the reason may be all the card shows)
+            const PageAvailability avail = page_availability(p.id, in);
+            if (!avail.available) coloured_text(kOrange, "Niedostępne: " + avail.reason);
             for (const std::string& id : hits) any_row(c, id);
+        }
         end_card();
     }
     if (!any) ImGui::TextDisabled("Nic nie znaleziono.");

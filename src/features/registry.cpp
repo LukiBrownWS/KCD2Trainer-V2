@@ -156,7 +156,8 @@ constexpr std::array<New, 17> kNew = {{
      "request's address matched to GetPlayerIP (no chat command; refused when ambiguous); unit- and mock-integration-tested, not yet confirmed on a real server"},
     {"mp.own_inventory_browser", Category::Items, Profile::Multiplayer,
      "the player's own inventory as the server records it (GetPlayerInventory of the linked pid) from the "
-     "server operator's kt_vitals companion 2.2.0+; unit- and mock-integration-tested, not yet confirmed "
+     "server operator's kt_vitals companion (endpoint since 2.2.0; linked by address without a chat "
+     "command since 2.4.0 - 2.3.0 never matched on a real server); unit- and mock-integration-tested, not yet confirmed "
      "with a joined player"},
     {"mp.item_catalog", Category::Items, Profile::Multiplayer,
      "Stage 3: served by items.browser - the item tables read straight from Tables.pak and the "

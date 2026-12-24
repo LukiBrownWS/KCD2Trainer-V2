@@ -1,5 +1,5 @@
 ---
-status: active
+status: blocked
 ---
 
 # KCD2Trainer-V2 — przebudowa architektury na natywny trainer kliencki
@@ -11,6 +11,33 @@ Runda ma **najwyżej 5 iteracji** (`scripts/ralph-limited.sh`). Porządkuj i pop
 jest wynikiem. W 5. iteracji: pełna weryfikacja, raport, `status: closed` (albo `blocked` z listą w „Open
 Questions”). Kończ iterację przez `kill $PPID` po commicie. Iteracja działa w trybie `claude -p`: buildy, testy i
 przeglądy Codex uruchamiaj na pierwszym planie (koniec sesji ubija zadania w tle).
+
+## PRIORYTET UŻYTKOWNIKA (2026-12-24): URUCHOMIĆ NADAWANIE PRZEDMIOTÓW W KCD:MP
+
+Ma pierwszeństwo przed pozostałymi pracami i przed wcześniejszymi zapisami, z którymi jest sprzeczny. Treść od
+użytkownika:
+
+> Doprowadź do działającego dodawania przedmiotów w multiplayerze.
+>
+> 1. `grant.enabled = true` w dostarczanej konfiguracji `kt_settings.lua`.
+> 2. Zmień ograniczenie `who = "admins"` tak, aby zwykli gracze również mogli dodawać przedmioty.
+> 3. Wykorzystaj automatyczne powiązanie Trainer–Companion–Player bez `/kt_link`.
+> 4. Nie wymagaj uprawnień administratora.
+> 5. Sprawdź cały przepływ: Trainer → Companion → właściwa postać → nadanie przedmiotu → potwierdzenie wyniku.
+> 6. Zachowaj walidację żądań i kontrolę poprawności identyfikacji postaci. Nie przypisuj operacji do gracza
+>    wyłącznie na podstawie niejednoznacznego IP.
+> 7. Dodaj lub popraw testy i dokumentację.
+> 8. Nie kończ na zmianie konfiguracji. Zaimplementuj funkcję w kodzie i zweryfikuj jej działanie.
+>
+> Pracuj w aktualnej architekturze V2. Nie cofaj istniejących zmian. Jeśli napotkasz ograniczenie SDK, znajdź
+> najlepsze dostępne rozwiązanie i udokumentuj konkretną przeszkodę.
+>
+> **Kryterium sukcesu:** zwykły gracz może dodać przedmiot w lokalnej sesji KCD:MP, a przedmiot trafia do jego
+> właściwej postaci. Nie raportuj sukcesu bez dowodu z testu.
+
+Uwaga od asystenta: gracz wirtualny (`scripts/live_companion.sh`) dowodzi tylko przepływu po stronie serwera.
+Kryterium sukcesu wymaga prawdziwego gracza z klientem zgodnym z protokołem 128; bez niego zapisz je jako
+niespełnione i ustaw `status: blocked` z dokładną procedurą testu dla użytkownika.
 
 ## Desired State
 
@@ -108,10 +135,26 @@ nie jest test w grze.
 - [ ] Przegląd Codex całości rundy: 0 otwartych P1/P2.
 - [ ] Raport `docs/RALPH_REPORT.md`: commity, problemy, co wymaga testu w grze, ścieżki i SHA256 plików.
 
+## Decyzja użytkownika (2026-12-24): nadawanie przy powiązaniu po adresie IP — WŁĄCZONE
+
+Odpowiedź na pytanie z iteracji 3: „Włącz”. Operator ma mieć opcję w `kt_settings.lua`, która pozwala
+`kt_grant` nadawać przedmioty przy powiązaniu po adresie; w dostarczanym `kt_settings.lua` jest włączona, a brak
+klucza w konfiguracji oznacza wyłączoną. Użytkownik zna skutek: ktoś z tego samego publicznego adresu może w
+pewnych warunkach nadać przedmioty cudzej postaci. Pozostałe zabezpieczenia (jeden gracz na adres, przypięcie
+do gracza i adresu, polityka `kt_grant`, potwierdzenie z ekwipunku serwera) zostają. TDD, przegląd Codex, wpis w
+`DECISIONS.md` (D14), `KNOWN_ISSUES.md`, `FEATURE_MATRIX.md` i README companiona; teksty w UI zgodne z
+ustawieniem serwera. To ma pierwszeństwo przed porządkami.
+
 ## Open Questions
 
-- (iteracja 3) Powiązanie z companionem po adresie IP (D14) jest **tylko do odczytu**: adres nie dowodzi, że
-  prosi trener tego gracza (wspólna sieć, CGNAT), więc `kt_grant` odmawia nadań (`address_link_read_only`) i
-  dodawanie przedmiotów w KCD:MP jest w trenerze niedostępne z powodem. Czy tak zostaje, czy operator serwera
-  ma móc to świadomie włączyć (opcja w `kt_settings.lua`)? Bez decyzji użytkownika zostaje „tylko odczyt”.
+- ~~(iteracja 3) Czy powiązanie po adresie ma pozwalać na nadania?~~ Odpowiedziane „Włącz” — wdrożone w
+  iteracji 5 (`19092ac`, `allow_address_link`).
+- **Blokada (iteracja 5) — kryterium sukcesu priorytetu użytkownika niespełnione:** nie ma prawdziwego gracza
+  z klientem zgodnym z protokołem 128 (zainstalowany klient 0.53.0 = protokół 138, serwer 0.52.0 nie wolno
+  aktualizować). Dowiedzione tylko po stronie serwera (prawdziwy `KcdMp.Server` + gracz wirtualny, 0 → 3).
+  Do zrobienia przez użytkownika: test 7 w `docs/MP_REAL_TEST_REPORT.md` („Procedura testu 7”).
+  Niesprawdzone bez niego: format `GetPlayerIP` prawdziwego gracza vs adres TCP trenera, zapis w ekwipunku
+  w grze, zachowanie anty-cheatu. Raport: `docs/RALPH_REPORT.md`.
+- Natywny dostawca ESP (kamera i lista encji z `WHGame.dll`) niezrobiony — sygnatury niezweryfikowane;
+  ESP w SP działa przez opcjonalnego dostawcę Lua, z licznikiem i powodem.
 

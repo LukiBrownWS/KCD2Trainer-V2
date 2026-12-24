@@ -53,7 +53,7 @@ private:
     void draw_window(const UiServices& s, LiveOptions& o, std::uint64_t frame_count, RendererStatus status);
     void draw_sidebar(const UiServices& s, LiveOptions& o);
     void draw_page(const UiServices& s, RowContext& c, std::uint64_t frame_count, RendererStatus status);
-    void draw_search(RowContext& c);
+    void draw_search(const UiServices& s, RowContext& c);
     void draw_favourites(RowContext& c);
     void draw_esp_page(const UiServices& s, RowContext& c);
     void draw_survival(const UiServices& s, RowContext& c);

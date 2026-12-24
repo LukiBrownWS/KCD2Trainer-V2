@@ -757,3 +757,33 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   (wynik skryptu: `kt_mp -> bcrypt kt_core winhttp`; próba RED zgłosiła `kt_ui_model links winhttp`).
   Zmiana 2: P2 baner ESP obejmował celownik → osobny tekst; P3 test nie przechodził przez milczące
   `kt_out` → nowy test. Poprawki zmiany 2 nie przeszły drugiego przeglądu.
+
+## 2026-12-24 — Reset architektury, iteracja 5: nadawanie przedmiotów dla zwykłych graczy (priorytet użytkownika)
+
+- **Cel:** zwykły gracz dodaje przedmiot w KCD:MP bez `/kt_link` i bez rangi admina (D14 „Włącz”).
+- `kt_grant` 1.3.0: `grant.allow_address_link` (brak = `false`); przy każdym nadaniu `core.players_at`
+  sprawdza, że z adresu łączy się dokładnie jeden gracz (`ambiguous_address`, odmowa niezapamiętywana);
+  `capabilities.grant.link`. Dostarczany `kt_settings.lua`: `enabled = true`, `who = "everyone"`,
+  `allow_address_link = true`. Trener: `GrantCapabilities::link`, powód `ambiguous_address` po polsku,
+  notka w panelu MP „postać ustalona po adresie IP”, tekst `address_link_read_only` wskazuje klucz.
+- **Błąd znaleziony na prawdziwym serwerze 0.52.0:** pierwszy przebieg `live_companion.sh … address` dał
+  `no_player_at_address`. Log diagnostyczny: `remote=127.0.0.1: 1752773402` — NLua `tostring(IPAddress)`
+  dopisuje hash. Powiązanie po adresie z 2.3.0 nie mogło więc zadziałać nigdzie. kt_vitals 2.4.0:
+  `Address:ToString()` + `normalize_address` (test Lua RED 2 → GREEN).
+- TDD: Lua kt_grant RED 14 → GREEN (stary test „shipped defaults: grants off” zastąpiony testem domyślnych
+  modułu, bo przeczył decyzji użytkownika); natywne RED 3 → GREEN. Testy 455 → 458; Lua kt_vitals 90 → 95,
+  kt_grant 103 → 123.
+- `live_companion.sh` ma tryb `address` (gracz wirtualny pod `127.0.0.1`, nie admin, bez `/kt_link`):
+  `Dodano 3× Cuman shield – postać KtTester – potwierdzone (0 → 3)`; tryb `code` bez regresji (0 → 2,
+  „NIE potwierdzono” dla niezapisanego).
+- Gra nie działała (tylko `KcdMp_launcher.exe`): czysty build Release `build-reset/` + `test.sh` ze smoke —
+  check_layers OK, check_targets OK, 458/458, Lua OK, `check_distribution: OK`, `DLL SMOKE PASSED`.
+- Codex (zmiana): 0×P1, P2 README companiona przeczył dostarczanej konfiguracji → poprawione; P3 komentarz
+  testu na żywo → zawężony. Ponowny przegląd `19092ac`: „no P1/P2”, 2×P3 (PROJECT_STATE, wersja w README)
+  → poprawione.
+- **Kryterium sukcesu użytkownika niespełnione:** brak prawdziwego gracza (klient 0.53/protokół 138, serwer
+  128). Procedura: `MP_REAL_TEST_REPORT.md`, test 7. Raport rundy: `docs/RALPH_REPORT.md`.
+- Codex całej rundy (`17d7005..19092ac`): 0×P1, 2×P2 (wyszukiwarka bez powodu niedostępności; domyślny
+  tryb testu na żywo i stare procedury z `/kt_link`), 1×P3 — poprawione; ponowny przegląd: „no P1/P2”.
+  Po poprawkach czysty build + `test.sh` ze smoke i `live_companion.sh` (domyślnie `address`) zielone.
+  Spec: `status: blocked` (brak prawdziwego gracza).

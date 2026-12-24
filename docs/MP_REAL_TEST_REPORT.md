@@ -2,12 +2,13 @@
 
 Cel: serwer KCD:MP **0.52.0, protokół 128**. Nic z poniższych nie jest potwierdzone w grze.
 
-Build do testów: `build-ralph/` (commit `b0f53d7`), SHA256:
+Build do testów (2026-12-24): `build-reset/` (gałąź `ralph/kcd2trainer-v2`, commit raportu rundy), SHA256:
 ```
-KCD2Trainer-V2.exe: 2e281773eb91b5c9bdb28325da1846f0d77df556832aed2276c3d286b4e597ee
-KCD2Trainer-V2.dll: 2d0216e55af9207ac0371e5d74ed6ff65bcc440451ed573abfba44d48be5162b
-KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a3989175fd3e52926
+KCD2Trainer-V2.exe: b7bb965502a4e85038dfd35e389d2a6f4ca8dc1f1d735fbf150f67c7d1715a4d
+KCD2Trainer-V2.dll: 341aab539c20671f9fbc7140b5e33dc6eff7f2f369f271521ef331cd9b5095d1
+KCD2Trainer-V2-ItemGiver.exe: 5476b26b3bcd940ef1c63210567e0f099090c00d8c09628ee0dcb97c1f1a8250
 ```
+Companion: `kcdmp-companion/kt_vitals/` (kt_vitals 2.4.0, kt_grant 1.3.0) — sumy w `docs/RALPH_REPORT.md`.
 
 ## Warunek wstępny
 
@@ -68,6 +69,6 @@ Dziś **niespełnione** — brak klienta zgodnego z protokołem 128 (wyżej). Kr
 
 ```sh
 ./scripts/test.sh --build-dir <katalog>                                  # testy + smoke prawdziwej DLL
-./scripts/live_companion.sh <katalog> <SDK>/server/windows              # prawdziwy serwer, gracz wirtualny, /kt_link
-./scripts/live_companion.sh <katalog> <SDK>/server/windows address      # to samo po adresie IP, zwykły gracz (D14)
+./scripts/live_companion.sh <katalog> <SDK>/server/windows              # prawdziwy serwer, gracz wirtualny po adresie IP, zwykły gracz (D14)
+./scripts/live_companion.sh <katalog> <SDK>/server/windows code         # ścieżka zgodności starszych trenerów (/kt_link)
 ```

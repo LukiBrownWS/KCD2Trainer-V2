@@ -1,5 +1,10 @@
 # Test manualny — Stage 5: Item Grant („Add to inventory”) w KCD:MP
 
+> **Nieaktualne od 2026-12-24 (D14).** Nie kopiuj i nie wpisuj `/kt_link`: zwykły gracz dodaje przedmioty
+> przy powiązaniu po adresie IP (dostarczany `kt_settings.lua`, kt_grant 1.3.0). Kroki z `/kt_link`
+> poniżej dotyczą tylko starych wersji. Aktualna procedura: `docs/MP_REAL_TEST_REPORT.md`, „Procedura
+> testu 7”.
+
 Status: **procedura, jeszcze NIE uruchomiona z prawdziwym graczem.** Wymaga serwera KCD:MP, na którym
 operator zainstalował pakiet `kcdmp-companion-kt_vitals-2.0.0.zip` i włączył `kt_grant`.
 

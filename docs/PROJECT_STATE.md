@@ -291,8 +291,15 @@ się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie u�
 - `mp.session_info` (Tested): status serwera z udokumentowanego `http_status`. Klucze potwierdzone
   na prawdziwej odpowiedzi serwera.
 - `mp.own_character_info` (Tested): zdrowie i stamina z companiona serwerowego
-  `kcdmp-companion/kt_vitals`, wiązanego od 2.3.0 po adresie IP bez komendy na czacie (D14; nadania
-  przy takim powiązaniu odrzucane: `address_link_read_only`). Wcześniej kodem `/kt_link`. Potwierdzone na żywym serwerze: 403,
+  `kcdmp-companion/kt_vitals`, wiązanego po adresie IP bez komendy na czacie (D14; działa od 2.4.0 —
+  w 2.3.0 adres z NLua miał przyrostek hasha i nic nie pasowało). Wcześniej kodem `/kt_link`.
+- `mp.item_grant` (Tested, 2026-12-24, priorytet użytkownika): **zwykły gracz** (bez rangi admina, bez
+  `/kt_link`) dodaje przedmioty przez `kt_grant` 1.3.0 przy powiązaniu po adresie; dostarczany
+  `kt_settings.lua`: `enabled = true`, `who = "everyone"`, `allow_address_link = true`. Przy każdym
+  nadaniu: dokładnie jeden gracz z adresu, przypięcie do gracza i adresu, potwierdzenie z ekwipunku
+  serwera. Dowód: prawdziwy serwer 0.52.0 + gracz wirtualny (`live_companion.sh … address`): 0 → 3,
+  postać `KtTester`. **Kryterium sukcesu (prawdziwy gracz w grze) niespełnione:** brak klienta
+  zgodnego z protokołem 128; procedura w `MP_REAL_TEST_REPORT.md`, test 7. Potwierdzone na żywym serwerze: 403,
   404, 429, odporność na zerwane połączenia, hot reload oraz pełny przebieg e2e z pollerem trenera
   (`not_linked`). **Odpowiedź 200 z wartościami prawdziwego gracza NIE jest potwierdzona**, bo
   serwer 0.52 nie przyjmuje klienta 0.53.

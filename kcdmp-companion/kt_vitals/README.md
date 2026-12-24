@@ -162,7 +162,7 @@ wyniku nieznanym, braku lub wygaśnięciu linku i przy wyłączonym nadawaniu.
 ## Logowanie
 
 - **Log serwera:**
-  - start: `[kt_grant] 1.1.0: grants ON/OFF ...`, `[kt_vitals] listening on TCP ...`;
+  - start: `[kt_grant] 1.3.0: grants ON/OFF ...`, `[kt_vitals] listening on TCP ...`;
   - każde nadanie (`audit_log`): `[kt_grant] <postać> (pid N) <- 5x bsmt_jaspis <GUID> q=nil h=100 confirmed=true`;
   - błędy konfiguracji i błędy API (`GivePlayerItem raised: ...`).
 - Kody linków nie trafiają do logu serwera ani do logu trenera. Log trenera nie zawiera adresu

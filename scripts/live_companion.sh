@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Runs the native live tests against a real, private KcdMp.Server with the companion installed.
 # Usage: ./scripts/live_companion.sh <build dir> <KcdMp server folder (server/windows of the SDK)> [code|address]
-#   code (default): the virtual player types /kt_link (older trainers).
-#   address: NO chat command - the virtual player is linked by its IP address (127.0.0.1), is not an
+#   code: the virtual player types /kt_link (compatibility path of older trainers).
+#   address (default): NO chat command - the virtual player is linked by its IP address (127.0.0.1), is not an
 #   admin, and the shipped grant settings (enabled, who = "everyone", allow_address_link) apply.
 # The server folder is copied; the original is not touched. Nothing is registered with the master list.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$(cd "$1" && pwd)"
-MODE="${3:-code}"
+MODE="${3:-address}"
 RUN="$BUILD/live-server"
 PORT=7793 VPORT=27893
 rm -rf "$RUN"; mkdir -p "$RUN"

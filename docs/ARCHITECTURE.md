@@ -62,8 +62,10 @@ zamiast wyniku — nie blokuje to menu ani funkcji natywnych.
 
 **Przez companiona (`kt_vitals`/`kt_grant`, HTTP):** zdrowie/wytrzymałość i ekwipunek z serwera,
 dodawanie przedmiotów (`MultiplayerPoller`, `MultiplayerItemGrantService`). Bez komendy na czacie:
-companion (kt_vitals 2.3.0) wiąże losowy kod trenera z jedynym graczem o `GetPlayerIP` równym adresowi
-żądania; inaczej funkcja jest niedostępna z powodem (`contracts/companion_link`, D14).
+companion (kt_vitals 2.4.0) wiąże losowy kod trenera z jedynym graczem o `GetPlayerIP` równym adresowi
+żądania; inaczej funkcja jest niedostępna z powodem (`contracts/companion_link`, D14). Nadania przy takim
+powiązaniu dopuszcza `grant.allow_address_link` (dostarczany `kt_settings.lua`: włączone dla każdego
+gracza); `kt_grant` przy każdym nadaniu sprawdza, że adres ma dokładnie jednego gracza.
 
 **UI, które działa samo (bez Lua i companiona):** menu, wyszukiwarka, profile opcji i skróty, przeglądarka
 przedmiotów (katalog, szukanie, eksport), historia, folder logów, klawisz paniki, celownik.

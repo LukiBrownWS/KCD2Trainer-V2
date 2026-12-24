@@ -1,5 +1,9 @@
 # Test manualny — Stage 2B MP (KCD:MP): panel „Multiplayer (KCD:MP)” + poprawka attach
 
+> **Nieaktualne od 2026-12-24 (D14).** Trener nie prosi o `/kt_link` i go nie pokazuje: companion
+> (kt_vitals 2.4.0) wiąże go z postacią po adresie IP. Kroki z `/kt_link` poniżej dotyczą tylko starych
+> wersji. Aktualna procedura: `docs/MP_REAL_TEST_REPORT.md`, testy 6 i 7.
+
 Status: **procedura, jeszcze NIE uruchomiona w prawdziwym kliencie KCD:MP.** Do czasu testu
 użytkownika nic z tego nie jest „real-game verified”.
 
