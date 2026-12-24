@@ -737,3 +737,23 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   Serwer 0.52.0 (`live_companion.sh`): prawdziwy companion odmawia `no_player_at_address` (API
   `GetPlayers`/`GetPlayerIP` działa); nadanie przez link `/kt_link` gracza wirtualnego: `Dodano 2×` (0 → 2).
   **Powiązania po adresie z prawdziwym graczem nie sprawdzono.**
+
+## 2026-12-24 — Reset architektury, iteracja 4: katalog w A, target na warstwę, dostępność stron menu
+
+- Katalog przedmiotów: czyste typy (`item_xml`, `item_model`, `item_database`, `item_search`,
+  `item_details`, `item_templates`) → `src/catalog` (A); nowy `IItemCatalog` (`LoadedItems`, `RepoStatus`,
+  `IconAtlas`), który implementuje `ItemRepository` (C). Modele widoku przeglądarki → `src/render` (B).
+  Wyjątki warstw 9 → 0 (limit 0). Zachowanie bez zmian (`6fe2700`).
+- CMake: `kt_v2_portable` → `kt_core` (A), `kt_ui_model` (B), `kt_providers` (C), `kt_lua` (D), `kt_mp`
+  (E), `kt_app` (Z); `kt_v2_render` linkuje tylko A, B, ImGui i D3D12/DXGI. `scripts/check_targets.sh`
+  (w `test.sh`) czyta graf z `cmake --graphviz`; próba `kt_ui_model → kt_mp`: RED (rc=1), po cofnięciu GREEN.
+- `render/menu_model`: lista stron przeniesiona z `main_window.cpp`, `page_availability()` — każda strona
+  działa albo ma niepusty powód; okno rysuje go na górze strony (ESP: „…niedostępne… Celownik działa.”).
+  Testy `test_menu_model.cpp` (6) z atrapami dostawców, w tym milczące `kt_out` (wynik ≠ „zrobione”).
+  Testy pisane razem z kodem (bez stanu RED); zamiast tego mutacja: bez tekstu rezerwowego test pada 5×.
+- Testy 449 → 455. Gra nie działała: pełny `test.sh --build-dir build-reset` ze smoke — check_layers OK
+  (0 wyjątków), check_targets OK, 455/455, Lua OK, `check_distribution: OK`, `DLL SMOKE PASSED`.
+- Przegląd Codex, zmiana 1: 1×P2 „`winhttp`/`bcrypt` nie występują w grafie” — odrzucone na dowodzie
+  (wynik skryptu: `kt_mp -> bcrypt kt_core winhttp`; próba RED zgłosiła `kt_ui_model links winhttp`).
+  Zmiana 2: P2 baner ESP obejmował celownik → osobny tekst; P3 test nie przechodził przez milczące
+  `kt_out` → nowy test. Poprawki zmiany 2 nie przeszły drugiego przeglądu.

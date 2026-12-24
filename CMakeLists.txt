@@ -40,7 +40,8 @@ target_include_directories(kt_core PUBLIC src)
 # kt_v2_render below.
 add_library(kt_ui_model STATIC
   src/render/input_toggle.cpp src/render/mp_panel_model.cpp src/render/esp_view.cpp src/render/hotkeys.cpp
-  src/render/item_browser_model.cpp src/render/item_grant_form.cpp src/render/inventory_view.cpp)
+  src/render/item_browser_model.cpp src/render/item_grant_form.cpp src/render/inventory_view.cpp
+  src/render/menu_model.cpp)
 target_link_libraries(kt_ui_model PUBLIC kt_core)
 
 # C. Game Data Providers: native engine access (PE/AOB/RTTI/gEnv, tick hook) and the game's files.

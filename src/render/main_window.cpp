@@ -8,6 +8,7 @@
 
 #include "catalog/item_search.hpp"
 #include "render/item_browser_panel.hpp"
+#include "render/menu_model.hpp"
 #include "render/mp_panel.hpp"
 #include "render/mp_panel_model.hpp"
 #include "render/overlay.hpp"
@@ -27,63 +28,6 @@ const char* status_label(FeatureStatus s) {
         case FeatureStatus::NotImplemented: return "niezaimplementowana";
     }
     return "?";
-}
-struct Page {
-    const char* id;
-    const char* group;
-    const char* label;
-    const char* subtitle;
-    std::vector<std::string> ids;  // for the counter, the search and Reset
-    bool columns;                  // rows and cards; false = the page draws itself over the whole area
-};
-
-const std::vector<Page>& pages() {
-    static const std::vector<Page> k = [] {
-        const auto options = [](std::initializer_list<const char*> prefixes) {
-            std::vector<std::string> out;
-            for (const OptionDef& d : option_defs())
-                for (const char* p : prefixes)
-                    if (std::string_view(d.id).substr(0, std::string_view(p).size()) == p) out.push_back(d.id);
-            return out;
-        };
-        const auto toggles = [](std::initializer_list<PlayerToggle> list) {
-            std::vector<std::string> out;
-            for (const PlayerToggle t : list) out.push_back(player_toggle_id(t));
-            return out;
-        };
-        const auto with = [](std::vector<std::string> a, std::initializer_list<ActionKind> list, std::vector<std::string> b = {}) {
-            for (const ActionKind k : list) a.push_back(action_id(k));
-            a.insert(a.end(), b.begin(), b.end());
-            return a;
-        };
-        using T = PlayerToggle;
-        using A = ActionKind;
-        return std::vector<Page>{
-            {"favourites", "", "Ulubione", "Prawy przycisk myszy na funkcji dodaje ją tutaj", {}, true},
-            {"esp", "WIZUALNE", "ESP", "Postacie, zwierzęta, łupy i celownik na ekranie", options({"esp.", "cross.", "loot."}), true},
-            {"damage", "WALKA", "Obrażenia", "Zadawane i otrzymywane",
-             toggles({T::IgnoreHits, T::DamageTaken, T::NoFallDamage, T::DamageDealt, T::OneHitKills}), true},
-            {"survival", "GRACZ", "Przetrwanie", "Zdrowie, potrzeby, dolegliwości i zioła",
-             with(toggles({T::GodMode, T::InfiniteStamina, T::NoExhaustion, T::NoHunger, T::NoAlcoholism, T::NeedsRate, T::ImmuneAilments}),
-                  {A::Heal, A::RestoreNeeds, A::Wash, A::RepairAll, A::StopBleeding, A::HealInjuries, A::CurePoison, A::SoberUp,
-                   A::CureAlcoholism, A::RemoveOvereating, A::CurePlague, A::CureAll},
-                  options({"herbs."})), true},
-            {"progress", "GRACZ", "Postęp", "Atrybuty, umiejętności i doświadczenie", toggles({T::SkillXp, T::AbilitiesUnlocked}), true},
-            {"items", "GRACZ", "Przedmioty", "Katalog przedmiotów i dodawanie do ekwipunku", {}, false},
-            {"crafting", "ŚWIAT", "Rzemiosło", "Kowalstwo i ostrzenie", toggles({T::EasySmithing, T::SafeSharpening, T::SharpeningSpeed}), true},
-            {"world", "ŚWIAT", "Świat", "Teleportacja, czas, pogoda i mapa",
-             with(toggles({T::FastTravel}), {A::TeleportMarker, A::RevealMap, A::SaveGame}), false},
-            {"multiplayer", "SYSTEM", "Multiplayer", "Sesja KCD:MP i companion serwera", {}, false},
-            {"settings", "SYSTEM", "Ustawienia", "Klawisze, wygląd i profil", options({"ui."}), true},
-            {"status", "SYSTEM", "Status", "Stan trainera i lista funkcji", {}, false},
-        };
-    }();
-    return k;
-}
-const Page& find_page(const std::string& id) {
-    for (const Page& p : pages())
-        if (id == p.id) return p;
-    return pages()[1];
 }
 bool is_colour(const std::string& id) {
     const OptionDef* d = find_option(id);
@@ -329,7 +273,20 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
     ImGui::Spacing();
 
     const std::string id = p.id;
+    MenuInputs in;
+    in.multiplayer = s.multiplayer != nullptr;
+    in.actions = s.actions ? &c.view : nullptr;
+    in.esp_provider = s.esp != nullptr;
+    if (s.esp) in.esp_reason = s.esp->unavailable_reason();
+    in.items = s.items != nullptr;
+    if (s.items) in.catalog = s.items->repo_status();
+    const PageAvailability avail = page_availability(id, in);
     ImGui::BeginChild(p.id);  // each page scrolls on its own
+    // The page still opens: what does not need the missing provider (the crosshair, settings) stays usable.
+    // The item browser shows its catalogue's state itself.
+    if (!avail.available && id == "esp")  // the crosshair is drawn locally and needs no provider
+        coloured_text(kOrange, "ESP i znaczniki łupów niedostępne: " + avail.reason + ". Celownik działa.");
+    else if (!avail.available && id != "items") coloured_text(kOrange, "Niedostępne: " + avail.reason);
     if (id == "items") {
         if (!s.items) ImGui::TextUnformatted("Uruchamianie…");
         else if (!s.multiplayer) s.items->draw(s.settings, s.history, s.icon_texture);
@@ -349,7 +306,7 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
     } else if (id == "esp") {
         draw_esp_page(s, c);
     } else {
-        draw_actions_header(c.view);
+        if (avail.available && c.view.waiting) coloured_text(kOrange, "Czekam na postać – wczytaj zapis.");
         if (!player_.error.empty()) coloured_text(kOrange, player_.error);
         if (id == "world") draw_world_tab(c, s.settings, world_);
         else if (id == "survival") draw_survival(s, c);
@@ -412,9 +369,9 @@ void MainWindow::draw_favourites(RowContext& c) {
 }
 
 void MainWindow::draw_esp_page(const UiServices& s, RowContext& c) {
-    if (!s.esp) coloured_text(kOrange, "ESP niedostępne: brak dostawcy danych o świecie gry");
-    else if (!s.esp->unavailable_reason().empty()) coloured_text(kOrange, "ESP niedostępne: " + s.esp->unavailable_reason());
-    else if (!esp_status_.empty()) ImGui::TextWrapped("%s", esp_status_.c_str());
+    // Unavailable: draw_page() has already said why (page_availability), above this.
+    if (s.esp && s.esp->unavailable_reason().empty() && !s.multiplayer && !esp_status_.empty())
+        ImGui::TextWrapped("%s", esp_status_.c_str());
     if (!begin_columns("columns")) return;
     next_column();
     card(c, "ESP postaci", {"esp.enabled", "esp.max_distance", "esp.hidden", "esp.relations", "esp.enemy.colour", "esp.wall_check"});

@@ -9,17 +9,22 @@ jeszcze nie pasuje do warstw. Aktualizuj go razem z kodem.
 Przynależność pliku do warstwy wyznacza `scripts/check_layers.sh` (uruchamiany przez `scripts/test.sh`).
 Każdy `#include "..."` może wskazywać tylko tę samą warstwę albo dozwoloną niższą:
 
-| Warstwa | Katalogi / pliki | Może zależeć od |
-|---|---|---|
-| **A. Native Core** | `src/core` (log, ścieżki, JSON, kv), `src/config` (ustawienia, opcje, historia), `src/features` (rejestr), `src/contracts` (interfejsy i typy danych dla UI) | A |
-| **B. Native UI** | `src/render` (menu, panele, overlay, host renderera D3D12/wejście), modele widoku przeglądarki przedmiotów (`items/item_browser_model`, `item_grant_form`, `inventory_view`) | A, B |
-| **C. Game Data Providers** | `src/engine` (PE/AOB/RTTI/`gEnv`, hook ticka), `src/pak`, katalog przedmiotów z plików gry (`src/items` poza modelami widoku) | A, C |
-| **D. Lua Integration** | `engine/script_channel.hpp`, `game_engine`, `player_state*`, `player_features`, `buffs`, `sp_*`, `esp_scan` | A, C, D |
-| **E. Multiplayer Integration** | `src/net` (WinHTTP), `src/data` (sesja KCD:MP, `http_status`, companion, nadania) | A, E |
-| **Z. Składanie** | `src/dll` (`trainer_entry.cpp`), `src/loader`, `src/injector`, `src/tools` | wszystko |
+| Warstwa | Katalogi / pliki | Target CMake | Może zależeć od |
+|---|---|---|---|
+| **A. Native Core** | `src/core` (log, ścieżki, JSON, kv), `src/config` (ustawienia, opcje, historia), `src/features` (rejestr), `src/contracts` (interfejsy i typy danych dla UI), `src/catalog` (czyste typy katalogu przedmiotów i `IItemCatalog`) | `kt_core` | A |
+| **B. Native UI** | `src/render`: modele widoku bez ImGui (`mp_panel_model`, `esp_view`, `hotkeys`, `input_toggle`, `item_browser_model`, `item_grant_form`, `inventory_view`) oraz menu, panele, overlay, host renderera D3D12/wejście | `kt_ui_model`, `kt_v2_render` | A, B |
+| **C. Game Data Providers** | `src/engine` (PE/AOB/RTTI/`gEnv`, hook ticka), `src/pak`, `src/items` (katalog z plików gry: `ItemRepository` implementuje `IItemCatalog`, ikony, źródła) | `kt_providers` | A, C |
+| **D. Lua Integration** | `engine/script_channel.hpp`, `game_engine`, `player_state*`, `player_features`, `buffs`, `sp_*`, `esp_scan` | `kt_lua` | A, C, D |
+| **E. Multiplayer Integration** | `src/net` (WinHTTP), `src/data` (sesja KCD:MP, `http_status`, companion, nadania) | `kt_mp` | A, E |
+| **Z. Składanie** | `src/dll` (`trainer_entry.cpp`), `src/loader`, `src/injector`, `src/tools` | `kt_app`, DLL, EXE | wszystko |
 
-Znane naruszenia, które jeszcze trzeba usunąć, są w `scripts/layer_exceptions.txt`. Lista może tylko
-maleć: nowe naruszenie i nieaktualny wpis oba kończą test błędem.
+Dwa sprawdzenia w `scripts/test.sh`:
+- `scripts/check_layers.sh` — `#include` tylko w dół. Lista wyjątków `scripts/layer_exceptions.txt` jest
+  **pusta** (od iteracji 4) i limit wynosi 0.
+- `scripts/check_targets.sh <build>` — graf targetów z CMake (`--graphviz`): `kt_core` nie linkuje niczego,
+  `kt_ui_model` tylko `kt_core`, `kt_v2_render` tylko `kt_ui_model`, `kt_core`, ImGui i biblioteki systemowe
+  D3D12/DXGI; żaden z nich nie sięga `kt_providers`, `kt_lua`, `kt_mp`, `winhttp`. Naruszenie (sprawdzone:
+  `kt_ui_model → kt_mp`) kończy test błędem.
 
 ### Kontrakty (`src/contracts`, warstwa A)
 
@@ -88,15 +93,24 @@ Usunięte w iteracji 3 (2026-12-23):
   `contracts/companion_link` (A) dla `mp_poller`, `mp_item_grant` i opisów nadań. UI nie pokazuje kodu ani
   komendy (`LinkCode`, `draw_link_command`, `needs_link` usunięte).
 
+Usunięte w iteracji 4 (2026-12-24):
+- UI używało katalogu przedmiotów z warstwy C wprost → czyste typy (`item_xml`, `item_model`,
+  `item_database`, `item_search`, `item_details`, `item_templates`) w `src/catalog` (A) i interfejs
+  `IItemCatalog` (`catalog/item_catalog.hpp`: `LoadedItems`, `RepoStatus`, `IconAtlas`); `ItemRepository`
+  (C) go implementuje; modele widoku przeglądarki przeniesione do `src/render` (B). 9 wyjątków → 0.
+- Jeden target `kt_v2_portable` → `kt_core`, `kt_ui_model`, `kt_providers`, `kt_lua`, `kt_mp`, `kt_app`;
+  `kt_v2_render` linkuje tylko A i B. `kt_v2_portable` zostaje jako zbiorczy target `INTERFACE` dla testów
+  i narzędzi.
+- Lista stron menu i ich dostępność → `render/menu_model` (B, bez ImGui): `page_availability()` zwraca
+  dla każdej strony „działa” albo niepusty powód (brak serwisu akcji, Lua nie odpowiada, brak dostawcy
+  ESP, sesja KCD:MP — ESP wyłączone, katalog nie wczytany). Okno rysuje powód na górze strony; strona
+  się otwiera, a to, co dostawcy nie potrzebuje (celownik, ustawienia), działa. Test
+  `test_menu_model.cpp` z atrapami: milczący `IScriptChannel` pod prawdziwym `SinglePlayerGameActions`,
+  brak companiona i sesji MP, brak dostawcy ESP, nieudany katalog; milczące `kt_out` nie daje „zrobione”.
+  Smoke (`dll_smoke.sh`, host bez gry, bez Lua i companiona) dalej dochodzi do `Active`.
+
 Pozostaje (kolejne iteracje):
-1. **Katalog przedmiotów (C) używany wprost przez UI** (`item_repository`, `item_database`,
-   `item_search`, `item_details`, `item_icons`) — interfejs katalogu w `contracts/` albo czyste typy
-   katalogu w A (9 wyjątków w `scripts/layer_exceptions.txt`).
-2. **Jeden target CMake** `kt_v2_portable` dla A, C, D, E i części B → osobne biblioteki na warstwę
-   (linkowanie tylko w dół).
 3. **`GameEngine`** łączy natywny attach (C) z kanałem Lua (D) — rozdzielić, żeby natywny dostawca ESP
    (kamera i lista encji z silnika) nie zależał od Lua.
 4. **`trainer_entry.cpp`** składa wszystko z globali; MP i Lua są włączane warunkami rozsianymi po
    `InitializeTrainer()` — wydzielić składanie dostawców, żeby brak Lua/companiona był jawnym stanem.
-5. **Test „bez companiona i bez Lua menu otwiera się, każda niedostępna funkcja ma powód”** z atrapą
-   dostawców — jeszcze nie istnieje.
