@@ -1,160 +1,136 @@
 ---
-status: blocked
+status: active
 ---
 
-# KCD2Trainer-V2 — przebudowa architektury na natywny trainer kliencki
+# KCD2Trainer-V2 — migracja do KCD:MP 0.54.0 (protocol 138)
 
-Stan docelowy, nie plan kroków. Kierunek zatwierdzony przez użytkownika 2026-12-23 („ARCHITECTURE RESET”) i
-zastępuje poprzednią specyfikację (historia w Git). Dokumenty i UI po polsku, kod i komentarze po angielsku.
+Zmiana kierunku zatwierdzona przez użytkownika 2026-12-24, zastępuje poprzednią rundę (status `blocked` w
+historii Git, commit `dd1fb00`). Nie kontynuuj prac ukierunkowanych na 0.52.0/128. Dokumenty i UI po polsku, kod
+i komentarze po angielsku.
 
-Runda ma **najwyżej 5 iteracji** (`scripts/ralph-limited.sh`). Porządkuj i poprawiaj w repozytorium; sam plan nie
-jest wynikiem. W 5. iteracji: pełna weryfikacja, raport, `status: closed` (albo `blocked` z listą w „Open
-Questions”). Kończ iterację przez `kill $PPID` po commicie. Iteracja działa w trybie `claude -p`: buildy, testy i
-przeglądy Codex uruchamiaj na pierwszym planie (koniec sesji ubija zadania w tle).
+Runda ma **najwyżej 5 iteracji** (`scripts/ralph-limited.sh`). Każda iteracja kończy się rzeczywistą zmianą w
+kodzie, kompilacją, testami, poprawą znalezionych błędów i krótkim raportem — nie samą analizą. Jeśli napotkasz
+przeszkodę (brakujący element SDK), zbadaj alternatywy i pracuj dalej nad pozostałymi modułami; nie zatrzymuj
+całej migracji z jej powodu. Kończ iterację przez `kill $PPID` po commicie (tryb `claude -p`: gdy to się nie uda,
+iteracja i tak kończy się razem z sesją — nie szukaj innego procesu do zabicia).
 
-## PRIORYTET UŻYTKOWNIKA (2026-12-24): URUCHOMIĆ NADAWANIE PRZEDMIOTÓW W KCD:MP
+## Zadanie (polecenie użytkownika)
 
-Ma pierwszeństwo przed pozostałymi pracami i przed wcześniejszymi zapisami, z którymi jest sprzeczny. Treść od
-użytkownika:
+Przeprowadź rzeczywistą migrację KCD2Trainer-V2 do współpracy z KCD:MP 0.54.0 — implementacja, nie kolejny
+dokument z planem. Docelowe środowisko: KCD:MP Client/Launcher 0.54.0, KCD:MP Dedicated Server 0.54.0, protocol
+138. Nie aktualizuj do wersji pośredniej.
 
-> Doprowadź do działającego dodawania przedmiotów w multiplayerze.
->
-> 1. `grant.enabled = true` w dostarczanej konfiguracji `kt_settings.lua`.
-> 2. Zmień ograniczenie `who = "admins"` tak, aby zwykli gracze również mogli dodawać przedmioty.
-> 3. Wykorzystaj automatyczne powiązanie Trainer–Companion–Player bez `/kt_link`.
-> 4. Nie wymagaj uprawnień administratora.
-> 5. Sprawdź cały przepływ: Trainer → Companion → właściwa postać → nadanie przedmiotu → potwierdzenie wyniku.
-> 6. Zachowaj walidację żądań i kontrolę poprawności identyfikacji postaci. Nie przypisuj operacji do gracza
->    wyłącznie na podstawie niejednoznacznego IP.
-> 7. Dodaj lub popraw testy i dokumentację.
-> 8. Nie kończ na zmianie konfiguracji. Zaimplementuj funkcję w kodzie i zweryfikuj jej działanie.
->
-> Pracuj w aktualnej architekturze V2. Nie cofaj istniejących zmian. Jeśli napotkasz ograniczenie SDK, znajdź
-> najlepsze dostępne rozwiązanie i udokumentuj konkretną przeszkodę.
->
-> **Kryterium sukcesu:** zwykły gracz może dodać przedmiot w lokalnej sesji KCD:MP, a przedmiot trafia do jego
-> właściwej postaci. Nie raportuj sukcesu bez dowodu z testu.
+**Najpierw zabezpiecz stan:** `git status`, HEAD, historia commitów; zachowaj istniejące zmiany; bez
+`git reset --hard`, `git clean` ani innej operacji destrukcyjnej; osobna gałąź migracyjna od aktualnego stanu,
+jeśli to uzasadnione (zapisz decyzję w `DECISIONS.md`); zachowaj dotychczasową implementację jako punkt
+odniesienia; nie usuwaj działających modułów tylko dlatego, że wymagają dostosowania.
 
-Uwaga od asystenta: gracz wirtualny (`scripts/live_companion.sh`) dowodzi tylko przepływu po stronie serwera.
-Kryterium sukcesu wymaga prawdziwego gracza z klientem zgodnym z protokołem 128; bez niego zapisz je jako
-niespełnione i ustaw `status: blocked` z dokładną procedurą testu dla użytkownika.
+**Audyt kompatybilności 0.54.0**, samodzielnie, z oficjalnych materiałów: zmiany protokołu sieciowego, SDK
+serwera, API Lua, API C/C++, komunikacji klient–serwer, struktury gamemode, obsługi ekwipunku i przedmiotów,
+identyfikacji postaci i sesji gracza, integracji Companion, wymagań uruchamiania/ładowania modułów. Nie zakładaj,
+że API z 0.52.0 działa identycznie. Materiały 0.54.0 prawdopodobnie trzeba znaleźć online (`docs.kcd-mp.com`,
+wydania projektu) — zanotuj źródło i datę każdego dokumentu w `DECISIONS.md`. Nie wymyślaj nieistniejących
+funkcji ani interfejsów.
 
-## Desired State
+**Migracja kodu — wykonuj zmiany**, zachowując podział na warstwy A–E, kontrakty i granice zależności z
+poprzedniej rundy (`scripts/check_layers.sh`, `check_targets.sh`); żadnych obejść architektury tylko po to, żeby
+szybciej skompilować:
+- *Native Trainer:* loader, EXE, DLL, moduły komunikacji, wykrywanie procesu i klienta, UI, moduły funkcjonalne,
+  obsługa błędów/statusów.
+- *Companion:* komunikacja TCP, identyfikacja gracza, powiązanie sesji, obsługa żądań, walidacja danych, obsługa
+  odpowiedzi serwera.
+- *Multiplayer Game Mode:* integracja z 0.54.0, obsługa ekwipunku, nadawanie przedmiotów, synchronizacja danych,
+  obsługa zdarzeń gracza, obsługa błędów i logowania.
 
-V2 to **natywny trainer kliencki w procesie gry** z własnym menu, w którym są wszystkie jego funkcje. Jego
-architektura odpowiada architekturze BSP (punkt odniesienia) i wymaganiom poniżej — nie odwrotnie.
+**Funkcjonalność:** trainer ma działać z KCD:MP 0.54.0, komunikując się z własnym Companion na **własnym,
+lokalnym serwerze autorytatywnym** przez jego udokumentowane API — kontynuacja D9/D14 z poprzedniej rundy,
+przeniesiona na 138. Nadawanie przedmiotów ma obsługiwać zwykłych graczy bez obowiązkowego wymogu administratora,
+gdy funkcja jest tak skonfigurowana. Zachowaj walidację żądań i kontrolę jednoznaczności identyfikacji postaci
+(nie przypisuj operacji do gracza wyłącznie na podstawie niejednoznacznego adresu). Nie usuwaj funkcji trainera
+bez uzasadnienia technicznego. Gdy coś nie jest możliwe przez udokumentowane, autoryzowane API: wskaż konkretną
+przyczynę w `FEATURE_MATRIX.md`/`KNOWN_ISSUES.md` i zaimplementuj najlepszy dostępny interfejs, zamiast milczącego
+pominięcia.
 
-### Warstwy (zależności tylko w dół, wymuszone podziałem na targety CMake)
+**Testy** po każdej istotnej zmianie: kompilacja, testy natywne, testy Lua, granice architektury, zgodność
+kontraktów, logi błędów, integracja Companion–Game Mode. Zachowaj testy poprzedniej wersji jako regresję i dodaj
+testy specyficzne dla 0.54.0. Nie deklaruj testu z prawdziwym klientem jako zaliczonego bez przeprowadzenia go.
+Użytkownikowi zależy na testach przez `KcdMp_launcher.exe` — przygotuj dla nich dokładną, odtwarzalną procedurę
+(pliki serwera, ustawienia, co sprawdzić w logu i w grze), nawet jeśli sama pętla nie klika w launcherze.
 
-- **A. Native Core** — logika aplikacji, rejestr funkcji, konfiguracja, stan. Bez Lua, sieci i ImGui.
-- **B. Native UI** — menu, katalogi, konfiguracja, prezentacja. Zależy od interfejsów A, nie od dostawców.
-- **C. Game Data Providers** — dane gry z jednoznacznym statusem dostępności (dostępne / niedostępne + powód).
-  Natywne (pamięć gry, pliki gry) tam, gdzie sygnatury są zweryfikowane na `WHGame.dll`.
-- **D. Lua Integration** — opcjonalny dostawca. Jej brak, błąd albo milczące `kt_out` nie blokuje startu, menu ani
-  funkcji, które jej nie potrzebują.
-- **E. Multiplayer Integration** — wyłącznie udokumentowane i autoryzowane interfejsy. Companion opcjonalny:
-  trainer bez niego startuje i pokazuje wszystko, co od niego nie zależy, bez błędów i wezwań.
+**Końcowy rezultat:** zaktualizowany kod V2, kompatybilny Companion, kompatybilny Game Mode, build Release,
+testy i raport wyników, lista funkcji działających / niedziałających / wymagających testu z prawdziwym
+klientem, dokumentacja zmian, gotowy pakiet testowy dla 0.54.0. Każda istotna zmiana możliwa do prześledzenia w
+Git.
 
-### Wymagania użytkownika
+## Granica zakresu (decyzja asystenta, nie do ponownego rozstrzygania w pętli)
 
-- Żaden krok nie wymaga `/kt_link`, `/give`, komend na czacie ani schowka. Jeśli coś z companionem da się powiązać
-  bez udziału gracza (np. adres żądania HTTP porównany z `GetPlayerIP(pid)`, odmowa przy niejednoznaczności),
-  zbadaj to i wdroż tylko, gdy nie pozwala przejąć cudzej postaci. Jeśli się nie da, funkcja jest po prostu
-  niedostępna z powodem w menu.
-- Operacja niepotwierdzona nigdy nie jest pokazana jako sukces; brak danych nie jest pokazany jako zero.
-- **ESP / wallhack** działa w Single Player: rysuje przez ściany to, co dostawca danych naprawdę zwraca, ma
-  widoczny licznik obiektów i powód, gdy nic nie ma. Stan docelowy to natywny dostawca (kamera i lista encji z
-  silnika); dopóki sygnatury nie są zweryfikowane, dostawca Lua zostaje jako opcjonalny. Obliczenia rzutowania
-  mają testy.
-- Funkcje podzielone wg rzeczywistych możliwości: `docs/FEATURE_MATRIX.md` i rejestr mówią to samo.
+Migracja używa wyłącznie udokumentowanych, autoryzowanych interfejsów KCD:MP i działa tylko na serwerze, który
+użytkownik sam obsługuje (lokalna kopia SDK, `[master] url = ""`, nasłuch `127.0.0.1`). Nie omijaj zabezpieczeń
+klienta gry ani autoryzacji serwerów, których użytkownik nie jest operatorem — ani w tej rundzie, ani jako
+rozwiązanie na brak dostępu do jakiegoś API. Gdy funkcja wymagałaby takiego obejścia: status w macierzy to
+„niedostępna z udokumentowanego powodu”, nie próba obejścia.
 
-## Zakres i ograniczenia
+## Zakres i ograniczenia (z poprzedniej rundy, nadal obowiązują)
 
-- **W sesji KCD:MP nie ma ESP ani innych funkcji dających przewagę nad graczami**, nie omijamy zabezpieczeń
-  klienta, autorytetu serwera ani anty-cheatu, nie uruchamiamy tam skryptów klienta (D7, D9). Menu pokazuje to jako
-  niedostępne z powodem. To decyzja asystenta o tym, czego nie robi; nie zmieniaj jej w pętli.
-- **BSP**: źródło pomysłów na architekturę i zachowanie (`~/Desktop/KCD2MULTIPLAYER/BSP_KCD2/bspkcd2.dll`,
-  `~/Documents/BSP/KCD2/` — `log.txt`, `lang/`, `settings.json`, `default.json`; zrzuty i D12/D13 w
-  `docs/DECISIONS.md`). Analiza statyczna, bez uruchamiania i bez modyfikacji. **Nie kopiuj kodu ani zasobów BSP**;
-  sygnatura może posłużyć jako trop, który weryfikujesz samodzielnie na `WHGame.dll`.
-- Serwer KCD:MP 0.52.0 / protokół 128: nie aktualizuj. `../KCD2Trainer-SP` tylko do odczytu.
-- Git: gałąź `ralph/kcd2trainer-v2`, małe commity, każdy buduje się i przechodzi testy. Bez `reset`, `clean`,
-  destrukcyjnego `checkout`, bez push i zmian `main`. `build-verify.log` zostaw. `build-ralph/` z poprzedniej rundy
-  zostaw; nowy build idzie do `build-reset/`.
-- Nie usuwaj działającej funkcji bez zastąpienia i nie gub testów: liczba testów spada tylko wraz z usuniętym
-  kodem, z wpisem w `WORKLOG.md`.
-- **Użytkownik może w tej chwili grać.** Jeśli działa `KingdomCome.exe`: nie wstrzykuj niczego, nie zamykaj
-  procesów, ustaw `KT_NO_SMOKE=1` (smoke otwiera okna) i zapisz, że smoke został pominięty; uruchom go, gdy gra
-  nie działa. Zabijaj tylko procesy, które sam uruchomiłeś.
+- `../KCD2Trainer-SP` tylko do odczytu, bez modyfikacji.
+- Git: praca na `ralph/kcd2trainer-v2` (albo nowej gałęzi migracyjnej od niej), małe commity, każdy buduje się i
+  przechodzi testy, bez `reset`, `clean`, destrukcyjnego `checkout`, bez push, bez zmian `main`.
+- **Jeśli działa `KingdomCome.exe` lub `KcdMp_launcher.exe`:** nie wstrzykuj niczego do nich, nie zamykaj
+  procesów użytkownika; używaj `--no-smoke` przy `test.sh` i zapisz, że smoke został pominięty. Zabijaj tylko
+  procesy, które sam uruchomiłeś (np. własny testowy `KcdMp.Server.exe`).
+- Nie usuwaj testów bez zastąpienia; liczba testów spada tylko wraz z usuniętym kodem, z wpisem w `WORKLOG.md`.
 
 ## Context
 
-- Zasady: `CLAUDE.md`. Stan: `docs/PROJECT_STATE.md`, `KNOWN_ISSUES.md` (nieudane podejścia!), `WORKLOG.md`,
-  `DECISIONS.md`, `FEATURE_MATRIX.md`, `MP_REAL_TEST_REPORT.md`, `V1_V2_COMPARISON.md`.
-- Punkt startu do sprawdzenia: `src/dll/trainer_entry.cpp` składa wszystko ręcznie z globali; `CMakeLists.txt` ma
-  `kt_v2_portable` wspólny dla silnika, sieci, danych i części UI. Zależności od Lua:
-  `grep -rl "IScriptChannel\|exec_lua" src`; od `kt_out`: `grep -rn "kt_out\|write_out" src`; od companiona:
-  `src/data/`, `kcdmp-companion/`.
-- Na początku powstaje `docs/ARCHITECTURE.md`: co natywne, co przez Lua, co przez `kt_out`, co przez companiona, co
-  z UI działa samo, co zbędne / zduplikowane / źle rozdzielone — i od razu zaczyna się porządkowanie.
-- KCD:MP SDK: `C:/Users/lukib/Downloads/kcdmp-sdk/` (tylko czytaj i kopiuj).
+- Stan po poprzedniej rundzie: warstwy A–E, `docs/ARCHITECTURE.md`, `docs/FEATURE_MATRIX.md`,
+  `docs/RALPH_REPORT.md` (commit `dd1fb00`), companion `kt_vitals` 2.4.0 / `kt_grant` 1.3.0 w
+  `kcdmp-companion/kt_vitals/`, build poprzedniej rundy w `build-reset/` (zostaw; nowy build do `build-054/`).
+- Zasady: `CLAUDE.md`. Historia: `docs/PROJECT_STATE.md`, `KNOWN_ISSUES.md`, `WORKLOG.md`, `DECISIONS.md`,
+  `V1_V2_COMPARISON.md`, `MP_REAL_TEST_REPORT.md`.
+- Materiały 0.52.x lokalnie: `C:/Users/lukib/Downloads/kcdmp-sdk/` (`KcdMp.d.lua`, `KcdMp-client.d.lua`,
+  `llms-small.txt`, `server/windows/`), `~/Downloads/KcdMp-0.51.0-win-x64*`, `KcdMp-0.52.1-win-x64*`. Materiały
+  0.54.0 nie są jeszcze pobrane — szukaj ich online (`docs.kcd-mp.com`, wydania projektu) i zapisz źródło/datę w
+  `DECISIONS.md`.
+- Zainstalowany klient: `C:\Users\lukib\Desktop\KCD2MULTIPLAYER\`. Sprawdź jego wersję i `protocol` w
+  `%LOCALAPPDATA%\KcdMp\client.log` na początku pracy; jeśli to już 0.54.0/protocol 138, test przez
+  `KcdMp_launcher.exe` wobec własnego lokalnego serwera ma pierwszeństwo nad testem z graczem wirtualnym.
 
 ## Skills
 
 `/project-continuity`, `/kcd2trainer-architecture`, `/superpowers:test-driven-development`,
 `/superpowers:systematic-debugging`, `/testing-and-release`, `/v1-reference-porting`, `/cheat-engineering`,
-`/input-capture-debugging` gdy dotyczy. `/superpowers:brainstorming` pomiń — kierunek jest ustalony.
+`/input-capture-debugging` gdy dotyczy.
 
-Codex (niezależny przegląd każdej zmiany kodu, tylko odczyt; nie edytuj plików, które czyta):
-`codex exec -s read-only -o <plik> "<zadanie>" < /dev/null` — bez `< /dev/null` zawisa. Limit czasu 20 minut; brak
-odpowiedzi odnotuj i oznacz zmianę jako nieprzejrzaną.
+Codex (niezależny przegląd, tylko odczyt): `codex exec -s read-only -o <plik> "<zadanie>" < /dev/null` — bez
+`< /dev/null` zawisa. Limit czasu 20 minut; brak odpowiedzi odnotuj, oznacz zmianę jako nieprzejrzaną, pracuj
+dalej.
 
 ## Evidence
 
 ```sh
 export PATH=/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH:/c/Users/lukib/AppData/Local/Programs/Lua/bin
-./scripts/test.sh --build-dir <katalog> [--no-smoke]  # warstwy, testy, Lua, check_distribution, smoke DLL
-# KT_NO_SMOKE=1 nie zawsze dociera do test.sh — przy działającej grze używaj --no-smoke
-./scripts/live_companion.sh <katalog> /c/Users/lukib/Downloads/kcdmp-sdk/server/windows
-git status --short; git log --oneline main..HEAD
+./scripts/test.sh --build-dir build-054 [--no-smoke]
+./scripts/live_companion.sh build-054 <kopia serwera 0.54.0> address
+git status --short; git log --oneline ralph/kcd2trainer-v2..HEAD   # jeśli gałąź migracyjna osobna
 ```
 
-Git for Windows, nie `git` z MSYS2 (ten pokazuje fałszywe zmiany). Atrapa (`dll_smoke.sh`) i gracz wirtualny to
-nie jest test w grze.
+Git for Windows, nie `git` z MSYS2 (fałszywe zmiany). Gracz wirtualny i atrapa D3D12 to nie jest test w grze.
 
 ## Kryteria ukończenia
 
-- [ ] Warstwy A–E w kodzie i targetach CMake; A i B budują się bez nagłówków Lua, sieci i companiona (dowód:
-      lista linkowania i `grep`).
-- [ ] Bez companiona i bez działającego Lua menu otwiera się, a każda niedostępna funkcja ma powód (test
-      automatyczny z atrapą dostawców i smoke).
-- [ ] `/kt_link` nie jest wymagany w żadnej ścieżce ani tekście UI jako krok konieczny.
-- [ ] ESP w SP: opisane wyżej, z testami; w MP niedostępne z powodem.
-- [ ] `docs/ARCHITECTURE.md` i `FEATURE_MATRIX.md` zgodne z kodem i rejestrem.
-- [ ] Czysty build Release i pełna regresja do `build-reset/`; `check_distribution: OK`.
-- [ ] Przegląd Codex całości rundy: 0 otwartych P1/P2.
-- [ ] Raport `docs/RALPH_REPORT.md`: commity, problemy, co wymaga testu w grze, ścieżki i SHA256 plików.
-
-## Decyzja użytkownika (2026-12-24): nadawanie przy powiązaniu po adresie IP — WŁĄCZONE
-
-Odpowiedź na pytanie z iteracji 3: „Włącz”. Operator ma mieć opcję w `kt_settings.lua`, która pozwala
-`kt_grant` nadawać przedmioty przy powiązaniu po adresie; w dostarczanym `kt_settings.lua` jest włączona, a brak
-klucza w konfiguracji oznacza wyłączoną. Użytkownik zna skutek: ktoś z tego samego publicznego adresu może w
-pewnych warunkach nadać przedmioty cudzej postaci. Pozostałe zabezpieczenia (jeden gracz na adres, przypięcie
-do gracza i adresu, polityka `kt_grant`, potwierdzenie z ekwipunku serwera) zostają. TDD, przegląd Codex, wpis w
-`DECISIONS.md` (D14), `KNOWN_ISSUES.md`, `FEATURE_MATRIX.md` i README companiona; teksty w UI zgodne z
-ustawieniem serwera. To ma pierwszeństwo przed porządkami.
+- [ ] Audyt różnic 0.52.0→0.54.0 (protokół, SDK, Lua, C/C++) spisany w `docs/DECISIONS.md` ze źródłami.
+- [ ] Companion (`kt_vitals`/`kt_grant`) działa na serwerze 0.54.0 lokalnym (dowód: log serwera + test na żywo).
+- [ ] Trainer wykrywa i obsługuje sesję KCD:MP 0.54.0 (moduł klienta, protokół, co się zmieniło).
+- [ ] Nadawanie przedmiotów zwykłym graczom działa pod 0.54.0 tak jak pod 0.52.0 (powiązanie bez `/kt_link`,
+      kontrola jednoznaczności, potwierdzenie z ekwipunku) — albo udokumentowany, konkretny powód, czego nie da
+      się przenieść.
+- [ ] Warstwy A–E, kontrakty i granice zależności zachowane (`check_layers`, `check_targets` nadal `OK`).
+- [ ] Czysty build Release i pełna regresja do `build-054/`; `check_distribution: OK`.
+- [ ] Przegląd Codex każdej zmiany kodu: 0 otwartych P1/P2 na koniec rundy.
+- [ ] `FEATURE_MATRIX.md` zgodny z kodem; lista działających/niedziałających/wymagających testu z prawdziwym
+      klientem.
+- [ ] Procedura testu przez `KcdMp_launcher.exe` opisana krok po kroku w `docs/MP_REAL_TEST_REPORT.md`.
+- [ ] Raport końcowy w `docs/RALPH_REPORT.md`: commity, problemy, co wymaga testu w grze, ścieżki i SHA256.
 
 ## Open Questions
-
-- ~~(iteracja 3) Czy powiązanie po adresie ma pozwalać na nadania?~~ Odpowiedziane „Włącz” — wdrożone w
-  iteracji 5 (`19092ac`, `allow_address_link`).
-- **Blokada (iteracja 5) — kryterium sukcesu priorytetu użytkownika niespełnione:** nie ma prawdziwego gracza
-  z klientem zgodnym z protokołem 128 (zainstalowany klient 0.53.0 = protokół 138, serwer 0.52.0 nie wolno
-  aktualizować). Dowiedzione tylko po stronie serwera (prawdziwy `KcdMp.Server` + gracz wirtualny, 0 → 3).
-  Do zrobienia przez użytkownika: test 7 w `docs/MP_REAL_TEST_REPORT.md` („Procedura testu 7”).
-  Niesprawdzone bez niego: format `GetPlayerIP` prawdziwego gracza vs adres TCP trenera, zapis w ekwipunku
-  w grze, zachowanie anty-cheatu. Raport: `docs/RALPH_REPORT.md`.
-- Natywny dostawca ESP (kamera i lista encji z `WHGame.dll`) niezrobiony — sygnatury niezweryfikowane;
-  ESP w SP działa przez opcjonalnego dostawcę Lua, z licznikiem i powodem.
 
