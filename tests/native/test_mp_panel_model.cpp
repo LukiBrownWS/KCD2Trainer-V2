@@ -64,6 +64,68 @@ TEST(mp_panel_unknown_fields_say_unknown_not_zero) {
     CHECK(has(lines, PanelLine::Kind::Text, "liście graczy: nie wiadomo"));
 }
 
+// KCD:MP 0.54.0 migration (DECISIONS.md D16): the panel says which client build and protocol are in play.
+TEST(mp_panel_shows_client_and_server_protocol_for_0_54_0) {
+    auto s = base();
+    s.kcdmp_module_loaded = true;
+    s.client_version = "0.54.0";
+    s.client_protocol = 138;
+    s.session_state = kt::ProbeState::Ok;
+    s.server.ok = true;
+    s.server.name = "srv";
+    s.server.version = "0.54.0";
+    s.server.protocol = 138;
+    const auto lines = build_mp_panel(s);
+    CHECK(has(lines, PanelLine::Kind::Text, "Klient KCD:MP: 0.54.0 (protokół 138)"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Wersja serwera: 0.54.0 (protokół 138)"));
+    CHECK(!has(lines, PanelLine::Kind::Note, "różni się"));
+}
+
+TEST(mp_panel_warns_when_client_and_server_protocols_differ) {
+    auto s = base();
+    s.kcdmp_module_loaded = true;
+    s.client_version = "0.54.0";
+    s.client_protocol = 138;
+    s.session_state = kt::ProbeState::Ok;
+    s.server.ok = true;
+    s.server.version = "0.52.1";
+    s.server.protocol = 128;
+    const auto lines = build_mp_panel(s);
+    CHECK(has(lines, PanelLine::Kind::Note, "protokół klienta (138) różni się od protokołu serwera (128)"));
+}
+
+TEST(mp_panel_client_version_unknown_cases_are_said_not_guessed) {
+    auto s = base();  // endpoint known, but KcdMp_client.dll is not in this process
+    s.session_state = kt::ProbeState::Ok;
+    s.server.ok = true;
+    auto lines = build_mp_panel(s);
+    CHECK(has(lines, PanelLine::Kind::Text, "Klient KCD:MP: nie załadowany w tym procesie"));
+    CHECK(has(lines, PanelLine::Kind::Text, "Wersja serwera: nieznane"));
+    CHECK(!has(lines, PanelLine::Kind::Note, "różni się"));  // nothing to compare
+
+    s.kcdmp_module_loaded = true;  // loaded, but the version resource could not be read
+    lines = build_mp_panel(s);
+    CHECK(has(lines, PanelLine::Kind::Text, "Klient KCD:MP: wersja nieodczytana"));
+
+    s.client_version = "0.99.0";  // a build the trainer has no protocol for
+    lines = build_mp_panel(s);
+    CHECK(has(lines, PanelLine::Kind::Text, "Klient KCD:MP: 0.99.0 (protokół nieznany trenerowi)"));
+    CHECK(has(lines, PanelLine::Kind::Note, "nie była sprawdzana"));
+}
+
+// The client line does not depend on the server probe: it is shown while the status is still unavailable.
+TEST(mp_panel_shows_the_client_even_when_the_server_status_failed) {
+    auto s = base();
+    s.kcdmp_module_loaded = true;
+    s.client_version = "0.54.0";
+    s.client_protocol = 138;
+    s.session_state = kt::ProbeState::Failed;
+    s.session_reason = "the server answered HTTP 503";
+    const auto lines = build_mp_panel(s);
+    CHECK(has(lines, PanelLine::Kind::Text, "Klient KCD:MP: 0.54.0 (protokół 138)"));
+    CHECK(has(lines, PanelLine::Kind::Reason, "HTTP 503"));
+}
+
 TEST(mp_panel_unavailable_sections_carry_exact_reasons) {
     auto s = base();
     s.session_state = kt::ProbeState::Failed;

@@ -1,5 +1,9 @@
 #include "test.hpp"
 
+#include <cstdint>
+#include <optional>
+#include <vector>
+
 #include "data/mp_session.hpp"
 
 using kt::GameMode;
@@ -55,4 +59,54 @@ TEST(mp_session_classifies_modes) {
 TEST(mp_session_mode_names) {
     CHECK_EQ(std::string(kt::to_string(GameMode::SinglePlayer)), std::string("single-player"));
     CHECK_EQ(std::string(kt::to_string(GameMode::Multiplayer)), std::string("multiplayer (KCD:MP)"));
+}
+
+// --- KCD:MP 0.54.0 migration (DECISIONS.md D16): which client build is in the process -----------------
+
+namespace {
+// A synthetic VS_VERSIONINFO payload: some leading bytes, then the 52-byte VS_FIXEDFILEINFO.
+std::vector<unsigned char> version_resource(std::uint32_t ms, std::uint32_t ls, std::size_t lead = 40) {
+    std::vector<unsigned char> b(lead, 0x20);
+    const std::uint32_t fixed[13] = {0xFEEF04BDu, 0x00010000u, ms, ls, ms, ls, 0x3F, 0, 0x40004, 1, 0, 0, 0};
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(fixed);
+    for (std::size_t i = 0; i < sizeof(fixed); ++i) b.push_back(p[i]);
+    return b;
+}
+}  // namespace
+
+TEST(mp_client_version_read_from_a_version_resource) {
+    auto r = version_resource((0u << 16) | 54u, (0u << 16) | 0u);
+    CHECK_EQ(kt::file_version_from_resource(r.data(), r.size()), std::string("0.54.0"));
+    r = version_resource((0u << 16) | 53u, (2u << 16) | 7u);  // a fourth component is kept, never dropped
+    CHECK_EQ(kt::file_version_from_resource(r.data(), r.size()), std::string("0.53.2.7"));
+}
+
+TEST(mp_client_version_rejects_missing_or_truncated_resources) {
+    CHECK_EQ(kt::file_version_from_resource(nullptr, 0), std::string());
+    const std::vector<unsigned char> junk(200, 0x41);
+    CHECK_EQ(kt::file_version_from_resource(junk.data(), junk.size()), std::string());
+    auto r = version_resource(54u, 0u);
+    CHECK_EQ(kt::file_version_from_resource(r.data(), r.size() - 4), std::string());  // cut inside the struct
+    // the signature at an unaligned offset is a coincidence, not a header
+    r = version_resource(54u, 0u, 41);
+    CHECK_EQ(kt::file_version_from_resource(r.data(), r.size()), std::string());
+}
+
+TEST(mp_client_protocol_follows_the_published_release_table) {
+    CHECK(kt::kcdmp_protocol_for_version("0.54.0") == std::optional<int>(138));
+    CHECK(kt::kcdmp_protocol_for_version("0.53.0") == std::optional<int>(138));
+    CHECK(kt::kcdmp_protocol_for_version("0.52.1") == std::optional<int>(128));
+    CHECK(kt::kcdmp_protocol_for_version("0.52.0") == std::optional<int>(128));
+    CHECK(kt::kcdmp_protocol_for_version("0.51.1") == std::optional<int>(126));
+    // never guessed: a build the table does not list has no protocol
+    CHECK(!kt::kcdmp_protocol_for_version("0.55.0"));
+    CHECK(!kt::kcdmp_protocol_for_version("0.54.0.1"));
+    CHECK(!kt::kcdmp_protocol_for_version(""));
+}
+
+TEST(mp_session_keeps_the_client_version_it_is_given) {
+    auto s = classify_session(true, L"KingdomCome.exe -KcdMp_connect h:7777", "0.54.0");
+    CHECK_EQ(s.client_version, std::string("0.54.0"));
+    s = classify_session(true, L"KingdomCome.exe");
+    CHECK(s.client_version.empty());
 }

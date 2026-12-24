@@ -1,5 +1,7 @@
 #include "data/mp_session.hpp"
 
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -136,9 +138,43 @@ std::optional<std::string> parse_kcdmp_name(std::wstring_view command_line) {
     return to_utf8(*value);
 }
 
-SessionInfo classify_session(bool kcdmp_module_loaded, std::wstring_view command_line) {
+std::string file_version_from_resource(const void* data, std::size_t size) {
+    constexpr std::size_t kFixedInfoSize = 52;  // sizeof(VS_FIXEDFILEINFO)
+    constexpr std::uint32_t kSignature = 0xFEEF04BDu;
+    if (!data || size < kFixedInfoSize) return std::string();
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    const auto read32 = [bytes](std::size_t at) {
+        return static_cast<std::uint32_t>(bytes[at]) | (static_cast<std::uint32_t>(bytes[at + 1]) << 8) |
+               (static_cast<std::uint32_t>(bytes[at + 2]) << 16) | (static_cast<std::uint32_t>(bytes[at + 3]) << 24);
+    };
+    // VS_VERSIONINFO lays the fixed block out 4-byte aligned behind its header and the key string.
+    for (std::size_t at = 0; at + kFixedInfoSize <= size; at += 4) {
+        if (read32(at) != kSignature) continue;
+        const std::uint32_t ms = read32(at + 8), ls = read32(at + 12);
+        std::string v = std::to_string(ms >> 16) + "." + std::to_string(ms & 0xFFFF) + "." +
+                        std::to_string(ls >> 16);
+        if ((ls & 0xFFFF) != 0) v += "." + std::to_string(ls & 0xFFFF);
+        return v;
+    }
+    return std::string();
+}
+
+std::optional<int> kcdmp_protocol_for_version(std::string_view version) {
+    struct Release {
+        const char* version;
+        int protocol;
+    };
+    static const Release kReleases[] = {{"0.51.0", 126}, {"0.51.1", 126}, {"0.52.0", 128},
+                                        {"0.52.1", 128}, {"0.53.0", 138}, {"0.54.0", 138}};
+    for (const Release& r : kReleases)
+        if (version == r.version) return r.protocol;
+    return std::nullopt;
+}
+
+SessionInfo classify_session(bool kcdmp_module_loaded, std::wstring_view command_line, std::string client_version) {
     SessionInfo s;
     s.kcdmp_module_loaded = kcdmp_module_loaded;
+    s.client_version = std::move(client_version);
     s.endpoint = parse_kcdmp_connect(command_line);
     s.player_name = parse_kcdmp_name(command_line);
     s.mode = (kcdmp_module_loaded || s.endpoint) ? GameMode::Multiplayer : GameMode::SinglePlayer;
@@ -146,10 +182,26 @@ SessionInfo classify_session(bool kcdmp_module_loaded, std::wstring_view command
 }
 
 #ifdef _WIN32
+namespace {
+// The module's RT_VERSION resource, read from the image already mapped into the process: no file access and no
+// import beyond kernel32 (version.dll's GetFileVersionInfo is not needed for the fixed file version).
+std::string module_file_version(HMODULE module) {
+    if (!module) return std::string();
+    const HRSRC res = FindResourceW(module, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16) /* RT_VERSION */);
+    if (!res) return std::string();
+    const DWORD size = SizeofResource(module, res);
+    const HGLOBAL loaded = LoadResource(module, res);
+    if (!loaded || size == 0) return std::string();
+    const void* data = LockResource(loaded);
+    return file_version_from_resource(data, size);
+}
+}  // namespace
+
 SessionInfo detect_session() {
-    const bool loaded = GetModuleHandleW(L"KcdMp_client.dll") != nullptr;
+    const HMODULE client = GetModuleHandleW(L"KcdMp_client.dll");
     const wchar_t* cmd = GetCommandLineW();
-    return classify_session(loaded, cmd ? std::wstring_view(cmd) : std::wstring_view());
+    return classify_session(client != nullptr, cmd ? std::wstring_view(cmd) : std::wstring_view(),
+                            module_file_version(client));
 }
 #endif
 

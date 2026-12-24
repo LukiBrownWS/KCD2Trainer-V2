@@ -15,6 +15,7 @@ struct ServerStatus {
     bool ok = false;
     std::string error;  // non-empty whenever !ok
     std::string name, level, gamemode, version, world_time;
+    int protocol = -1;  // the server's network protocol number ("protocol" key, KCD:MP >= 0.52.0 reports it)
     int players = -1;
     int max_players = -1;
     long uptime_seconds = -1;
@@ -52,6 +53,10 @@ struct MultiplayerState {
     bool is_multiplayer = false;
     bool kcdmp_module_loaded = false;
     bool endpoint_known = false;
+    // The KCD:MP client build in this process (file version of KcdMp_client.dll; empty = not loaded or no
+    // readable version) and the protocol that release speaks (-1 = the trainer's release table has no entry).
+    std::string client_version;
+    int client_protocol = -1;
 
     ProbeState session_state = ProbeState::Pending;
     std::string session_reason;  // why, whenever session_state != Ok

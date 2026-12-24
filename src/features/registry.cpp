@@ -165,8 +165,9 @@ constexpr std::array<New, 17> kNew = {{
      "local game data, not yet confirmed in a game session"},
     {"mp.session_info", Category::System, Profile::Multiplayer,
      "Stage 2B MP: server name/level/game mode/version/players/uptime from KCD:MP's documented "
-     "http_status JSON endpoint (TCP, same port as the game); unit-tested and checked against a real "
-     "local KcdMp.Server 0.52.0, not yet confirmed in a real KCD:MP client session"},
+     "http_status JSON endpoint (TCP, same port as the game), plus the client build (version resource of "
+     "KcdMp_client.dll) and both protocol numbers; unit-tested and checked against a real local "
+     "KcdMp.Server 0.54.0 (protocol 138; 0.52.0 before), not yet confirmed in a real KCD:MP client session"},
     {"mp.camera_fov", Category::Visuals, Profile::Multiplayer,
      "KCD:MP documents no way to change the field of view of the player's own camera: SetPlayerCamera only "
      "places a fixed server camera, and client scripts are limited by the KCD:MP guard"},

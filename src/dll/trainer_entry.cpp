@@ -300,9 +300,15 @@ void items_worker_body() {
 // Privacy: the server address and the player's KCD:MP name are never logged - only whether they
 // were found.
 void log_session(const std::string& what, const SessionInfo& session) {
-    log::info("session: " + what + to_string(session.mode) + " (KcdMp_client.dll loaded: " +
-              (session.kcdmp_module_loaded ? "yes" : "no") + ", -KcdMp_connect address: " +
-              (session.endpoint ? "present" : "absent") + ")");
+    std::string client = session.kcdmp_module_loaded ? "yes" : "no";
+    if (session.kcdmp_module_loaded) {
+        // KCD:MP 0.54.0 migration (DECISIONS.md D16): which client build and protocol the session runs on.
+        const auto protocol = kcdmp_protocol_for_version(session.client_version);
+        client += session.client_version.empty() ? ", version unreadable" : ", version " + session.client_version;
+        client += protocol ? ", protocol " + std::to_string(*protocol) : ", protocol unknown to the trainer";
+    }
+    log::info("session: " + what + to_string(session.mode) + " (KcdMp_client.dll loaded: " + client +
+              ", -KcdMp_connect address: " + (session.endpoint ? "present" : "absent") + ")");
 }
 
 // Stage 2B MP: the server-side data layer and its workers. Init thread only, at most once.

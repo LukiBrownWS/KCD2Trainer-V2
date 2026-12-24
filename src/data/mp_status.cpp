@@ -42,6 +42,7 @@ ServerStatus parse_server_status(int http_status, const std::string& body) {
     s.gamemode = str("gamemode");
     s.version = str("version");
     s.world_time = str("worldTime");
+    s.protocol = static_cast<int>(num("protocol", -1));
     s.players = static_cast<int>(num("players", -1));
     s.max_players = static_cast<int>(num("maxPlayers", -1));
     s.uptime_seconds = num("uptimeSeconds", -1);

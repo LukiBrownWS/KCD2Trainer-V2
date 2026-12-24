@@ -46,6 +46,8 @@ MultiplayerPoller::MultiplayerPoller(net::IHttpClient& http, SessionInfo session
     state_.is_multiplayer = session_.mode == GameMode::Multiplayer;
     state_.kcdmp_module_loaded = session_.kcdmp_module_loaded;
     state_.endpoint_known = session_.endpoint.has_value();
+    state_.client_version = session_.client_version;
+    if (const auto protocol = kcdmp_protocol_for_version(session_.client_version)) state_.client_protocol = *protocol;
     state_.link_code = std::move(link_code);
     state_.session_reason = "jeszcze nie odczytano";
     if (!state_.endpoint_known) {

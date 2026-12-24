@@ -329,8 +329,31 @@ z identycznymi klasami.
     zachowanie wobec wstrzykniętej DLL trenera wymaga testu w grze (nie omijamy go; granica zakresu w spec).
   - **Czego audyt nie rozstrzyga:** zachowanie `KcdMp_client.dll` 0.54.0 wobec wstrzyknięcia i format
     `GetPlayerIP` prawdziwego gracza — to wymaga klienta i testu przez `KcdMp_launcher.exe`
-    (`MP_REAL_TEST_REPORT.md`). Zainstalowany klient to 0.53.0 (pętla go nie aktualizuje).
+    (`MP_REAL_TEST_REPORT.md`). Zainstalowany klient był w iteracji 1 w wersji 0.53.0 (pętla go nie aktualizuje);
+    w iteracji 2 jest już 0.54.0 — patrz D16.
 - **Zakres zmian w kodzie wynikający z audytu:** companion bez zmian funkcjonalnych (dowód: test na żywo wobec
   serwera 0.54.0, `WORKLOG.md`); test kontraktu API companiona względem `KcdMp.d.lua` 0.54.0; wykrywanie
   sesji KCD:MP w trenerze jest niezależne od wersji (`KcdMp_client.dll` + `-KcdMp_connect`), dodajemy odczyt
   wersji pliku klienta do diagnostyki; teksty i dokumenty 0.52.0/128 → 0.54.0/138.
+
+## D16 — Wersja klienta KCD:MP i protokół w diagnostyce sesji; zainstalowany klient 0.54.0 (2026-12-24, iteracja 2)
+
+- **Zainstalowany klient jest już 0.54.0.** `C:\Users\lukib\Desktop\KCD2MULTIPLAYER\KcdMp_client.dll`: zasób wersji
+  `FileVersion 0.54.0` / `ProductVersion 0.54.0`, zmodyfikowany 2026-12-24 16:58 razem z `KcdMp_launcher.exe` i
+  `builds.json` (samoaktualizacja launchera z GitHuba, opisana w changelogu 0.54.0; pętla niczego nie instalowała).
+  `%LOCALAPPDATA%\KcdMp\client.log` jest jeszcze z sesji 0.53.0 (ostatni wpis 2026-12-23) — dowodu z sesji 0.54.0
+  w grze nie ma. Zgodnie ze specyfikacją pierwszeństwo ma teraz test przez `KcdMp_launcher.exe` wobec własnego
+  serwera 0.54.0 (procedura: `MP_REAL_TEST_REPORT.md`); gracz wirtualny pozostaje testem pomocniczym.
+- **Co dodano:** trener odczytuje wersję załadowanego `KcdMp_client.dll` z jego zasobu `RT_VERSION` (obraz już
+  zmapowany w procesie: `FindResourceW`/`LoadResource`, bez pliku i bez nowych importów; parser bloku
+  `VS_FIXEDFILEINFO` to czysta funkcja `file_version_from_resource`, testowana na syntetycznych buforach) i zna numer
+  protokołu wydania z tabeli z changelogu (`kcdmp_protocol_for_version`: 0.51.x = 126, 0.52.x = 128, 0.53.0 i
+  0.54.0 = 138; wersja spoza tabeli nie ma numeru — nie zgadujemy po sąsiednim wydaniu). Status serwera
+  (`http_status`) niesie `"protocol"` — prawdziwy serwer 0.54.0 zwrócił `"version":"0.54.0","protocol":138`
+  (treść z mojej kopii serwera; test `mp_status_reads_the_protocol_of_a_real_0_54_0_server`).
+- **Gdzie widać:** `trainer.log` (`session: … KcdMp_client.dll loaded: yes, version 0.54.0, protocol 138`), panel
+  Multiplayer (`Klient KCD:MP: 0.54.0 (protokół 138)`, `Wersja serwera: 0.54.0 (protokół 138)`, ostrzeżenie, gdy
+  protokoły różnią się, i uwaga, gdy wersja klienta nie jest w tabeli).
+- **Czego to NIE jest:** wersja i protokół są wyłącznie diagnostyką — żadna funkcja trenera od nich nie zależy, więc
+  nieznana wersja niczego nie wyłącza (tryb sesji nadal wynika z `KcdMp_client.dll` / `-KcdMp_connect`). Trener nie
+  używa protokołu KCD:MP (D15); tabela służy tylko do opisania sesji w logu i panelu.

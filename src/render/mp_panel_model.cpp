@@ -33,11 +33,28 @@ std::vector<PanelLine> build_mp_panel(const MultiplayerState& s) {
     }
 
     out.push_back({K::Heading, "Sesja (status serwera KCD:MP)"});
+    // The client's own build comes first: it does not depend on whether the server answered.
+    if (s.client_version.empty()) {
+        out.push_back({K::Text, s.kcdmp_module_loaded ? "Klient KCD:MP: wersja nieodczytana"
+                                                      : "Klient KCD:MP: nie załadowany w tym procesie"});
+    } else if (s.client_protocol >= 0) {
+        out.push_back({K::Text, "Klient KCD:MP: " + s.client_version + " (protokół " + std::to_string(s.client_protocol) + ")"});
+    } else {
+        out.push_back({K::Text, "Klient KCD:MP: " + s.client_version + " (protokół nieznany trenerowi)"});
+        out.push_back({K::Note, "Ta wersja klienta nie była sprawdzana z trenerem; jej protokół jest nieznany "
+                                "(znane wydania: 0.51.0–0.54.0)."});
+    }
     if (s.session_state == ProbeState::Ok) {
         const ServerStatus& v = s.server;
         out.push_back({K::Text, "Serwer: " + or_unknown(v.name)});
         out.push_back({K::Text, "Mapa: " + or_unknown(v.level) + "   Tryb gry: " + or_unknown(v.gamemode)});
-        out.push_back({K::Text, "Wersja serwera: " + or_unknown(v.version)});
+        out.push_back({K::Text, "Wersja serwera: " + or_unknown(v.version) +
+                                    (v.protocol >= 0 ? " (protokół " + std::to_string(v.protocol) + ")"
+                                                     : std::string())});
+        if (s.client_protocol >= 0 && v.protocol >= 0 && s.client_protocol != v.protocol)
+            out.push_back({K::Note, "Uwaga: protokół klienta (" + std::to_string(s.client_protocol) +
+                                        ") różni się od protokołu serwera (" + std::to_string(v.protocol) +
+                                        ") – KCD:MP łączy klienta i serwer tylko na tym samym protokole."});
         out.push_back({K::Text, v.players >= 0 && v.max_players >= 0
                                     ? "Gracze: " + std::to_string(v.players) + " / " + std::to_string(v.max_players)
                                     : std::string("Gracze: nieznane")});

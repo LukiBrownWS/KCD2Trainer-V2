@@ -37,6 +37,29 @@ TEST(mp_status_reads_player_list_as_strings_or_name_objects) {
     CHECK(s.player_list_shape_unrecognised);  // the bare 7 is not understood - said so, not guessed
 }
 
+TEST(mp_status_reads_the_protocol_of_a_real_0_54_0_server) {
+    // Verbatim body captured 2026-12-24 from KcdMp.Server 0.54.0 (protocol 138), a private local copy.
+    const char* body =
+        R"({"name":"kt live test","motd":"","level":"klaster","gamemode":"live_gamemode","version":"0.54.0",)"
+        R"("protocol":138,"port":7793,"players":0,"maxPlayers":32,"passworded":false,"pvp":true,"voice":true,)"
+        R"("uptimeSeconds":5,"worldTime":"07:31","playerList":[],"stalled":null,"description":"","website":"",)"
+        R"("discord":"","tags":[],"language":""})";
+    const auto s = parse_server_status(200, body);
+    CHECK(s.ok);
+    CHECK_EQ(s.version, std::string("0.54.0"));
+    CHECK_EQ(s.protocol, 138);
+    CHECK_EQ(s.max_players, 32);
+    // the 0.52.0 reference body carries its own protocol number, not 138
+    CHECK_EQ(parse_server_status(200, kRealBody).protocol, 128);
+}
+
+TEST(mp_status_protocol_stays_unknown_when_absent_or_not_a_number) {
+    CHECK_EQ(parse_server_status(200, R"({"name":"n"})").protocol, -1);
+    CHECK_EQ(parse_server_status(200, R"({"name":"n","protocol":"138"})").protocol, -1);
+    CHECK_EQ(parse_server_status(200, R"({"name":"n","protocol":-4})").protocol, -1);
+    CHECK_EQ(parse_server_status(200, R"({"name":"n","protocol":1e30})").protocol, -1);
+}
+
 TEST(mp_status_missing_keys_stay_unknown) {
     const auto s = parse_server_status(200, R"({"name":"n"})");
     CHECK(s.ok);

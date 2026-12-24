@@ -292,6 +292,32 @@ TEST(mp_poller_without_link_code_does_not_query_the_companion) {
     CHECK(s.vitals_reason.find("kodu połączenia") != std::string::npos);
 }
 
+// KCD:MP 0.54.0 migration (DECISIONS.md D16): the client build reaches the menu state with its protocol.
+TEST(mp_poller_publishes_the_client_version_and_its_protocol) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    MultiplayerPoller poller(
+        http, kt::classify_session(true, L"x.exe -KcdMp_connect 203.0.113.7:7777 -KcdMp_name Henry", "0.54.0"),
+        config_with_companion(), "01Z0ZABJPX");
+    const auto s = poller.snapshot();  // known from the first moment, before any probe answered
+    CHECK_EQ(s.client_version, std::string("0.54.0"));
+    CHECK_EQ(s.client_protocol, 138);
+
+    MultiplayerPoller unknown(
+        http, kt::classify_session(true, L"x.exe -KcdMp_connect 203.0.113.7:7777", "0.99.0"), MpConfig{}, "01Z0ZABJPX");
+    CHECK_EQ(unknown.snapshot().client_version, std::string("0.99.0"));
+    CHECK_EQ(unknown.snapshot().client_protocol, -1);
+}
+
+TEST(mp_poller_publishes_the_servers_protocol_from_its_status) {
+    FakeHttp http;
+    http.status_replies.push_back(
+        ok(R"({"name":"srv","version":"0.54.0","protocol":138,"players":0,"maxPlayers":32,"playerList":[]})"));
+    MultiplayerPoller poller(http, mp_session(), MpConfig{}, "01Z0ZABJPX");
+    poller.tick(0.0);
+    CHECK_EQ(poller.snapshot().server.protocol, 138);
+}
+
 TEST(mp_poller_companion_address_can_change_while_running) {
     FakeHttp http;
     http.status_replies.push_back(ok(kStatus));

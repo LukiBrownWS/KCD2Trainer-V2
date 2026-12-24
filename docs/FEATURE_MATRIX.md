@@ -102,7 +102,7 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 | `mp.own_character_info` | Player | MP | Tested | brak (tylko MP) | **nieudane**: companion nie odpowiada | HTTP `kt_vitals` | wymaga zależności: `kt_vitals` na serwerze |
 | `mp.own_inventory_browser` | Items | MP | Tested | brak (tylko MP) | **nieudane**: companion nie odpowiada | HTTP `kt_vitals` | wymaga zależności: `kt_vitals` na serwerze |
 | `mp.item_catalog` | Items | MP | Tested | brak (tylko MP) | nie potwierdzone | jak `items.browser` | wymaga testu w grze |
-| `mp.session_info` | System | MP | Tested | brak (tylko MP) | **potwierdzone** (`trainer.log`: `mp: session ok`) | HTTP `http_status` serwera | przetestowana w grze |
+| `mp.session_info` | System | MP | Tested | brak (tylko MP) | **potwierdzone** (`trainer.log`: `mp: session ok`) | HTTP `http_status` serwera; wersja klienta z zasobu `KcdMp_client.dll` | przetestowana w grze (status serwera, klient 0.53.0); wersja klienta i protokół 138 (D16): jednostkowo + serwer 0.54.0, w grze nie sprawdzone |
 | `mp.camera_fov` | Visuals | MP | Unavailable | brak (tylko MP) | nie zbadane natywnie | brak udokumentowanego API FOV | do zbadania |
 | `mp.function_availability_diagnostics` | System | MP | Tested | brak (tylko MP) | nie potwierdzone | stan własny trainera | wymaga testu w grze |
 | `visuals.npc_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
@@ -126,7 +126,7 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 | `crafting.sharpening_speed` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.state_panel` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `items.sp_grant` | Items | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | `items.sp_grant`: `inventory:CreateItem` | wymaga testu w grze |
-| `mp.item_grant` | Items | MP | Tested | brak (tylko MP) | **nieudane**: serwer bez companiona (12002); 0 udanych dodań w grze | HTTP `kt_grant` → `GivePlayerItem` | wymaga zależności (`kt_vitals` 2.4.0 na serwerze) i testu w grze z prawdziwym graczem; dostarczany `kt_settings.lua`: zwykły gracz, powiązanie po adresie IP bez `/kt_link` (D14); serwer 0.52.0 + gracz wirtualny: 0 → 3, potwierdzone |
+| `mp.item_grant` | Items | MP | Tested | brak (tylko MP) | **nieudane**: serwer bez companiona (12002); 0 udanych dodań w grze | HTTP `kt_grant` → `GivePlayerItem` | wymaga zależności (`kt_vitals` 2.4.0 na serwerze) i testu w grze z prawdziwym graczem; dostarczany `kt_settings.lua`: zwykły gracz, powiązanie po adresie IP bez `/kt_link` (D14); serwer 0.54.0 (protokół 138) + gracz wirtualny: 0 → 3, potwierdzone (0.52.0: tak samo); klient 0.54.0 w grze: nie sprawdzony |
 | `items.browser` | Items | SP+MP | Tested | nie potwierdzone | wybór przedmiotu użyty (`history.json`); okno nie zgłoszone osobno | pliki `Tables.pak`, mody serwera | wymaga testu w grze |
 
 ## Zliczenie
