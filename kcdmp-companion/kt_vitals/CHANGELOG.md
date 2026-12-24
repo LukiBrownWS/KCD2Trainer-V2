@@ -1,5 +1,15 @@
 # Changelog — kt_vitals / kt_grant
 
+## Dodatek (2026-12-24): `kt_freeroam.lua`, KCD:MP 0.54.0 (protocol 138)
+
+- Nowy plik `kt_freeroam.lua`: stock tryb `freeroam` + 4 wywołania companiona (`[gamemode] script =
+  "gamemodes/kt_freeroam.lua"`, `[client] scripts = "gamemodes/freeroam/client"`). `freeroam.lua` zostaje
+  nietknięty. Kod `kt_vitals`/`kt_grant` bez zmian (nadal 2.4.0 / 1.3.0): wszystkie 27 funkcji API używanych przez
+  companion mają w 0.54.0 identyczne opisy jak w 0.52.0 (`tests/lua/test_sdk_contract.lua`, migawka `sdk_api_054.txt`).
+- Sprawdzone na prawdziwym `KcdMp.Server 0.54.0 (protocol 138)`: tryb ładuje się z 29 callbackami, companion nasłuchuje,
+  `/kt/v1/capabilities` odpowiada (`scripts/prepare_054_test_package.sh`); nadanie przedmiotu graczowi wirtualnemu
+  po adresie IP: 0 → 3 potwierdzone (`scripts/live_companion.sh`). Z prawdziwym klientem: jeszcze nie.
+
 ## kt_vitals 2.4.0 + kt_grant 1.3.0 (2026-12-24)
 
 - **Poprawka znaleziona na prawdziwym `KcdMp.Server` 0.52.0:** `tostring()` obiektu .NET `IPAddress` w NLua

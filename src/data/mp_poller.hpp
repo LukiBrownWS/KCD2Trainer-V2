@@ -43,8 +43,14 @@ public:
     MultiplayerState snapshot() const;
     void set_companion(const MpConfig& config);  // any thread; used from the next tick on
     void want_inventory() { inventory_wanted_.store(true); }  // any thread, every frame the UI shows it
+    // KcdMp_client.dll can be mapped after the session was classified (-KcdMp_connect is on the command line from
+    // the start). While the client build is unknown, tick() asks this at most every 5 seconds and publishes the
+    // module state and version it returns (detect_session in the trainer). Set before the first tick.
+    void set_client_probe(std::function<SessionInfo()> probe) { client_probe_ = std::move(probe); }
 
 private:
+    void refresh_client(double now_seconds);
+
     void poll_status();
     void poll_vitals(double now_seconds);
     void poll_inventory(double now_seconds);
@@ -59,6 +65,8 @@ private:
     double next_status_ = 0.0;
     double next_vitals_ = 0.0;
     double next_inventory_ = 0.0;
+    double next_client_probe_ = 0.0;
+    std::function<SessionInfo()> client_probe_;
     std::atomic<bool> inventory_wanted_{false};
     std::string last_status_log_, last_vitals_log_, last_inventory_log_;
 

@@ -1,74 +1,99 @@
-# KCD2Trainer-V2 — co wymaga prawdziwego testu multiplayer (2026-12-23)
+# KCD2Trainer-V2 — test w prawdziwej grze: KCD:MP 0.54.0 (protocol 138) przez `KcdMp_launcher.exe`
 
-Cel: serwer KCD:MP **0.52.0, protokół 128**. Nic z poniższych nie jest potwierdzone w grze.
+Cel: klient i serwer **0.54.0, protokół 138**. **Nic z poniższych nie jest jeszcze potwierdzone w grze.** Test z graczem
+wirtualnym na serwerze 0.54.0 (`live_companion.sh`, `prepare_054_test_package.sh`) dowodzi transportu i companiona, nie
+klienta; tego dokumentu nie wolno uznać za zaliczony bez przeprowadzenia kroków 1–8 niżej. Stan na 2026-12-24
+(iteracja 2 migracji; decyzje: `DECISIONS.md` D15, D16).
 
-Build do testów (2026-12-24): `build-reset/` (gałąź `ralph/kcd2trainer-v2`, commit raportu rundy), SHA256:
-```
-KCD2Trainer-V2.exe: b7bb965502a4e85038dfd35e389d2a6f4ca8dc1f1d735fbf150f67c7d1715a4d
-KCD2Trainer-V2.dll: 341aab539c20671f9fbc7140b5e33dc6eff7f2f369f271521ef331cd9b5095d1
-KCD2Trainer-V2-ItemGiver.exe: 5476b26b3bcd940ef1c63210567e0f099090c00d8c09628ee0dcb97c1f1a8250
-```
-Companion: `kcdmp-companion/kt_vitals/` (kt_vitals 2.4.0, kt_grant 1.3.0) — sumy w `docs/RALPH_REPORT.md`.
+## 0. Stan wyjściowy (sprawdzone 2026-12-24)
 
-## Warunek wstępny
+| Element | Stan | Jak sprawdzić |
+|---|---|---|
+| Zainstalowany klient | **0.54.0** (`FileVersion` `KcdMp_client.dll`, zmieniony 2026-12-24 16:58 przez samoaktualizację launchera) | `(Get-Item C:\Users\lukib\Desktop\KCD2MULTIPLAYER\KcdMp_client.dll).VersionInfo.FileVersion` |
+| `client.log` | jeszcze z sesji **0.53.0** (ostatni wpis 2026-12-23) — pierwszą sesją 0.54.0 jest ten test | pierwsza linia: `KcdMp_client 0.54.0 loaded into pid …` i `protocol v138` |
+| Serwer | `KcdMp.Server 0.54.0 (protocol 138)` z `C:\Users\lukib\Downloads\kcdmp-server-054\srv\windows` (zip `0d8dc558…`) | konsola serwera, pierwsza linia |
+| Companion | `kt_vitals` 2.4.0, `kt_grant` 1.3.0, gamemode `kt_freeroam.lua` (stock `freeroam` + 4 wywołania companiona) | log serwera, niżej |
+| BSP z V2 | crash `bspkcd2.dll+0x16438d` (znany) | **testuj bez BSP**, inaczej crash nic nie mówi o V2 |
+| Anty-cheat klienta (0.53.0: „snow … reported by the anti-cheat as edited game memory”) | zachowanie wobec wstrzykniętej DLL trenera **nieznane** | krok 5; zapisz wszystko, co launcher/klient powie; nie omijaj niczego |
 
-| Problem | Stan |
-|---|---|
-| Zainstalowany klient to 0.53.0 (`client.log`: `protocol v138`), serwer to protokół 128. | Potrzebny klient zgodny z 128. Bez niego żaden test z graczem na 0.52.0 nie jest możliwy. |
-| Publiczne serwery bez `kt_vitals` nie dają danych postaci ani dodawania przedmiotów (12002). | Testy companiona na własnym serwerze z companionem 2.2.1. |
-| BSP załadowany razem z V2 (crash `bspkcd2.dll+0x16438d`). | Testuj bez BSP, inaczej crash nie mówi nic o V2. |
-
-## Testy
-
-Logi: `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` i `loader.log`, `%LOCALAPPDATA%\KcdMp\client.log`.
-`trainer.log` jest nadpisywany przy starcie — skopiuj go po każdej próbie.
-
-| # | Co sprawdzić | Sprawdzone bez klienta | Jak w grze | Szukane w logu |
-|---|---|---|---|---|
-| 1 | Loader i overlay przy normalnym starcie | atrapa D3D12, prawdziwa DLL | loader, potem dołącz do serwera; INSERT | `-> Active`, menu widoczne, sterowanie wraca po zamknięciu |
-| 2 | Wstrzyknięcie do już działającej gry | atrapa | wejdź na serwer, potem loader | `adopting a swap chain created before the hooks`, `-> Active`. Jeśli `Error`: gra opakowuje swap chain lub ma kilka kolejek |
-| 3 | KCD:MP załadowany po trainerze | atrapa z pustym `KcdMp_client.dll` | loader w menu gry, potem połączenie | `session: switched to multiplayer`, `mp: worker started`, panel MP |
-| 4 | Zmiana rozdzielczości / trybu ekranu, Alt+Tab z otwartym menu | `ResizeBuffers`, `ResizeBuffers1` (także z nową kolejką) w atrapie; Alt+Tab nie | w trakcie sesji | brak `-> Error`, brak `exception stopped`, mysz nie zostaje zablokowana |
-| 5 | Status sesji | prawdziwy serwer 0.52.0 | połączony gracz | `mp: session ok` |
-| 6 | Powiązanie po adresie IP, bez komendy na czacie (kt_vitals 2.4.0) | prawdziwy serwer 0.52.0, gracz wirtualny pod `127.0.0.1` (`live_companion.sh … address`): powiązane, zdrowie odczytane. W 2.3.0 nie działało (przyrostek NLua w adresie, `KNOWN_ISSUES.md`) | wejdź na serwer z companionem 2.4.0, nic nie wpisuj | panel pokazuje zdrowie i staminę; przy kilku graczach z jednego IP — „niedostępna” z powodem |
-| 7 | **Dodanie przedmiotu przez zwykłego gracza (priorytet użytkownika, D14)** | gracz wirtualny, nie admin, bez `/kt_link`, dostarczana polityka: `granted`, rekordy 0 → 3, postać `KtTester` | procedura niżej | `granted`, przedmiot w ekwipunku **w grze** i po ponownym wejściu; anty-cheat nie zabiera (`[audit] mode = "enforce"`) |
-| 8 | Nadanie niezapisane przez serwer | gracz wirtualny | — | trainer pokazuje „NIE potwierdzono” |
-| 9 | Rozłączenie, restart serwera, ponowne wejście | nie | rozłącz, połącz; po restarcie serwera nic nie wpisuj | brak crasha, status wraca bez restartu gry |
-| 10 | 30 minut gry na serwerze | nie | normalna rozgrywka, kilka otwarć menu | brak crasha z `KCD2Trainer-V2.dll` na stosie |
-| 11 | Funkcje oznaczone w `FEATURE_MATRIX.md` „wymaga testu w grze” | testy jednostkowe / Lua | SP i MP osobno | zgodnie z opisem funkcji |
-
-## Procedura testu 7 (kryterium sukcesu użytkownika)
-
-Kryterium: zwykły gracz dodaje przedmiot w lokalnej sesji KCD:MP i przedmiot trafia do **jego** postaci.
-Dziś **niespełnione** — brak klienta zgodnego z protokołem 128 (wyżej). Kroki, gdy klient będzie:
-
-1. Serwer 0.52.0 z SDK (`C:/Users/lukib/Downloads/kcdmp-sdk/server/windows`, kopia), w `server.toml`
-   `[combat] tables` (eksport `tools/KcdMp.ExportTables.exe`, bez niego `unknown_item`).
-2. Do folderu trybu gry: `kt_vitals.lua`, `kt_grant.lua`, **dostarczany** `kt_settings.lua` (bez zmian:
-   `enabled = true`, `who = "everyone"`, `allow_address_link = true`) i 5 linii z `kt_host_example.lua`.
-   Log serwera: `[kt_grant] 1.3.0: grants ON for everyone`, `[kt_vitals] listening on TCP 0.0.0.0:27880`.
-3. Gracz **bez rangi admina**, jedyny z tego adresu IP: launcher KCD:MP → połącz z `127.0.0.1` → loader
-   `KCD2Trainer-V2.exe`. **Niczego nie wpisuj na czacie.** Port companiona w trenerze: `27880` (karta „Companion serwera”).
-4. INSERT → „Multiplayer”: „Twoja postać” = Działa; „Dodawanie przedmiotów” = Działa z notką „postać
-   ustalona po adresie IP”. Jeśli „niedostępne”: zapisz powód (np. `no_player_at_address` = format
-   `GetPlayerIP` inny niż adres TCP — `KNOWN_ISSUES.md`).
-5. „Przedmioty” → „Jaspis” → ilość 5 → „Add to Inventory”. Oczekiwane: trener „Dodano 5× … – postać
-   <Twój nick> – potwierdzone w rejestrze ekwipunku serwera (a → a+5)”; czat `[kt] added 5x Jasper`; log
-   serwera `[kt_grant] <nick> (pid N) <- 5x bsmt_jaspis … confirmed=true`; **w grze** 5 sztuk w ekwipunku,
-   także po ponownym wejściu.
-6. Kontrola tożsamości: drugi klient z tego samego IP → trener pokazuje `ambiguous_address`, nic nie zostaje
-   nadane.
-
-## Czego test bez klienta nie może wykazać
-
-- Czy gra opakowuje swap chain (Streamline, nakładki Steam) i ile ma kolejek DIRECT.
-- Czy przedmiot zapisany w rekordach serwera pojawia się w ekwipunku w grze.
-- Zachowanie launchera KCD:MP i jego anty-cheatu wobec wstrzykniętej DLL.
-
-## Jak odtworzyć sprawdzenia bez gry
+## 1. Pakiet testowy (budowa i kontrola bez gry)
 
 ```sh
-./scripts/test.sh --build-dir <katalog>                                  # testy + smoke prawdziwej DLL
-./scripts/live_companion.sh <katalog> <SDK>/server/windows              # prawdziwy serwer, gracz wirtualny po adresie IP, zwykły gracz (D14)
-./scripts/live_companion.sh <katalog> <SDK>/server/windows code         # ścieżka zgodności starszych trenerów (/kt_link)
+export PATH=/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH
+./scripts/test.sh --build-dir build-054 --no-smoke        # lub bez --no-smoke, gdy nie działa gra ani launcher
+./scripts/prepare_054_test_package.sh build-054 \
+    /c/Users/lukib/Downloads/kcdmp-server-054/srv/windows \
+    --tables "C:\XboxGames\Kingdom Come- Deliverance II\Content"
 ```
+
+Skrypt: kopiuje trenera (`KCD2Trainer-V2.exe`, `.dll`, `-ItemGiver.exe`) i serwer 0.54.0 do `build-054/pkg-054/`,
+dodaje `kt_freeroam.lua`, `kt_vitals.lua`, `kt_grant.lua`, `kt_settings.lua` (dostarczane ustawienia: `enabled = true`,
+`who = "everyone"`, `allow_address_link = true`; jedyna zmiana: `bind = "127.0.0.1"`), zapisuje `server.toml`
+(`[master] url = ""` — serwer nigdzie się nie ogłasza, port gry `127.0.0.1:7777`, companion `127.0.0.1:27880`,
+`level = "klaster"`, `[client] scripts = "gamemodes/freeroam/client"`), eksportuje katalog przedmiotów własnym
+`tools/KcdMp.ExportTables.exe` z Twojej kopii gry (tylko odczyt; bez `--tables` pakiet przyjmuje przedmioty niezweryfikowane)
+i **uruchamia kopię serwera na innych portach**, sprawdzając: wersję 0.54.0, protokół 138, tryb `freeroam`, linie
+`[kt_vitals] listening` / `[kt_grant] … grants ON for everyone`, odpowiedź `/kt/v1/capabilities`, brak błędów Lua.
+Oczekiwany koniec: `headless check: OK`. Sumy kontrolne: `build-054/pkg-054/SHA256SUMS.txt`.
+
+## 2. Przygotowanie (raz)
+
+1. W launcherze (Options): wpisz nick (np. `BonifacyBrown`), **nie** będziesz adminem — admina daje `server.toml`, a tu
+   go nie ma. Wyłącz BSP/inne mody ładowane razem z V2.
+2. Skopiuj `build-054/pkg-054/trainer/*` w stałe miejsce (np. `C:\KCD2Trainer-V2-054\`). Loader szuka `KCD2Trainer-V2.dll`
+   obok siebie.
+3. Zamknij grę i serwery, które nie są testem. Logi sprzed testu: zachowaj `%LOCALAPPDATA%\KcdMp\client.log` jako
+   `client.pre054.log`, żeby sesja 0.54.0 była odróżnialna.
+
+## 3. Procedura (każdy krok ma dowód w logu)
+
+| Krok | Czynność | Dowód / czego szukać |
+|---|---|---|
+| 1 | `build-054\pkg-054\server\start-server.cmd` (Zapora Windows może zapytać o dostęp: tylko sieć prywatna / odmów — testujesz na tej maszynie) | konsola: `KcdMp.Server 0.54.0 (protocol 138) starting`, `[kt_grant] 1.3.0: grants ON for everyone`, `[kt_vitals] listening on TCP 127.0.0.1:27880`, `freeroam on klaster` |
+| 2 | `KcdMp_launcher.exe` → **Direct connect** → `127.0.0.1:7777` → Connect (pierwsze ładowanie dłuższe) | serwer: `<nick> connected`, `client.log`: `KcdMp_client 0.54.0`, `protocol v138`, `-KcdMp_connect 127.0.0.1:7777` w `cmdline:` |
+| 3 | Gdy postać stoi w świecie: **nic nie wpisuj na czacie**; uruchom `KCD2Trainer-V2.exe` | `%LOCALAPPDATA%\KCD2Trainer-V2\logs\loader.log` i `trainer.log`: injekcja, `-> Active` |
+| 4 | `trainer.log` — linia sesji | `session: multiplayer (KCD:MP) (KcdMp_client.dll loaded: yes, version 0.54.0, protocol 138, -KcdMp_connect address: present)` |
+| 5 | Anty-cheat/launcher: czy po wstrzyknięciu gra działa, nie wyrzuca, nie raportuje „edited game memory”? | `client.log` po wstrzyknięciu (szukaj `anti-cheat`, `memory`, `disconnect`, `kick`), konsola serwera; **zapisz dosłownie** |
+| 6 | INSERT → karta **Multiplayer** | „Klient KCD:MP: 0.54.0 (protokół 138)”, „Wersja serwera: 0.54.0 (protokół 138)”, brak żółtej uwagi o różnicy protokołów; `mp: session ok` w `trainer.log` |
+| 7 | „Twoja postać” | Działa: zdrowie/stamina z serwera (powiązanie po adresie IP `127.0.0.1`, jedyny gracz z adresu) |
+| 8 | **Dodawanie przedmiotu (priorytet użytkownika, D14)**: „Przedmioty” → „Jaspis” → ilość 5 → „Add to Inventory” | trener: „Dodano 5× … – postać `<nick>` – potwierdzone w rejestrze ekwipunku serwera (a → a+5)”; czat `[kt] added 5x Jasper`; serwer: `[kt_grant] <nick> (pid N) <- 5x bsmt_jaspis … confirmed=true`; **w grze** 5 sztuk w ekwipunku, także po ponownym wejściu na serwer |
+
+Kryterium sukcesu użytkownika: zwykły gracz (bez admina, bez `/kt_link`) dodaje przedmiot do **swojej** postaci w sesji
+0.54.0, a przedmiot jest w ekwipunku w grze. Jeśli któryś krok się nie powiedzie — zapisz numer kroku i dokładny tekst
+powodu z panelu (`no_player_at_address` = format `GetPlayerIP` prawdziwego gracza inny niż adres TCP, `KNOWN_ISSUES.md`;
+`ambiguous_address`; `unknown_item`; `12002` = brak companiona) i dołącz fragmenty `trainer.log`, `client.log`, konsoli serwera.
+
+## 4. Testy dodatkowe
+
+| # | Co sprawdzić | Bez klienta (zrobione) | W grze |
+|---|---|---|---|
+| A | Loader + overlay przy normalnym starcie | atrapa D3D12, prawdziwa DLL (smoke) | `-> Active`, menu widoczne, sterowanie wraca po zamknięciu |
+| B | Wstrzyknięcie do działającej gry | atrapa | `adopting a swap chain created before the hooks`, `-> Active`; przy `Error` gra opakowuje swap chain |
+| C | KCD:MP załadowany po trainerze | atrapa z pustym `KcdMp_client.dll` | `session: switched to multiplayer`, `mp: worker started` |
+| D | Kontrola tożsamości: drugi klient z tego samego IP | test jednostkowy + Lua | `ambiguous_address`, nic nie zostaje nadane |
+| E | Nadanie niezapisane przez serwer | gracz wirtualny (0.54.0) | „NIE potwierdzono” |
+| F | Rozłączenie / restart serwera / ponowne wejście | nie | brak crasha, status wraca bez restartu gry |
+| G | 30 minut gry, kilka otwarć menu | nie | brak crasha z `KCD2Trainer-V2.dll` na stosie |
+| H | Funkcje „wymaga testu w grze” z `FEATURE_MATRIX.md` | jednostkowe / Lua | SP i MP osobno, zgodnie z opisem funkcji |
+
+## 5. Co robi pętla, a czego nie (granica zakresu)
+
+- Pętla **nie klika** w launcherze, **nie uruchamia** gry ani `KcdMp_launcher.exe` i niczego do nich nie wstrzykuje; kopię
+  serwera 0.54.0 uruchamia tylko do kontroli bez klienta i zatrzymuje wyłącznie własny proces.
+- Dotychczas dowiedzione bez klienta: serwer 0.54.0 + companion + stock `freeroam` ładują się razem
+  (`prepare_054_test_package.sh`), gracz wirtualny pod `127.0.0.1` dostaje przedmiot z potwierdzeniem `0 → 3`
+  (`live_companion.sh build-054 <serwer> address|code`), trener czyta wersję klienta i protokół (testy jednostkowe).
+- Nie dowiedzione: zachowanie klienta 0.54.0 i jego anty-cheatu wobec wstrzykniętej DLL; format `GetPlayerIP` prawdziwego
+  gracza; czy swap chain gry jest opakowany; czy przedmiot z rekordów serwera pojawia się w ekwipunku w grze.
+
+## 6. Jak odtworzyć sprawdzenia bez gry
+
+```sh
+./scripts/test.sh --build-dir build-054 [--no-smoke]                    # testy + smoke prawdziwej DLL (smoke tylko, gdy nie działa gra ani launcher)
+./scripts/live_companion.sh build-054 <serwer 0.54.0> address           # prawdziwy serwer, gracz wirtualny po adresie IP, zwykły gracz (D14)
+./scripts/live_companion.sh build-054 <serwer 0.54.0> code              # ścieżka zgodności starszych trenerów (/kt_link)
+./scripts/prepare_054_test_package.sh build-054 <serwer 0.54.0> [--tables <gra>]   # pakiet testowy + kontrola serwera
+```
+
+Poprzednia procedura (0.52.0/128, gałąź `ralph/kcd2trainer-v2`, `git show dd1fb00:docs/MP_REAL_TEST_REPORT.md`) została
+zastąpiona; testy 0.52.0 pozostają w repozytorium jako regresja.

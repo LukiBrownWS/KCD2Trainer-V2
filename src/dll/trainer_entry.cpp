@@ -322,6 +322,8 @@ void start_mp_services(const SessionInfo& session) {
     if (code.empty()) log::warn("mp: BCryptGenRandom failed - no link code, the companion cannot be linked");
     g_http = new net::WinHttpClient();
     g_mp_poller = new MultiplayerPoller(*g_http, session, config, code, [](const std::string& line) { log::info(line); });
+    // -KcdMp_connect can be on the command line before KcdMp_client.dll is mapped: keep asking for the build.
+    g_mp_poller->set_client_probe([] { return detect_session(); });
     g_mp_source = new MultiplayerDataSource(g_mp_poller);
     // Stage 5: item grants through the same companion and link code. Bound to this session's server
     // and -KcdMp_name; unavailable (with the reason) when no companion is configured.

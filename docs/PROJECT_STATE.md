@@ -13,8 +13,12 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   (`ralph/kcd2trainer-v2` = punkt odniesienia 0.52.0), build `build-054/`. Stan po iteracji 1: companion
   (kt_vitals 2.4.0, kt_grant 1.3.0) przechodzi `live_companion.sh` w trybach `address` i `code` na prawdziwym
   `KcdMp.Server 0.54.0` z graczem wirtualnym; test kontraktu API (`tests/lua/test_sdk_contract.lua`) pilnuje
-  27 używanych sygnatur względem `KcdMp.d.lua` 0.54.0. **Nie sprawdzone z prawdziwym klientem** (zainstalowany
-  0.53.0/138, test przez `KcdMp_launcher.exe` — `MP_REAL_TEST_REPORT.md`).
+  27 używanych sygnatur względem `KcdMp.d.lua` 0.54.0. **Nie sprawdzone z prawdziwym klientem.**
+  Po iteracji 2: zainstalowany klient jest **0.54.0** (samoaktualizacja launchera 2026-12-24 16:58, D16); trener
+  czyta wersję `KcdMp_client.dll` i protokół (log + panel Multiplayer, diagnostyka bez wpływu na funkcje); pakiet
+  testowy `scripts/prepare_054_test_package.sh` (serwer 0.54.0 + `kt_freeroam.lua` + companion + eksport tabel gry,
+  kontrola serwera bez klienta: OK); procedura testu przez `KcdMp_launcher.exe`, krok po kroku:
+  `MP_REAL_TEST_REPORT.md`. Test w grze 0.54.0 — nieprzeprowadzony.
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

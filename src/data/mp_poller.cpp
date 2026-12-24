@@ -84,6 +84,20 @@ void MultiplayerPoller::publish_change(const char* channel, ProbeState state, co
     if (log_) log_(line);
 }
 
+void MultiplayerPoller::refresh_client(double now) {
+    if (!client_probe_ || now < next_client_probe_) return;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!state_.client_version.empty()) return;  // known once, kept for the session
+    }
+    next_client_probe_ = now + 5.0;
+    const SessionInfo seen = client_probe_();
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.kcdmp_module_loaded = state_.kcdmp_module_loaded || seen.kcdmp_module_loaded;
+    state_.client_version = seen.client_version;
+    if (const auto protocol = kcdmp_protocol_for_version(seen.client_version)) state_.client_protocol = *protocol;
+}
+
 void MultiplayerPoller::tick(double now) {
     if (session_.mode != GameMode::Multiplayer) return;
     if (!started_) {
@@ -91,7 +105,9 @@ void MultiplayerPoller::tick(double now) {
         next_status_ = now;
         next_vitals_ = now;
         next_inventory_ = now;
+        next_client_probe_ = now;
     }
+    refresh_client(now);
     if (session_.endpoint && now >= next_status_) {
         poll_status();
         next_status_ = now + config_.status_interval_seconds;

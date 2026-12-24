@@ -25,7 +25,8 @@ i staminy, poprawkę attach.
    (czas pomijamy):
    - `KCD2Trainer-V2 attaching`
    - `Dx12Renderer: try_install() succeeded on attempt 1`
-   - `session: multiplayer (KCD:MP) (KcdMp_client.dll loaded: yes, -KcdMp_connect address: present)`
+   - `session: multiplayer (KCD:MP) (KcdMp_client.dll loaded: yes, version 0.54.0, protocol 138, -KcdMp_connect address: present)`
+     (od D16 linia niesie wersję klienta i protokół; aktualna procedura 0.54.0: `MP_REAL_TEST_REPORT.md`)
    - przy pierwszym uruchomieniu: `mp: no mp.ini yet - wrote a commented template (no companion configured)`
    - `mp: companion_port not set; the client's script system is NOT used in KCD:MP sessions ...`
    - `mp: worker started (server status every 10 s, companion every 1 s)`

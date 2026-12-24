@@ -814,3 +814,33 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   `check_targets` OK, `check_distribution: OK`.
 - **Dalej (iteracje 2–5):** odczyt wersji `KcdMp_client.dll` do diagnostyki sesji; macierz funkcji i teksty
   0.52.0/128 → 0.54.0/138; procedura testu przez `KcdMp_launcher.exe`; przegląd Codex; raport końcowy.
+
+## 2026-12-24 — Migracja do KCD:MP 0.54.0, iteracja 2: wersja klienta, pakiet testowy, procedura launchera
+
+- **Odkrycie:** zainstalowany klient (`C:\Users\lukib\Desktop\KCD2MULTIPLAYER\`) jest już **0.54.0** (`FileVersion`,
+  zmiana 2026-12-24 16:58, samoaktualizacja launchera); `client.log` jeszcze z 0.53.0. Działa tylko
+  `KcdMp_launcher.exe` (PID użytkownika, nie ruszany) → `--no-smoke`. Wniosek w D16.
+- **Git:** `git` z MSYS2 pokazuje fałszywe zmiany (8 plików) — używać `C:\Program Files\Git\cmd\git.exe`.
+- **TDD 1 (`7fe82fe`, D16):** `file_version_from_resource` (parser `VS_FIXEDFILEINFO`, testy na syntetycznych buforach),
+  `kcdmp_protocol_for_version` (tabela z changelogu 0.51–0.54), `ServerStatus.protocol` (prawdziwe ciało statusu
+  0.54.0 jako fixture: `"version":"0.54.0","protocol":138`), `SessionInfo.client_version`, pola w
+  `MultiplayerState`, linie panelu (klient, serwer, ostrzeżenie o różnych protokołach) i log sesji. Testy 458 → 470.
+- **Codex `7fe82fe`:** 0×P1, 1×P2 — wersja klienta czytana tylko przy tworzeniu pollera; gdy `-KcdMp_connect` jest w
+  wierszu poleceń, a `KcdMp_client.dll` mapuje się później, panel zostaje na „nie załadowany”. Poprawione:
+  `MultiplayerPoller::set_client_probe` (ponawia co 5 s, dopóki wersja nieznana; `detect_session` w trenerze),
+  2 testy (RED → GREEN). Testy 470 → 472.
+- **Pakiet testowy 0.54.0:** `kcdmp-companion/kt_vitals/kt_freeroam.lua` (stock `freeroam` + 4 wywołania companiona,
+  `freeroam.lua` nietknięty; `tests/lua/test_kt_freeroam.lua` 22 sprawdzenia, mutacja kolejności wywołań wykryta),
+  `scripts/prepare_054_test_package.sh` (kopiuje trenera i serwer, `server.toml` z `[master] url = ""`, eksportuje
+  tabele gry własnym `KcdMp.ExportTables.exe --game … --no-meshes`: 5604 klasy przedmiotów, `items.json` 14 MB;
+  uruchamia kopię serwera na innych portach i sprawdza: wersja 0.54.0, protokół 138, tryb `freeroam`, companion
+  nasłuchuje, `/kt/v1/capabilities` odpowiada, brak błędów Lua — wynik `headless check: OK`, tryb ze stockiem
+  ładuje 29 callbacków). Pakiet w `build-054/pkg-054/` (poza Git).
+- **Dokumenty:** `MP_REAL_TEST_REPORT.md` przepisany na 0.54.0 (stan wyjściowy, budowa pakietu, 8 kroków przez
+  `KcdMp_launcher.exe` z dowodem w logu każdego, testy dodatkowe, granica pętli); `FEATURE_MATRIX.md`
+  (`mp.session_info`, `mp.item_grant`), CHANGELOG/README companiona, `PROJECT_STATE.md`.
+- **Pełna regresja `build-054` (`--no-smoke`):** `check_layers` OK, `check_targets` OK, 472 testy natywne, Lua
+  95/123/22/144/14/9/50/57, `check_distribution: OK`.
+- **Dalej (iteracje 3–5):** przegląd Codex tej iteracji (poller, `kt_freeroam`, skrypt pakietu); teksty 0.52.0/128 w
+  pozostałych dokumentach (`KNOWN_ISSUES.md`, README companiona); czysty build Release z `rm -rf build-054` i SHA256;
+  raport końcowy `RALPH_REPORT.md`; test w grze 0.54.0 wykonuje użytkownik wg `MP_REAL_TEST_REPORT.md`.

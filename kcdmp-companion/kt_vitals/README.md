@@ -23,6 +23,7 @@ oficjalne API (docs.kcd-mp.com), za zgodą operatora.
 | `kt_grant.lua` | `GET /kt/v1/capabilities`, `POST /kt/v1/grant` (polityka, walidacja, `GivePlayerItem`, potwierdzenie) |
 | `kt_settings.lua` | **konfiguracja operatora** (port, wygasanie linku, polityka nadawania) |
 | `kt_host_example.lua` | kompletny przykład wpięcia w tryb gry (5 linii) |
+| `kt_freeroam.lua` | stock tryb `freeroam` serwera 0.54.0 z już wpiętym companionem (do własnego serwera testowego; `freeroam.lua` obok, bez zmian) |
 | `README.md`, `CHANGELOG.md`, `SHA256SUMS.txt` | dokumentacja i sumy kontrolne |
 
 ## Wymagania — KCD:MP 0.54.x

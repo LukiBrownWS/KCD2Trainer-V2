@@ -318,6 +318,51 @@ TEST(mp_poller_publishes_the_servers_protocol_from_its_status) {
     CHECK_EQ(poller.snapshot().server.protocol, 138);
 }
 
+// Codex review of D16 (P2): the trainer can start with -KcdMp_connect on the command line before KcdMp_client.dll is
+// mapped; the build must still show up once the module is there, without a restart.
+TEST(mp_poller_picks_up_the_client_build_that_loads_after_the_session_started) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    MultiplayerPoller poller(http, kt::classify_session(false, L"x.exe -KcdMp_connect 203.0.113.7:7777"), MpConfig{},
+                             "01Z0ZABJPX");
+    bool loaded = false;
+    std::string version;
+    poller.set_client_probe([&] {
+        return kt::classify_session(loaded, L"x.exe -KcdMp_connect 203.0.113.7:7777", version);
+    });
+    poller.tick(0.0);
+    CHECK(!poller.snapshot().kcdmp_module_loaded);
+    CHECK(poller.snapshot().client_version.empty());
+
+    loaded = true;
+    version = "0.54.0";
+    poller.tick(1.0);  // probed at most every 5 seconds
+    CHECK(poller.snapshot().client_version.empty());
+    poller.tick(6.0);
+    const auto s = poller.snapshot();
+    CHECK(s.kcdmp_module_loaded);
+    CHECK_EQ(s.client_version, std::string("0.54.0"));
+    CHECK_EQ(s.client_protocol, 138);
+
+    version = "0.53.0";  // once the build is known it is not probed again
+    poller.tick(100.0);
+    CHECK_EQ(poller.snapshot().client_version, std::string("0.54.0"));
+}
+
+// A module that is loaded but whose version resource cannot be read keeps being probed (the read can succeed later).
+TEST(mp_poller_keeps_probing_while_the_client_version_is_unreadable) {
+    FakeHttp http;
+    MultiplayerPoller poller(http, kt::classify_session(true, L"x.exe -KcdMp_connect 203.0.113.7:7777"), MpConfig{},
+                             "01Z0ZABJPX");
+    std::string version;
+    poller.set_client_probe([&] { return kt::classify_session(true, L"x.exe -KcdMp_connect 203.0.113.7:7777", version); });
+    poller.tick(0.0);
+    CHECK(poller.snapshot().client_version.empty());
+    version = "0.52.1";
+    poller.tick(6.0);
+    CHECK_EQ(poller.snapshot().client_protocol, 128);
+}
+
 TEST(mp_poller_companion_address_can_change_while_running) {
     FakeHttp http;
     http.status_replies.push_back(ok(kStatus));
