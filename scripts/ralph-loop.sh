@@ -15,13 +15,15 @@ check_status() {
     head -50 "$SPEC_FILE" | sed -n '/^---$/,/^---$/p' | grep -qiE 'status:.*(open|active)'
 }
 
-# run_agent <system prompt> <prompt file>
+# run_agent <system prompt> <prompt file> [time limit in seconds, 0 = none]
 run_agent() {
+    local bounded=()
+    [[ "${3:-0}" != 0 ]] && bounded=(timeout -k 30 "$3")
     if [[ "$BACKEND" == "codex" ]]; then
-        codex exec --dangerously-bypass-approvals-and-sandbox \
+        "${bounded[@]}" codex exec --dangerously-bypass-approvals-and-sandbox \
             --config "developer_instructions=$1" $EXTRA_FLAGS - < "$2"
     else
-        claude -p --dangerously-skip-permissions $EXTRA_FLAGS --append-system-prompt "$1" < "$2"
+        "${bounded[@]}" claude -p --dangerously-skip-permissions $EXTRA_FLAGS --append-system-prompt "$1" < "$2"
     fi
 }
 
@@ -57,7 +59,7 @@ while true; do
         SYSTEM="Ralph owner task $id. Spec (constraints apply, its desired state is not the task): $SPEC_FILE
 
 $(cat "$SPEC_FILE")"
-        run_agent "$SYSTEM" "$STATE/tasks/$id.prompt.md"
+        run_agent "$SYSTEM" "$STATE/tasks/$id.prompt.md" "${RALPH_TASK_TIMEOUT:-7200}"
         q finish "$id" --exit $?
     elif check_status && [[ $iteration -lt $MAX_ITERATIONS ]]; then
         idle=0
@@ -84,4 +86,5 @@ $(cat "$SPEC_FILE")" "$PROMPT_FILE"
     sleep "${RALPH_PAUSE_BETWEEN:-2}"
 done
 kill "$HEARTBEAT" 2>/dev/null
+rm -f "$STATE/heartbeat"
 exit 0

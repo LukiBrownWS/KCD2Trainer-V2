@@ -20,6 +20,7 @@ task=$(printf '%s\n' "$prompt" | sed -n '/^--- ZADANIE ---$/{n;p;}' | tr -d '\r'
 echo "$task" >> "$FAKE_LOG"
 if [ "$task" = first ]; then python "$FAKE_CLI" task "added while first ran" > /dev/null; fi
 if [ "$task" = broken ]; then exit 7; fi
+if [ "$task" = hang ]; then sleep 60; fi
 if [ "$task" = silent ]; then exit 0; fi
 printf 'STATUS: done\nok\n' > "$report"
 """
@@ -91,6 +92,13 @@ class Queue(Base):
         self.cli("next")
         self.assertIn("przerwan", (self.home / "tasks" / "1.prompt.md").read_text(encoding="utf-8"))
 
+    def test_a_second_runner_cannot_requeue_the_task_of_a_live_one(self):
+        self.cli("task", "a")
+        self.cli("next")
+        (self.home / "heartbeat").write_text("")
+        self.assertNotEqual(self.cli("recover", check=False).returncode, 0)
+        self.assertEqual(self.statuses(), {"a": "running"})
+
     def test_parallel_adds_lose_nothing(self):
         procs = [subprocess.Popen([sys.executable, str(CLI), "task", f"t{i}"], env=self.env,
                                   stdout=subprocess.DEVNULL) for i in range(20)]
@@ -141,6 +149,12 @@ class Runner(Base):
     def test_tasks_come_before_spec_iterations_which_stay_capped(self):
         self.cli("task", "urgent")
         self.assertEqual(self.run_loop("active"), ["urgent"] + ["spec"] * 5)
+
+    def test_a_hung_task_times_out_and_the_queue_goes_on(self):
+        self.cli("task", "hang")
+        self.cli("task", "fine")
+        self.run_loop(RALPH_TASK_TIMEOUT="5")
+        self.assertEqual(self.statuses(), {"hang": "failed", "fine": "done"})
 
     def test_interrupted_task_is_run_again_after_restart(self):
         self.cli("task", "again")

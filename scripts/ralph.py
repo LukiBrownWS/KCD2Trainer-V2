@@ -133,12 +133,16 @@ def cmd_tasks(args):
             print(f"     raport: {task['report']}")
 
 
+def runner_alive():
+    try:
+        return time.time() - (home() / "heartbeat").stat().st_mtime < HEARTBEAT_STALE_S
+    except OSError:
+        return False
+
+
 def cmd_status(args):
     data = load()
-    try:
-        alive = time.time() - (home() / "heartbeat").stat().st_mtime < HEARTBEAT_STALE_S
-    except OSError:
-        alive = False
+    alive = runner_alive()
     try:
         activity = (home() / "activity").read_text(encoding="utf-8").strip()
     except OSError:
@@ -228,8 +232,14 @@ def cmd_finish(args):
 
 
 def cmd_recover(args):
-    """Called by a starting runner: whatever is still 'running' was interrupted."""
+    """Called by a starting runner: whatever is still 'running' was interrupted.
+
+    Refused while another runner is alive; claiming the heartbeat under the lock makes this one it.
+    """
     with queue() as data:
+        if runner_alive():
+            raise SystemExit("ralph: inny runner już działa na tej kolejce (po awarii odczekaj 30 s)")
+        (home() / "heartbeat").touch()
         for task in data["tasks"]:
             if task["status"] == "running":
                 task.update(status="pending", error="przerwane (restart runnera); wróciło do kolejki")
