@@ -124,8 +124,9 @@ class Runner(Base):
         log = self.root / "order.log"
         e = dict(self.env, FAKE_LOG=log.as_posix(), FAKE_CLI=CLI.as_posix(), RALPH_EXIT_WHEN_IDLE="1",
                  RALPH_QUEUE=CLI.as_posix(), MSYS2_PATH_TYPE="inherit", MSYSTEM="UCRT64", **env)
-        script = ('chmod +x "$(cygpath -u "$1")/claude"; export PATH="$(cygpath -u "$1"):/usr/bin:$PATH"; '
-                  'exec bash "$2" "$3" "$4" claude ""')
+        # MSYS2's own cygpath (Git's maps /tmp elsewhere), and never fall through to a real claude
+        script = ('d="$(/usr/bin/cygpath -u "$1")"; chmod +x "$d/claude"; export PATH="$d:/usr/bin:$PATH"; '
+                  '[ "$(command -v claude)" = "$d/claude" ] || exit 99; exec bash "$2" "$3" "$4" claude ""')
         p = subprocess.run([BASH, "-c", script, "x", fake.as_posix(), (SCRIPTS / "ralph-loop.sh").as_posix(),
                             spec.as_posix(), self.root.as_posix()],
                            env=e, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
