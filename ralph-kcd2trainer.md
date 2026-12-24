@@ -89,11 +89,13 @@ rozwiązanie na brak dostępu do jakiegoś API. Gdy funkcja wymagałaby takiego 
   `V1_V2_COMPARISON.md`, `MP_REAL_TEST_REPORT.md`.
 - Materiały 0.52.x lokalnie: `C:/Users/lukib/Downloads/kcdmp-sdk/` (`KcdMp.d.lua`, `KcdMp-client.d.lua`,
   `llms-small.txt`, `server/windows/`), `~/Downloads/KcdMp-0.51.0-win-x64*`, `KcdMp-0.52.1-win-x64*`. Materiały
-  0.54.0 nie są jeszcze pobrane — szukaj ich online (`docs.kcd-mp.com`, wydania projektu) i zapisz źródło/datę w
-  `DECISIONS.md`.
-- Zainstalowany klient: `C:\Users\lukib\Desktop\KCD2MULTIPLAYER\`. Sprawdź jego wersję i `protocol` w
-  `%LOCALAPPDATA%\KcdMp\client.log` na początku pracy; jeśli to już 0.54.0/protocol 138, test przez
-  `KcdMp_launcher.exe` wobec własnego lokalnego serwera ma pierwszeństwo nad testem z graczem wirtualnym.
+  0.54.0 pobrane 2026-12-24 (iteracja 1, źródła i SHA256 w `DECISIONS.md` D15): dokumentacja i definicje Lua w
+  `C:/Users/lukib/Downloads/kcdmp-054-docs/`, serwer w `C:/Users/lukib/Downloads/kcdmp-server-054/srv/windows`
+  (`KcdMp.Server 0.54.0 (protocol 138)`); gałąź migracyjna `ralph/kcd2trainer-v2-054`, build `build-054/`.
+  Klienta 0.54.0 (`KcdMp-0.54.0-win-x64.zip` z kcd-mp.com/download) pętla nie pobiera ani nie instaluje.
+- Zainstalowany klient: `C:\Users\lukib\Desktop\KCD2MULTIPLAYER\` — **0.53.0, protocol 138** (iteracja 1; ten sam
+  protokół co serwer 0.54.0, 0.53.0 podniosło 128→138). Sprawdź go w `%LOCALAPPDATA%\KcdMp\client.log`; jeśli to
+  0.54.0/138, test przez `KcdMp_launcher.exe` wobec własnego serwera ma pierwszeństwo nad graczem wirtualnym.
 
 ## Skills
 
