@@ -787,3 +787,21 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   tryb testu na żywo i stare procedury z `/kt_link`), 1×P3 — poprawione; ponowny przegląd: „no P1/P2”.
   Po poprawkach czysty build + `test.sh` ze smoke i `live_companion.sh` (domyślnie `address`) zielone.
   Spec: `status: blocked` (brak prawdziwego gracza).
+
+## 2026-12-24 — Migracja do KCD:MP 0.54.0 / protocol 138, iteracja 1: audyt, gałąź, serwer 0.54.0
+
+- **Stan zabezpieczony:** `git status` czysty (poza nieśledzonym `build-verify.log` użytkownika), HEAD `e75b931`,
+  nowa gałąź `ralph/kcd2trainer-v2-054`; `ralph/kcd2trainer-v2` bez zmian (punkt odniesienia 0.52.0). Działał
+  `KcdMp_launcher.exe` (PID użytkownika, nie ruszany) → `test.sh --no-smoke`, smoke pominięty.
+- **Zainstalowany klient:** `client.log` — `KcdMp_client 0.53.0`, `protocol v138` (nie 0.54.0; nie aktualizowany).
+- **Audyt:** changelog i dokumentacja `docs.kcd-mp.com` pobrane online (źródła i skróty SHA256 w D15). 0.52.x =
+  protokół 128, 0.53.0 → 138, 0.54.0 = 138. API Lua serwera: 0 usuniętych, 42 dodane, 27 funkcji używanych
+  przez companion bez zmian w opisie; `NLua.dll` identyczny; `server.toml` tylko dodatki.
+- **Serwer 0.54.0** pobrany do `C:/Users/lukib/Downloads/kcdmp-server-054/` (zip `0d8dc558…`), rozpakowany do
+  `srv/`; `live_companion.sh` kopiuje go do `build-054/live-server/`, oryginał nietknięty.
+- **Build:** czysty Release `build-054/` z `e75b931`; `test.sh --build-dir build-054 --no-smoke`: check_layers OK,
+  check_targets OK, **458/458**, Lua 95/123/14/9/50/57, `check_distribution: OK`.
+- **Test na żywo na `KcdMp.Server 0.54.0 (protocol 138)`** (`live_companion.sh build-054 <srv> address|code`):
+  `address` — `Dodano 3× Cuman shield – postać KtTester – potwierdzone … (0 → 3)`, bez `/kt_link`, gracz nie jest
+  adminem; `code` — `Dodano 2×` (0 → 2), „NIE potwierdzono” dla nadania niezapisanego, `no_player_at_address`
+  dla niepowiązanego adresu. Companion działa bez zmian kodu. To jest gracz wirtualny na serwerze — nie klient w grze.

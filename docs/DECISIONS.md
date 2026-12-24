@@ -283,3 +283,54 @@ z identycznymi klasami.
 - **Przy okazji (prawdziwy `KcdMp.Server` 0.52.0):** `tostring()` obiektu .NET `IPAddress` w NLua daje
   `"127.0.0.1: <hash>"`, więc w 2.3.0 powiązanie po adresie nie mogło zadziałać na żadnym serwerze.
   Poprawione w kt_vitals 2.4.0 (`Address:ToString()` + `normalize_address`).
+
+## D15 — Migracja do KCD:MP 0.54.0 / protocol 138: gałąź, audyt różnic, zakres zmian (2026-12-24)
+
+- **Zmiana kierunku zatwierdzona przez użytkownika (2026-12-24)** — zastępuje cel 0.52.0/128 z D9/D14. Nie
+  aktualizujemy do wersji pośredniej; docelowo klient i serwer 0.54.0, protocol 138.
+- **Gałąź:** `ralph/kcd2trainer-v2-054`, utworzona z `e75b931` (HEAD `ralph/kcd2trainer-v2`). Uzasadnienie:
+  `ralph/kcd2trainer-v2` zostaje niezmieniona jako punkt odniesienia dla 0.52.0/128 (build `build-reset/`);
+  migracja ma osobną historię (`git log ralph/kcd2trainer-v2..HEAD`). Nowy build: `build-054/`. Nic nie
+  zostało zresetowane ani usunięte; nieśledzony `build-verify.log` użytkownika pozostawiony.
+- **Źródła audytu (pobrane 2026-12-24 ok. 16:08 UTC do osobnych katalogów poza repozytorium):**
+
+  | Dokument | Adres | SHA256 (początek) |
+  |---|---|---|
+  | Changelog (v0.54.0, v0.53.0, v0.52.1, v0.52.0) | https://kcd-mp.com/changelog | `5c12de32…` |
+  | Strona pobierania (wersje, linki) | https://kcd-mp.com/download | `506e92df…` |
+  | Indeks dokumentacji | https://docs.kcd-mp.com/llms.txt | `7e46c60a…` |
+  | Definicje API serwera (LuaLS) | https://docs.kcd-mp.com/KcdMp.d.lua | `5b2cd629…` |
+  | Definicje API klienta (LuaLS) | https://docs.kcd-mp.com/KcdMp-client.d.lua | `1623f0ef…` |
+  | Dokumentacja skrócona | https://docs.kcd-mp.com/llms-small.txt | `25f65a9d…` |
+  | Przewodniki, Lua server API, C# plugins | https://docs.kcd-mp.com/_llms-txt/{getting-started-and-guides,lua-server-api,c-plugins}.txt | `44c18e64…`, `2b475a51…`, `5de7cd1d…` |
+  | Serwer 0.54.0 (Windows/Linux/ARM64) | https://github.com/dintech-rappy/kcd-mp-releases/releases/download/v0.54.0/KcdMp-server-0.54.0.zip | `0d8dc558…` |
+
+  Porównanie z lokalnym SDK 0.52.0 (`C:/Users/lukib/Downloads/kcdmp-sdk/`).
+- **Wyniki audytu (0.52.0 → 0.54.0):**
+  - **Protokół:** 0.52.x = **128**; **0.53.0 podnosi do 138**; 0.54.0 zostaje na **138** (changelog podaje
+    „Protocol 138” przy obu). Zainstalowany klient 0.53.0 (`client.log`: `protocol v138`) mówi więc tym samym
+    protokołem co serwer 0.54.0. Trener nie używa protokołu KCD:MP: dane i nadania idą własnym HTTP/TCP
+    companiona (`/kt/v1/…`, `PROTOCOL = 1`), więc 128→138 nie zmienia jego formatu.
+  - **API Lua serwera:** 1099 → 1141 funkcji; **0 usuniętych**; jedna zmiana sygnatury (`SetActorAnim`:
+    opcjonalny czwarty argument `opts`); 42 nowe (kurczaki, swobodny ruch, dokumenty, stamina koni,
+    `SetPlayerCanEquip`/`OnPlayerEquip`, `FollowPlayer`, …). **Wszystkie 27 nazw API używanych przez companion
+    (`GetPlayers`, `GetPlayerIP`, `GetPlayerInventory`, `GivePlayerItem`, `GetItemInfo`, `IsPlayerAdmin`,
+    `RegisterCommand`, `SetTimer`, …) mają identyczne bloki dokumentacji** (porównanie `KcdMp.d.lua`).
+    `NLua.dll` jest bit w bit ten sam (SHA256 równy), więc `luanet.import_type` i gniazda .NET, na których
+    stoi listener companiona, działają jak w 0.52.0; dokumentacja nadal opisuje `luanet` jako dostępne dla
+    zaufanych skryptów.
+  - **`server.toml`:** tylko dodatki — `[world] chickens`/`chicken_respawn`, `[mods] protect`, `[combat] sync`
+    (domyślnie `1` = jak dotąd), większe limity interfejsu WWW. Klucze użyte w `live_companion.sh`
+    (`[server]`, `[gamemode]`, `[master] url`) bez zmian.
+  - **0.54.0:** poprawki głosu i śniegu, aktualizacja launchera z GitHuba, poprawka awarii poziomu w walce,
+    `GetHorseGear` zwraca tylko faktycznie noszone. Nic z tego nie dotyka `GetPlayerInventory`/`GivePlayerItem`.
+  - **0.53.0 (klient):** wolny ruch w TPP, szyfrowane mody serwera, wspólne kurczaki; **„Fixed snow being
+    reported by the anti-cheat as edited game memory”** — klient ma anty-cheat czytający pamięć gry. Jego
+    zachowanie wobec wstrzykniętej DLL trenera wymaga testu w grze (nie omijamy go; granica zakresu w spec).
+  - **Czego audyt nie rozstrzyga:** zachowanie `KcdMp_client.dll` 0.54.0 wobec wstrzyknięcia i format
+    `GetPlayerIP` prawdziwego gracza — to wymaga klienta i testu przez `KcdMp_launcher.exe`
+    (`MP_REAL_TEST_REPORT.md`). Zainstalowany klient to 0.53.0 (pętla go nie aktualizuje).
+- **Zakres zmian w kodzie wynikający z audytu:** companion bez zmian funkcjonalnych (dowód: test na żywo wobec
+  serwera 0.54.0, `WORKLOG.md`); test kontraktu API companiona względem `KcdMp.d.lua` 0.54.0; wykrywanie
+  sesji KCD:MP w trenerze jest niezależne od wersji (`KcdMp_client.dll` + `-KcdMp_connect`), dodajemy odczyt
+  wersji pliku klienta do diagnostyki; teksty i dokumenty 0.52.0/128 → 0.54.0/138.
