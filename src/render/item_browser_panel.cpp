@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <charconv>
 
-#include "items/item_details.hpp"
-#include "items/inventory_view.hpp"
-#include "items/item_icons.hpp"
+#include "catalog/item_details.hpp"
+#include "render/inventory_view.hpp"
+#include "catalog/item_catalog.hpp"
 #include "render/ui_common.hpp"
 
 namespace kt::render {

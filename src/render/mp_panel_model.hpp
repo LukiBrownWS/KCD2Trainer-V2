@@ -6,7 +6,7 @@
 
 #include "contracts/item_grant.hpp"
 #include "contracts/multiplayer_state.hpp"
-#include "items/item_repository.hpp"
+#include "catalog/item_catalog.hpp"
 
 namespace kt::render {
 

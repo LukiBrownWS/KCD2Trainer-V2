@@ -13,14 +13,10 @@
 #include <string>
 #include <vector>
 
-#include "items/item_database.hpp"
-#include "items/item_search.hpp"
-#include "items/item_templates.hpp"
+#include "catalog/item_catalog.hpp"
 #include "pak/zip_archive.hpp"
 
 namespace kt::items {
-
-struct IconAtlas;  // items/item_icons.hpp
 
 struct PakRef {
     std::wstring path;    // empty = not available
@@ -45,44 +41,23 @@ struct ItemLoadPlan {
 
 using PakOpener = std::function<std::unique_ptr<pak::IByteSource>(const std::wstring& path, std::string& why)>;
 
-struct LoadedItems {
-    LoadedItems() = default;
-    // `index` refers to `db` inside this same object: never copy or move it (review M10).
-    LoadedItems(const LoadedItems&) = delete;
-    LoadedItems& operator=(const LoadedItems&) = delete;
-    ItemDatabase db;
-    std::unique_ptr<ItemSearchIndex> index;  // over `db` (same object, never moved after construction)
-    std::size_t mods_total = 0;
-    std::size_t mods_with_items = 0;
-    std::vector<std::string> notes;  // non-fatal problems: missing localization, unreadable mod paks, ...
-    std::string game_data_label;     // for exports
-};
-
-enum class RepoState { Idle, Loading, Ready, Failed };
-
-struct RepoStatus {
-    RepoState state = RepoState::Idle;
-    std::string message;         // what is happening / why it failed
-    std::string export_message;  // result of the last export
-};
-
 // Writes `text` as `file_name` somewhere sensible; path_shown is what the UI may display.
 using ExportWriter =
     std::function<bool(const std::string& file_name, const std::string& text, std::string& path_shown, std::string& why)>;
 
-class ItemRepository {
+class ItemRepository final : public IItemCatalog {
 public:
     // `cancelled` is polled between sources; when it returns true the load stops as Failed.
     void load(const ItemLoadPlan& plan, const PakOpener& open, const std::function<bool()>& cancelled = nullptr);
     void fail(std::string reason);  // e.g. the worker caught an exception while loading
     void report_export_error(std::string message);  // an export failed; the loaded data stays usable
-    RepoStatus status() const;
-    std::shared_ptr<const LoadedItems> snapshot() const;
+    RepoStatus status() const override;
+    std::shared_ptr<const LoadedItems> snapshot() const override;
     // Worker side, after load(): reads the icons of the loaded items. Returns one line for the log.
     std::string load_icons(const ItemLoadPlan& plan, const PakOpener& open, const std::function<bool()>& cancelled = nullptr);
-    std::shared_ptr<const IconAtlas> icons() const;  // null until loaded, or when there are none
+    std::shared_ptr<const IconAtlas> icons() const override;
 
-    void request_export(std::vector<std::string> ids, ExportFormat fmt);  // any thread (the UI)
+    void request_export(std::vector<std::string> ids, ExportFormat fmt) override;
     // Worker side: writes the oldest queued export. false when nothing was queued.
     bool process_exports(const ExportWriter& write, int year, int month, int day, int hour, int minute, int second,
                          int millisecond);

@@ -2,7 +2,8 @@
 
 #include <map>
 
-#include "items/item_browser_model.hpp"
+#include "render/item_browser_model.hpp"
+#include "items/item_repository.hpp"
 #include "zip_builder.hpp"
 
 using namespace kt::items;

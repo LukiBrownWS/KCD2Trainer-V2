@@ -1,4 +1,4 @@
-#include "items/item_templates.hpp"
+#include "catalog/item_templates.hpp"
 
 #include <cstdio>
 

@@ -9,7 +9,7 @@
 
 #include "data/mp_inventory.hpp"
 #include "data/mp_poller.hpp"
-#include "items/inventory_view.hpp"
+#include "render/inventory_view.hpp"
 #include "render/mp_panel_model.hpp"
 
 using namespace kt;

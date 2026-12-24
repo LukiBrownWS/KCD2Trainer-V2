@@ -33,6 +33,8 @@ done
 ./scripts/check_layers.sh
 
 cmake -S . -B "$BUILD_DIR" -G Ninja
+# The layer libraries link only downwards; A and B never reach Lua, the providers or KCD:MP.
+./scripts/check_targets.sh "$BUILD_DIR"
 # One retry: a freshly linked DLL is sometimes briefly locked by an on-access scanner ("cannot open
 # output file ...: Permission denied"). A real compile/link error fails the second run too.
 if ! ninja -C "$BUILD_DIR" -j1; then

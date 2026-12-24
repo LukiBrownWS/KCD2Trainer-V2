@@ -1,4 +1,4 @@
-#include "items/item_database.hpp"
+#include "catalog/item_database.hpp"
 
 #include <charconv>
 #include <cmath>

@@ -1,9 +1,9 @@
-#include "items/inventory_view.hpp"
+#include "render/inventory_view.hpp"
 
 #include <algorithm>
 #include <utility>
 
-#include "items/item_search.hpp"
+#include "catalog/item_search.hpp"
 
 namespace kt::items {
 

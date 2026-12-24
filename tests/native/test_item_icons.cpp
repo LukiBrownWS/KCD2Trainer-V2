@@ -3,7 +3,7 @@
 #include <map>
 #include <string>
 
-#include "items/item_details.hpp"
+#include "catalog/item_details.hpp"
 #include "items/item_icons.hpp"
 #include "zip_builder.hpp"
 

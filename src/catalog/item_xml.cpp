@@ -1,4 +1,4 @@
-#include "items/item_xml.hpp"
+#include "catalog/item_xml.hpp"
 
 namespace kt::items {
 namespace {

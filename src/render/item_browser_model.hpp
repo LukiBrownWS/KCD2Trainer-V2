@@ -1,14 +1,14 @@
 // ItemBrowser UI state, without ImGui: the query, the current results, the selected record and the
 // export checklist. The ImGui panel (render/item_browser_panel.cpp) only draws this and forwards
 // clicks. Searching is in-memory over an immutable snapshot and re-runs only when the query or the
-// snapshot changed; no file access happens here (exports are queued to ItemRepository's worker).
+// snapshot changed; no file access happens here (exports are queued to the catalogue worker).
 #pragma once
 #include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
-#include "items/item_repository.hpp"
+#include "catalog/item_catalog.hpp"
 
 namespace kt::items {
 
@@ -16,7 +16,7 @@ enum class CopyKind { Id, Xml, Json };
 
 class ItemBrowserModel {
 public:
-    explicit ItemBrowserModel(ItemRepository& repo) : repo_(repo) {}
+    explicit ItemBrowserModel(IItemCatalog& repo) : repo_(repo) {}
 
     void refresh();  // once per frame
     ItemQuery& query() { return query_; }
@@ -39,7 +39,7 @@ public:
 private:
     static bool same(const ItemQuery& a, const ItemQuery& b);
 
-    ItemRepository& repo_;
+    IItemCatalog& repo_;
     std::shared_ptr<const LoadedItems> data_;
     ItemQuery query_, last_query_;
     bool ran_ = false;

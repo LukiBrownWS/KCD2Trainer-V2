@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "items/item_model.hpp"
+#include "catalog/item_model.hpp"
 
 namespace kt::items {
 

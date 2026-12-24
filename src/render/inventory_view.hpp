@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "contracts/multiplayer_state.hpp"
-#include "items/item_database.hpp"
+#include "catalog/item_database.hpp"
 
 namespace kt::items {
 

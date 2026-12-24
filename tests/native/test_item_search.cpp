@@ -3,8 +3,8 @@
 #include <chrono>
 #include <string>
 
-#include "items/item_database.hpp"
-#include "items/item_search.hpp"
+#include "catalog/item_database.hpp"
+#include "catalog/item_search.hpp"
 
 using namespace kt::items;
 

@@ -8,7 +8,7 @@
 
 #include "config/settings.hpp"
 #include "contracts/item_grant.hpp"
-#include "items/item_database.hpp"
+#include "catalog/item_database.hpp"
 
 namespace kt::items {
 

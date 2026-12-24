@@ -2,8 +2,8 @@
 #include "test.hpp"
 
 #include "data/mp_item_grant.hpp"
-#include "items/item_database.hpp"
-#include "items/item_grant_form.hpp"
+#include "catalog/item_database.hpp"
+#include "render/item_grant_form.hpp"
 
 using namespace kt::items;
 

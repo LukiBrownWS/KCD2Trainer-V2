@@ -1,4 +1,4 @@
-#include "items/item_details.hpp"
+#include "catalog/item_details.hpp"
 
 #include <charconv>
 #include <cmath>

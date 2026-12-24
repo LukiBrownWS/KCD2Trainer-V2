@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "items/item_database.hpp"
+#include "catalog/item_database.hpp"
 
 namespace kt::items {
 

@@ -1,10 +1,2 @@
 # Known cross-layer includes still to be removed (docs/ARCHITECTURE.md). May only shrink.
-src/items/inventory_view.cpp -> src/items/item_search.hpp
-src/items/inventory_view.hpp -> src/items/item_database.hpp
-src/items/item_browser_model.hpp -> src/items/item_repository.hpp
-src/items/item_grant_form.hpp -> src/items/item_database.hpp
-src/render/dx12_renderer.cpp -> src/items/item_icons.hpp
-src/render/item_browser_panel.cpp -> src/items/item_details.hpp
-src/render/item_browser_panel.cpp -> src/items/item_icons.hpp
-src/render/main_window.cpp -> src/items/item_search.hpp
-src/render/mp_panel_model.hpp -> src/items/item_repository.hpp
+# Empty since 2026-12-23 (iteration 4): every include in src/ points down.

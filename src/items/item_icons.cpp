@@ -33,15 +33,6 @@ bool is_bc7_icon(const std::string& b) {
 
 }  // namespace
 
-std::optional<IconAtlas::Uv> IconAtlas::find(const std::string& icon_id) const {
-    const auto it = cells.find(lower(icon_id));
-    if (it == cells.end() || height == 0) return std::nullopt;
-    const float x = static_cast<float>(it->second % kColumns * kIconSize), y = static_cast<float>(it->second / kColumns * kIconSize);
-    const float w = static_cast<float>(kWidth), h = static_cast<float>(height), size = static_cast<float>(kIconSize);
-    // half a texel inside, so filtering never reaches the neighbouring icon
-    return Uv{(x + 0.5f) / w, (y + 0.5f) / h, (x + size - 0.5f) / w, (y + size - 0.5f) / h};
-}
-
 std::shared_ptr<const IconAtlas> build_icon_atlas(const ItemLoadPlan& plan, const ItemDatabase& db, const PakOpener& open,
                                                   const std::function<bool()>& cancelled, std::string& summary) {
     std::unordered_map<std::string, bool> wanted;  // -> already has a cell

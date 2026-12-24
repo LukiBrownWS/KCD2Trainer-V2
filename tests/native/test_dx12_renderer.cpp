@@ -9,6 +9,7 @@
 #include "render/item_browser_panel.hpp"
 #include "data/mp_data_source.hpp"
 #include "engine/sp_data_source.hpp"
+#include "items/item_repository.hpp"
 #include "test.hpp"
 
 #include <atomic>

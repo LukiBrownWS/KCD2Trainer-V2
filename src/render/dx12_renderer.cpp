@@ -1,6 +1,6 @@
 #include "render/dx12_renderer.hpp"
 
-#include "items/item_icons.hpp"
+#include "catalog/item_catalog.hpp"
 #include "render/dx12_hook.hpp"
 #include "render/item_browser_panel.hpp"
 #include "render/ui_font.hpp"

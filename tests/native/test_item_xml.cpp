@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "items/item_xml.hpp"
+#include "catalog/item_xml.hpp"
 
 using kt::items::XmlElement;
 

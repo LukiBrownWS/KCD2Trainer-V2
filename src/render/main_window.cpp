@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <vector>
 
-#include "items/item_search.hpp"
+#include "catalog/item_search.hpp"
 #include "render/item_browser_panel.hpp"
 #include "render/mp_panel.hpp"
 #include "render/mp_panel_model.hpp"

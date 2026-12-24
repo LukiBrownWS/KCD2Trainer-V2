@@ -2,9 +2,9 @@
 
 #include <string>
 
-#include "items/item_database.hpp"
-#include "items/item_details.hpp"
-#include "items/item_templates.hpp"
+#include "catalog/item_database.hpp"
+#include "catalog/item_details.hpp"
+#include "catalog/item_templates.hpp"
 #include "core/json.hpp"
 
 using namespace kt::items;

@@ -4,9 +4,9 @@
 # ("from-file -> included-file"), in scripts/layer_exceptions.txt; that list may only shrink: a new
 # violation fails, and so does a listed one that no longer exists.
 #
-#   A core       src/core, src/config, src/features, src/contracts
-#   B ui         src/render (menu, panels, overlay, renderer host), the item browser's view models
-#   C providers  native game data: src/engine (PE/AOB/RTTI/gEnv/tick hook), src/pak, the item catalogue
+#   A core       src/core, src/config, src/features, src/contracts, src/catalog (pure item catalogue types)
+#   B ui         src/render (menu, panels, overlay, view models, renderer host)
+#   C providers  native game data: src/engine (PE/AOB/RTTI/gEnv/tick hook), src/pak, src/items (game files)
 #   D lua        the optional Lua provider: script channel and everything that runs client Lua
 #   E mp         KCD:MP integration: src/net, src/data (session, status, companion)
 #   Z app        composition: src/dll, src/loader, src/injector, src/tools - may use everything
@@ -17,12 +17,11 @@ layer_of() {
     local f=$1
     case "$f" in
         src/dll/*|src/loader/*|src/injector/*|src/tools/*) echo Z ;;
-        src/core/*|src/config/*|src/features/*|src/contracts/*) echo A ;;
+        src/core/*|src/config/*|src/features/*|src/contracts/*|src/catalog/*) echo A ;;
         src/net/*|src/data/*) echo E ;;
         src/engine/script_channel.hpp|src/engine/player_state*|src/engine/player_features*|src/engine/buffs*) echo D ;;
         src/engine/sp_*|src/engine/esp_scan*|src/engine/game_engine*) echo D ;;
         src/engine/*|src/pak/*) echo C ;;
-        src/items/item_browser_model*|src/items/item_grant_form*|src/items/inventory_view*) echo B ;;
         src/items/*) echo C ;;
         src/render/*) echo B ;;
         *) echo "?" ;;
@@ -60,7 +59,7 @@ trap 'rm -f "$found" "$listed"' EXIT
 grep -v '^[[:space:]]*\(#\|$\)' "$exceptions" | sort -u >"$listed" || true
 
 # The list may only shrink: lower this cap whenever an exception is removed, never raise it.
-max_exceptions=10
+max_exceptions=0
 count=$(wc -l <"$listed" | tr -d ' ')
 if [ "$count" -gt "$max_exceptions" ]; then
     echo "check_layers: $exceptions has $count entries, more than the $max_exceptions allowed - fix the include instead" >&2

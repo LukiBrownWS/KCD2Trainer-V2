@@ -1,5 +1,5 @@
 // The "Ekwipunek" tab: item browser with ADD TO INVENTORY, presets, operation history. Draws
-// ItemBrowserModel and forwards clicks; never reads files (the data comes from ItemRepository's snapshot,
+// ItemBrowserModel and forwards clicks; never reads files (the data comes from the catalogue snapshot,
 // presets and history from the stores, exports are queued to the items worker).
 #pragma once
 #include <atomic>
@@ -12,14 +12,14 @@
 #include "config/settings.hpp"
 #include "contracts/item_grant.hpp"
 #include "contracts/multiplayer_state.hpp"
-#include "items/item_browser_model.hpp"
-#include "items/item_grant_form.hpp"
+#include "render/item_browser_model.hpp"
+#include "render/item_grant_form.hpp"
 
 namespace kt::render {
 
 class ItemBrowserPanel {
 public:
-    explicit ItemBrowserPanel(items::ItemRepository& repo) : repo_(repo), model_(repo) {
+    explicit ItemBrowserPanel(items::IItemCatalog& repo) : repo_(repo), model_(repo) {
         model_.query().language = items::Language::Polish;
         model_.query().hide_quest = true;
     }
@@ -59,7 +59,7 @@ private:
     void draw_grant_status(const GrantServiceView& v);  // availability + what the game / server reported
     items::GrantForm grant_form() const;
 
-    items::ItemRepository& repo_;
+    items::IItemCatalog& repo_;
     items::ItemBrowserModel model_;
     std::shared_ptr<const items::IconAtlas> icons_;
     std::uint64_t icon_texture_ = 0;
