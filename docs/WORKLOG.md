@@ -848,3 +848,18 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
 - **Dalej (iteracje 3–5):** przegląd Codex tej iteracji (poller, `kt_freeroam`, skrypt pakietu), jeśli limit minie; teksty 0.52.0/128 w
   pozostałych dokumentach (`KNOWN_ISSUES.md`, README companiona); czysty build Release z `rm -rf build-054` i SHA256;
   raport końcowy `RALPH_REPORT.md`; test w grze 0.54.0 wykonuje użytkownik wg `MP_REAL_TEST_REPORT.md`.
+
+## 2026-12-25 — Scalenie kolejki zadań Ralph do gałęzi 0.54.0
+
+- **Scalenie:** `2b63e48` wprowadza do `ralph/kcd2trainer-v2-054` kolejkę zadań właściciela (8 plików: `ralph`,
+  `ralph.cmd`, `scripts/ralph.py`, `scripts/ralph-loop.sh`, `scripts/ralph-limited.sh`, `tests/ralph/test_ralph.py`,
+  `.gitattributes`, `.gitignore`). Kod trenera, companiona i Game Mode bez zmian.
+- **Polecenia:** `ralph task` (dodaj zadanie), `ralph tasks` (lista), `ralph status` (stan runnera i kolejki),
+  `ralph pause` / `ralph resume` (wstrzymanie i wznowienie pobierania zadań), `ralph cancel <id>` (anulowanie zadania).
+- **Runner:** `scripts/ralph-limited.sh`; zmienne: `RALPH_SPEC_ITERATIONS` (limit iteracji pętli specyfikacji,
+  domyślnie 5), `RALPH_VERIFY` (testy runnera po zadaniu; domyślnie `./scripts/test.sh --build-dir build-task
+  --no-smoke`, gdy istnieje `scripts/test.sh`), `RALPH_TASK_TIMEOUT` (limit czasu zadania, domyślnie 7200 s).
+- **Testy po scaleniu:** 472 testy natywne, testy Lua, `check_layers`, `check_targets`, `check_distribution` i 20
+  testów kolejki przeszły. **Smoke pominięty** (`--no-smoke`), bo działała gra.
+- **Ograniczenia kolejki:** `KNOWN_ISSUES.md`, sekcja „Kolejka zadań Ralph” (Python z MSYS2, zmiany w pliku już
+  brudnym, brak niezależnego przeglądu poprawek kolejki z powodu limitu Codex).

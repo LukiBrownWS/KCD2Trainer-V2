@@ -479,3 +479,17 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   **Nie dowodzi** zachowania prawdziwych `GetPlayerIP`/`GivePlayerItem`/`GetPlayerInventory` wobec prawdziwego
   gracza; te funkcje w 0.54.0 mają tylko zgodność sygnatur z `KcdMp.d.lua` (`test_sdk_contract.lua`) i — przy
   zerze graczy — odpowiedź prawdziwego `GetPlayers` w teście pakietu (`prepare_054_test_package.sh`).
+
+## Kolejka zadań Ralph — ograniczenia (2026-12-25, merge `2b63e48`)
+
+- **Runner wymaga Pythona z MSYS2** (`/ucrt64/bin/python`; `RALPH_PYTHON` w `scripts/ralph-loop.sh`). Python ze Sklepu
+  Microsoft, na który może wskazywać `python`, nie utrzymuje job object (komentarz w `scripts/ralph-loop.sh`), a na
+  job object opiera się zamykanie drzewa procesów agenta.
+- **Zmiany w pliku już brudnym przed zadaniem nie są wykrywane.** Przy starcie zadania runner zapisuje zbiór ścieżek
+  z `git status` (`dirty_files` w `scripts/ralph.py`), a po zadaniu zgłasza tylko ścieżki spoza tego zbioru. Plik
+  zmieniony lub nieśledzony już przed zadaniem (np. `build-verify.log`) może zostać zmieniony przez agenta i nie
+  pojawi się jako „niezacommitowane zmiany po zadaniu”.
+- **Poprawki kolejki nie przeszły niezależnego przeglądu.** Zmiany `6988bf7` i `4a69c13` (blokady OS, job objects,
+  testy po stronie runnera, `RALPH_CLAUDE`) oraz merge `2b63e48` nie zostały przejrzane przez Codex: limit użycia Codex
+  (do 2027-01-14, D17) uniemożliwia przegląd. Kolejka jest sprawdzona tylko własnymi testami
+  (`tests/ralph/test_ralph.py`).
