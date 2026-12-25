@@ -55,12 +55,10 @@ inline ImVec4 grant_colour(GrantState s) {
     }
 }
 
-// Shared top of the Player and World tabs. False = nothing to draw below.
+// Shared top of the Player and World tabs. False = nothing to draw below. An unavailable service draws
+// nothing here: its rows are greyed out and say "niedostępne" themselves, the reason is on the Status page.
 inline bool draw_actions_header(const GameActionsView& v) {
-    if (!v.available) {
-        coloured_text(kOrange, "Niedostępne: " + v.reason);
-        return false;
-    }
+    if (!v.available) return false;
     if (v.waiting) coloured_text(kOrange, "Czekam na postać – wczytaj zapis.");
     return true;
 }

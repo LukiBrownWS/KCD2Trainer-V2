@@ -146,11 +146,21 @@ void draw_weather(IGameActions& actions, const GameActionsView& v, WorldTabState
 void draw_world_tab(RowContext& c, SettingsStore* settings, WorldTabState& ui) {
     if (!c.actions) return;
     if (!ui.error.empty()) coloured_text(kOrange, ui.error);
-    if (begin_card("Teleportacja")) draw_teleport(*c.actions, c.view, settings, ui);
+    // The controls of an unavailable service are greyed out; the card says so in one word (reason: Status page).
+    if (begin_card("Teleportacja")) {
+        if (!c.view.available) unavailable_note();
+        draw_teleport(*c.actions, c.view, settings, ui);
+    }
     end_card();
-    if (begin_card("Czas")) draw_time(*c.actions, c.view, ui);
+    if (begin_card("Czas")) {
+        if (!c.view.available) unavailable_note();
+        draw_time(*c.actions, c.view, ui);
+    }
     end_card();
-    if (begin_card("Pogoda")) draw_weather(*c.actions, c.view, ui);
+    if (begin_card("Pogoda")) {
+        if (!c.view.available) unavailable_note();
+        draw_weather(*c.actions, c.view, ui);
+    }
     end_card();
     if (begin_card("Mapa i zapis")) {
         toggle_row(c, PlayerToggle::FastTravel);

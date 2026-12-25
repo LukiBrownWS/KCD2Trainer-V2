@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <vector>
 
+#include "render/menu_model.hpp"
+#include "render/status_label.hpp"
 #include "render/ui_common.hpp"
 
 namespace kt::render {
@@ -95,6 +97,13 @@ void end_card() {
 bool begin_columns(const char* id) { return ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchSame); }
 void next_column() { ImGui::TableNextColumn(); }
 
+float unavailable_width() { return ImGui::CalcTextSize(kUnavailableLabel).x / unit() + 12; }
+void unavailable_label() {
+    ImGui::TextDisabled("%s", kUnavailableLabel);
+    ImGui::SameLine(0, 12 * unit());
+}
+void unavailable_note() { ImGui::TextDisabled("%s", kUnavailableLabel); }
+
 bool switch_control(const char* id, bool on, bool enabled) {
     const float h = 20 * unit(), w = 38 * unit(), r = h / 2;
     const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -153,31 +162,42 @@ void option_row(RowContext& c, const char* id) {
     if (d->kind == OptionKind::Key) return key_row(c, id);
     ImGui::PushID(id);
     const std::string title = title_with_key(c, id, d->label);
+    const bool off = c.esp_unavailable && option_needs_esp(id);  // greyed out, with the short status in front
+    const float extra = off ? unavailable_width() : 0.0f;
     switch (d->kind) {
         case OptionKind::Switch: {
             const std::string colour = std::string(id) + ".colour";
             const bool has_colour = find_option(colour) != nullptr;
-            row_text(title.c_str(), d->note, has_colour ? 78.0f : 38.0f);
+            row_text(title.c_str(), d->note, (has_colour ? 78.0f : 38.0f) + extra);
+            if (off) unavailable_label();
+            ImGui::BeginDisabled(off);
             if (has_colour) {
                 colour_control(c, colour);
                 ImGui::SameLine(0, 12 * unit());
             }
-            if (switch_control("switch", c.options->on(id))) c.options->set(id, c.options->on(id) ? 0 : 1);
+            if (switch_control("switch", c.options->on(id), !off)) c.options->set(id, c.options->on(id) ? 0 : 1);
             ImGui::OpenPopupOnItemClick("row_menu", ImGuiPopupFlags_MouseButtonRight);
+            ImGui::EndDisabled();
             row_hit_area(c, id);
             break;
         }
         case OptionKind::Number: {
-            row_text(title.c_str(), d->note, 190);
+            row_text(title.c_str(), d->note, 190 + extra);
+            if (off) unavailable_label();
             float v = static_cast<float>(c.options->get(id));
+            ImGui::BeginDisabled(off);
             ImGui::SetNextItemWidth(190 * unit());
             if (ImGui::SliderFloat("##value", &v, static_cast<float>(d->lo), static_cast<float>(d->hi), d->extra, ImGuiSliderFlags_AlwaysClamp))
                 c.options->set(id, v);
+            ImGui::EndDisabled();
             break;
         }
         case OptionKind::Colour:
-            row_text(title.c_str(), d->note, 28);
+            row_text(title.c_str(), d->note, 28 + extra);
+            if (off) unavailable_label();
+            ImGui::BeginDisabled(off);
             colour_control(c, id);
+            ImGui::EndDisabled();
             break;
         case OptionKind::Choice: {
             std::vector<std::string> names;
@@ -188,14 +208,17 @@ void option_row(RowContext& c, const char* id) {
                 p = *e ? e + 1 : e;
             }
             const float each = 74;
-            row_text(title.c_str(), d->note, each * static_cast<float>(names.size()));
+            row_text(title.c_str(), d->note, each * static_cast<float>(names.size()) + extra);
+            if (off) unavailable_label();
             const int now = static_cast<int>(c.options->get(id));
+            ImGui::BeginDisabled(off);
             for (int i = 0; i < static_cast<int>(names.size()); ++i) {
                 if (i) ImGui::SameLine(0, 2);
                 if (i == now) ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
                 if (ImGui::Button(names[static_cast<std::size_t>(i)].c_str(), ImVec2(each * unit() - 2, 0))) c.options->set(id, i);
                 if (i == now) ImGui::PopStyleColor();
             }
+            ImGui::EndDisabled();
             break;
         }
         case OptionKind::Key: break;
@@ -220,8 +243,10 @@ void toggle_row(RowContext& c, PlayerToggle t) {
     if (!c.actions || (c.view.available && !c.view.supports(t))) return;
     const auto i = static_cast<std::size_t>(t);
     ImGui::PushID(info.id);
-    row_text(title_with_key(c, info.id, info.label).c_str(), info.note, info.has_value() ? 200.0f : 38.0f);
-    ImGui::BeginDisabled(!c.view.available);
+    const bool off = !c.view.available;  // greyed out, "niedostępne" in front; the reason is on the Status page
+    row_text(title_with_key(c, info.id, info.label).c_str(), info.note, (info.has_value() ? 200.0f : 38.0f) + (off ? unavailable_width() : 0.0f));
+    if (off) unavailable_label();
+    ImGui::BeginDisabled(off);
     if (info.has_value()) {
         float v = static_cast<float>(c.view.value[i]);
         ImGui::SetNextItemWidth(150 * unit());
@@ -234,7 +259,9 @@ void toggle_row(RowContext& c, PlayerToggle t) {
     ImGui::EndDisabled();
     row_hit_area(c, info.id);
     row_end();
-    if (!c.view.toggle_note[i].empty()) coloured_text(kOrange, c.view.toggle_note[i]);
+    // Why the game turned this off (a script error, a failed restore): kept next to the switch. Not while the
+    // whole service is unavailable - then the row says so, and the Status page has the reason.
+    if (!off && !c.view.toggle_note[i].empty()) coloured_text(kOrange, c.view.toggle_note[i]);
     ImGui::PopID();
 }
 
@@ -243,8 +270,10 @@ void action_row(RowContext& c, ActionKind k, const char* note, const char* butto
     const char* id = action_id(k);
     ImGui::PushID(id);
     const float w = std::max(110.0f, ImGui::CalcTextSize(button).x / unit() + 24);
-    row_text(title_with_key(c, id, action_label(k)).c_str(), note, w);
-    ImGui::BeginDisabled(!c.view.available);
+    const bool off = !c.view.available;
+    row_text(title_with_key(c, id, action_label(k)).c_str(), note, w + (off ? unavailable_width() : 0.0f));
+    if (off) unavailable_label();
+    ImGui::BeginDisabled(off);
     if (ImGui::Button(button, ImVec2(w * unit(), 0))) *c.error = c.actions->submit({k, 0, 0, 0, false, {}});
     ImGui::OpenPopupOnItemClick("row_menu", ImGuiPopupFlags_MouseButtonRight);
     ImGui::EndDisabled();

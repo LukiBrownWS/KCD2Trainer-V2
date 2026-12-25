@@ -16,6 +16,10 @@ struct RowContext {
     GameActionsView view;     // this frame's
     std::string* error = nullptr;
     std::string* binding = nullptr;  // the id waiting for a key ("" = none)
+    // The ESP provider is not usable (a KCD:MP session, no data yet): the rows that need it (option_needs_esp)
+    // are greyed out, each with the short status "niedostępne". The reason is on the Status page, never next
+    // to the row (UI-1).
+    bool esp_unavailable = false;
 };
 
 bool begin_card(const char* title, const char* status = nullptr);  // false = collapsed; always call end_card()
@@ -23,6 +27,11 @@ void end_card();
 bool begin_columns(const char* id);  // two columns; next_column() before each, ImGui::EndTable() after
 void next_column();
 
+// The short status that sits in front of a control that cannot be used: call right after row_text(), whose
+// control_width must include unavailable_width().
+float unavailable_width();  // in units of the UI scale
+void unavailable_label();
+void unavailable_note();    // inside a card whose controls are all greyed out: one "niedostępne" line
 bool switch_control(const char* id, bool on, bool enabled = true);  // true = clicked
 void row_text(const char* title, const char* note, float control_width);  // then the control, then row_end()
 void row_end();

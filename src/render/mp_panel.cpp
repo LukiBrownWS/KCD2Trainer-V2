@@ -12,8 +12,9 @@ void draw_multiplayer_panel(const MultiplayerState& state) {
         switch (line.kind) {
             case PanelLine::Kind::Heading: ImGui::SeparatorText(line.text.c_str()); break;
             case PanelLine::Kind::Text: ImGui::TextUnformatted(line.text.c_str()); break;
-            case PanelLine::Kind::Unavailable: ImGui::TextColored(kOrange, "%s", line.text.c_str()); break;
-            case PanelLine::Kind::Reason: ImGui::TextWrapped("%s", line.text.c_str()); break;
+            // "niedostępne" / "sprawdzam…": neutral, not a warning; the reason is on the Status page (UI-1)
+            case PanelLine::Kind::Unavailable: ImGui::TextDisabled("%s", line.text.c_str()); break;
+            case PanelLine::Kind::Checking: ImGui::TextColored(kBlue, "%s", line.text.c_str()); break;
             case PanelLine::Kind::Note:
                 ImGui::Spacing();
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));

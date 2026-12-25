@@ -961,3 +961,31 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
 - **Nie wykonane:** `live_companion.sh`. Porty 7793/27893 zajmuje proces spoza tej sesji (PID 42796), więc go nie
   zamykałem. Test w prawdziwej grze też nie był wykonany. Codex: brak przeglądu (limit do 2027-01-14, D17), zmiana jest
   nieprzejrzana.
+
+## 2026-12-25 — Zadanie 13 kolejki: UI-1, usunięcie żółtych bloków ostrzegawczych z głównego interfejsu (D20)
+
+- **Zakres:** sześć bloków z polecenia („companion nie odpowiada na porcie TCP…”, „na tym serwerze nie działa kt_vitals…”, „Przedmioty
+  można dodać tylko na serwerze…”, „to sesja KCD:MP – postać i świat prowadzi serwer…”, „ESP i znaczniki łupów niedostępne…”, „KCD:MP nie
+  udostępnia zmiany pola widzenia…”) przestało być rysowane poza stroną Status; niczego w ich miejsce. Szczegóły i reguły: D20.
+- **Model (testowany bez ImGui):** nowe `render/diagnostics_model` (`build_diagnostics`, `reason_key`: każdy powód raz, miejsca scalone),
+  `render/status_label.hpp` (`kUnavailableLabel`), `mp_panel_model` (`availability_label`, `grant_availability`,
+  `own_inventory_availability`, `MpFunction.reason` osobno od `note`, bez linii `Reason`, nowy rodzaj `Checking`),
+  `menu_model` (`option_needs_esp`), `esp_view` („ESP niedostępne” bez powodu), `hotkeys` (`<funkcja>: niedostępne`),
+  `contracts/item_grant` (odmowa `no_grant_module` bez zdania dla operatora).
+- **Rysowanie:** `main_window` (brak bloków nad stronami, w wyszukiwarce i w Ulubionych; „Funkcje na tym serwerze” bez powodów;
+  nowa sekcja Status → Diagnostyka), `ui_widgets` (wiersze przełączników, przycisków i opcji wyszarzone z napisem „niedostępne”,
+  `RowContext::esp_unavailable`), `item_browser_panel` (katalog, „Mój ekwipunek”, status dodawania; przyciski dodawania wyszarzone
+  wg `grant_availability`), `world_panel`/`player_features_panel` (jedno „niedostępne” na karcie), `mp_panel`. `trainer_entry`: nowa
+  linia logu z powodem niedostępności funkcji gry w sesji MP.
+- **TDD:** najpierw `test_diagnostics_model.cpp` (14 testów) i zmiany w testach `mp_panel_model`, `mp_inventory`, `mp_item_grant`, `esp`,
+  `hotkeys`, `menu_model` — RED (te testy padały na asercjach, atrapy zwracały puste wyniki), potem implementacja → GREEN. Testy:
+  każdy z sześciu powodów w diagnostyce dokładnie raz; ten sam powód z trzech sond to jedna linia z trzema miejscami; zdanie dla
+  operatora osobno; w żadnym tekście modeli stron głównych (panel MP, lista funkcji, status dodawania, status ESP, komunikat skrótu,
+  wynik odmowy) nie ma żadnej z sześciu fraz ani szczegółów powodu (503, 27880, WinHttp); „sprawdzam…” nie jest „niedostępne”;
+  `grant_availability` zgodne z listą funkcji we wszystkich wariantach; diagnostyka pusta, gdy wszystko działa.
+- **Wyniki:** czysty przebieg `./scripts/test.sh --build-dir build-ralph --no-smoke` (gra `KingdomCome.exe` i `KcdMp_launcher.exe`
+  działały, więc smoke DLL **pominięty**; nic nie wstrzykiwałem i nic nie zamykałem): 500 testów natywnych: 493 PASS, 0 FAIL, 7 SKIP
+  (testy live — wymagają serwera/gry); testy Lua 0 błędów, kontrakt SDK 27 sygnatur; `check_layers: OK` (0 wyjątków),
+  `check_targets: OK`, `check_distribution: OK`.
+- **Nie sprawdzone:** wygląd stron w prawdziwej grze (SP i KCD:MP); `live_companion.sh` (bez zmian w protokole i logice nadawania).
+  Niezależny przegląd Codex: niedostępny (limit do 2027-01-14, D17); zmiana przejrzana tylko własnym przeglądem diffu.

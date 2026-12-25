@@ -9,6 +9,13 @@ status docelowy nada dopiero dowód z gry.
 Status „do zbadania” = nie przeprowadzono jeszcze analizy wykonalności; to nie jest ocena „niemożliwe”.
 Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Active`), attach silnika, wykrycie sesji MP; w SP także menu i blokada kamery (Stage 2A).
 
+**Jak interfejs pokazuje „niedostępna” (UI-1, 2026-12-25):** funkcja, której nie da się teraz użyć, jest wyszarzona i ma przy sobie jedno
+słowo „niedostępne” (w zakładce Multiplayer też „sprawdzam…” i „działa”); żadnych żółtych bloków z powodem na stronach głównych. Pełny
+powód każdej niedostępnej funkcji — raz, ze wszystkimi miejscami, których dotyczy — jest na stronie **Status → Diagnostyka**
+(`render/diagnostics_model`) i w `trainer.log`. Wynik operacji, którą użytkownik właśnie wykonał, i ostrzeżenie o przedmiocie z zadania
+zostają przy miejscu użycia. Liczby statusów w „Zliczeniu” się nie zmieniły (zmiana dotyczy wyglądu, nie rejestru); status nadal
+nie jest wyższy niż „wymaga testu w grze” — wygląd stron nie był oglądany w grze.
+
 | Funkcja | Kategoria | Profil | Rejestr | SP w grze | KCD:MP w grze | Dane / interfejs | Status |
 |---|---|---|---|---|---|---|---|
 | `sword.combat_stamina` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -27,7 +34,7 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 | `damage.taken` | Damage | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `damage.kill_target` | Damage | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `damage.heal_target` | Damage | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `overlay.esp` | Visuals | SP | Tested | nie potwierdzone | niedostępna z powodem (D7: w KCD:MP nie ma ESP) | Lua gry, główny wątek (dostawca opcjonalny; natywny — do zbadania); licznik obiektów i powód braku na ekranie | wymaga testu w grze |
+| `overlay.esp` | Visuals | SP | Tested | nie potwierdzone | niedostępna z powodem (D7: w KCD:MP nie ma ESP); wiersze ESP wyszarzone z napisem „niedostępne”, powód na stronie Status (UI-1) | Lua gry, główny wątek (dostawca opcjonalny; natywny — do zbadania); licznik obiektów na ekranie, przy braku — samo „ESP niedostępne” | wymaga testu w grze |
 | `visuals.fov` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `visuals.hide_hud` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `visuals.hide_compass` | Visuals | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -104,7 +111,7 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 | `mp.item_catalog` | Items | MP | Tested | brak (tylko MP) | nie potwierdzone | jak `items.browser` | wymaga testu w grze |
 | `mp.session_info` | System | MP | Tested | brak (tylko MP) | **potwierdzone** (`trainer.log`: `mp: session ok`) | HTTP `http_status` serwera; wersja klienta z zasobu `KcdMp_client.dll` | wymaga testu w grze (wartości w panelu); dowód częściowy z `trainer.log`: `mp: session ok` z klientem 0.53.0 (2026-12-23) i 0.54.0 (2026-12-25), tam też odczytana wersja klienta i protokół 138 |
 | `mp.camera_fov` | Visuals | MP | Unavailable | brak (tylko MP) | nie zbadane natywnie | brak udokumentowanego API FOV | do zbadania |
-| `mp.function_availability_diagnostics` | System | MP | Tested | brak (tylko MP) | nie potwierdzone | stan własny trainera | wymaga testu w grze |
+| `mp.function_availability_diagnostics` | System | MP | Tested | brak (tylko MP) | nie potwierdzone | stan własny trainera; zakładka Multiplayer: jedno słowo na funkcję; strona Status: pełny powód każdej niedostępnej funkcji, raz (UI-1, `render/diagnostics_model`) | wymaga testu w grze |
 | `visuals.npc_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `visuals.animal_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `visuals.horse_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |

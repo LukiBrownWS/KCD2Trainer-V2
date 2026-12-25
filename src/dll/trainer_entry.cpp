@@ -356,6 +356,8 @@ void start_mp_services(const SessionInfo& session) {
 }
 
 void set_sp_unavailable(const std::string& why) {
+    // The menu only greys these functions out ("niedostępne"); the full reason is on its Status page and here.
+    if (!why.empty()) log::info("session: player, world and ESP functions unavailable - " + why);
     if (g_sp_grant) g_sp_grant->set_unavailable(why);
     if (g_player_features) g_player_features->set_unavailable(why);
     if (g_sp_actions) g_sp_actions->set_unavailable(why);
@@ -504,6 +506,7 @@ void InitializeTrainer(HMODULE module) {
         g_esp = new EspScanner(g_engine, is_sp, to_log);
         if (multiplayer) {
             const std::string why = kMultiplayerReason;
+            log::info("session: player, world and ESP functions unavailable - " + why);  // the menu says only "niedostępne"
             g_esp->set_unavailable(why);
             g_player_features->set_unavailable(why);
             g_sp_actions->set_unavailable(why);

@@ -63,6 +63,7 @@ void level_table(IGameActions& actions, const GameActionsView& v, PlayerTabState
 void draw_values_card(RowContext& c, PlayerTabState& ui) {
     if (begin_card("Stan postaci") && c.actions) {
         const GameActionsView& v = c.view;
+        if (!v.available) unavailable_note();  // greyed out below; the reason is on the Status page
         if (ImGui::BeginTable("values", 3, ImGuiTableFlags_SizingStretchProp)) {
             const float u = ImGui::GetFontSize() / 17.0f;
             ImGui::TableSetupColumn("n", ImGuiTableColumnFlags_WidthFixed, 100 * u);
@@ -84,6 +85,7 @@ void draw_values_card(RowContext& c, PlayerTabState& ui) {
 void draw_attributes_card(RowContext& c, PlayerTabState& ui) {
     if (begin_card("Atrybuty") && c.actions) {
         const GameActionsView& v = c.view;
+        if (!v.available) unavailable_note();
         if (v.available && !v.can_lower_levels) ImGui::TextDisabled("Gra pozwala tylko podnosić poziomy.");
         level_table(*c.actions, v, ui, "stats", ActionKind::SetStat, kStats, v.state.stats, ui.stats);
         ImGui::BeginDisabled(!v.available || !v.supports(ActionKind::RaiseAll));
@@ -102,8 +104,10 @@ void draw_attributes_card(RowContext& c, PlayerTabState& ui) {
 }
 
 void draw_skills_card(RowContext& c, PlayerTabState& ui) {
-    if (begin_card("Umiejętności") && c.actions)
+    if (begin_card("Umiejętności") && c.actions) {
+        if (!c.view.available) unavailable_note();
         level_table(*c.actions, c.view, ui, "skills", ActionKind::SetSkill, kSkills, c.view.state.skills, ui.skills);
+    }
     end_card();
 }
 

@@ -122,8 +122,9 @@ std::string describe_grant_result(const GrantResult& g) {
                 return "Odmowa: " + companion_link_refusal_text(g.code) + " [" + g.code + "]";
             const std::string known = g.code == kAddressLinkReadOnly ? address_link_read_only_text() : refusal_text(g.code);
             const std::string text = !known.empty() ? known : g.message.empty() ? g.code : g.message;
-            return "Odmowa: " + text + (g.code.empty() ? "" : " [" + g.code + "]") +
-                   (g.code == "no_grant_module" ? ". " + grant_needs_operator_text() : std::string());
+            // The result of what the player just did stays short. For a missing grant module the longer "only the
+            // server's operator can change this" hint is on the Status page (render/diagnostics_model).
+            return "Odmowa: " + text + (g.code.empty() ? "" : " [" + g.code + "]");
         }
         case GrantState::NotDelivered:
             if (g.local) return "Nie dodano: " + g.message;

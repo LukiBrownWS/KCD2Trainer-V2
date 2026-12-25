@@ -117,6 +117,18 @@ TEST(menu_never_shows_an_empty_reason) {
     CHECK_EQ(page_availability("esp", in).reason, std::string("lista encji jeszcze niegotowa"));
 }
 
+// UI-1: an ESP row greyed out on the ESP page is greyed out on every page it appears on (favourites, search,
+// the herbs card on Przetrwanie) - and the crosshair, which is drawn locally, is not.
+TEST(menu_knows_which_options_need_the_esp_provider) {
+    for (const char* id : {"esp.enabled", "esp.max_distance", "esp.enemy.colour", "loot.enabled", "loot.herbs.colour", "herbs.enabled",
+                           "herbs.range", "herb.hide.some-id"})
+        CHECK(option_needs_esp(id));
+    for (const char* id : {"cross.enabled", "cross.style", "cross.colour", "ui.menu_key", "ui.theme", "player.god_mode", "heal", ""})
+        CHECK(!option_needs_esp(id));
+    // every option the ESP page lists, except the crosshair, needs it
+    for (const std::string& id : find_page("esp").ids) CHECK(option_needs_esp(id) == (id.rfind("cross.", 0) != 0));
+}
+
 TEST(menu_with_everything_working_has_every_page_available) {
     GameActionsView view;
     view.available = true;

@@ -562,7 +562,10 @@ TEST(grant_on_a_server_without_the_companion_names_the_operator_as_the_only_way)
     const ItemGrantRequest r = req();
     GrantResult g = interpret_grant_reply(ok(404, R"({"v":1,"error":"not_found"})"), r);
     CHECK(g.state == GrantState::Refused);
-    CHECK(describe_grant_result(g).find("operator") != std::string::npos);
+    // The refusal itself is the result of what the player just did, and stays short (UI-1): it names the
+    // missing module; the full "only the operator can change this" hint is on the Status page.
+    CHECK(describe_grant_result(g).find("kt_grant") != std::string::npos);
+    CHECK(describe_grant_result(g).find(need) == std::string::npos);
 }
 
 TEST(grant_running_series_survives_one_unanswered_rules_refresh) {

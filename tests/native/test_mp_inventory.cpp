@@ -211,7 +211,8 @@ TEST(mp_functions_report_what_works_on_this_server) {
     CHECK(find(f, "Status serwera")->state == A::Works);
     CHECK(find(f, "Twoja postać")->state == A::Works);
     CHECK(find(f, "Mój ekwipunek")->state == A::Unavailable);
-    CHECK_EQ(find(f, "Mój ekwipunek")->note, std::string("za stary companion"));
+    CHECK_EQ(find(f, "Mój ekwipunek")->reason, std::string("za stary companion"));  // for the Status page only
+    CHECK(find(f, "Mój ekwipunek")->note.empty());                                   // UI-1: no reason on the function's page
     CHECK(find(f, "Katalog przedmiotów")->state == A::Works);
     CHECK(find(f, "Dodawanie przedmiotów")->state == A::Works);
     CHECK(find(f, "Pole widzenia kamery")->state == A::Unavailable);
@@ -229,18 +230,19 @@ TEST(mp_functions_report_what_works_on_this_server) {
     g.caps.admin = false;
     f = render::build_mp_functions(s, g, catalog);
     CHECK(find(f, "Dodawanie przedmiotów")->state == A::Unavailable);
-    CHECK(find(f, "Dodawanie przedmiotów")->note.find("administrator") != std::string::npos);
+    CHECK(find(f, "Dodawanie przedmiotów")->reason.find("administrator") != std::string::npos);
+    CHECK(find(f, "Dodawanie przedmiotów")->note.empty());
     g.caps.enabled = false;
     g.caps.message = "wyłączone";
     f = render::build_mp_functions(s, g, catalog);
-    CHECK(find(f, "Dodawanie przedmiotów")->note.find("wyłączone") != std::string::npos);
+    CHECK(find(f, "Dodawanie przedmiotów")->reason.find("wyłączone") != std::string::npos);
     g.caps = {};
     f = render::build_mp_functions(s, g, catalog);
     CHECK(find(f, "Dodawanie przedmiotów")->state == A::Checking);
     g.caps_error = "timeout";
     f = render::build_mp_functions(s, g, catalog);
     CHECK(find(f, "Dodawanie przedmiotów")->state == A::Unavailable);
-    CHECK_EQ(find(f, "Dodawanie przedmiotów")->note, std::string("timeout"));
+    CHECK_EQ(find(f, "Dodawanie przedmiotów")->reason, std::string("timeout"));
 
     CHECK(render::build_mp_functions(MultiplayerState{}, g, catalog).empty());  // Single Player
 }

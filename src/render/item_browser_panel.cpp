@@ -5,6 +5,7 @@
 
 #include "catalog/item_details.hpp"
 #include "render/inventory_view.hpp"
+#include "render/mp_panel_model.hpp"
 #include "catalog/item_catalog.hpp"
 #include "render/ui_common.hpp"
 
@@ -19,6 +20,10 @@ std::string fmt_num(const std::optional<double>& v) {
     const auto r = std::to_chars(buf, buf + sizeof(buf), *v);
     return r.ec == std::errc() ? std::string(buf, r.ptr) : std::string("?");
 }
+
+// Adding is greyed out while it cannot work - a server that turned it off, a silent companion - not only
+// while the service is missing; while the rules are still being read the request waits for them.
+bool can_add(const GrantServiceView& v) { return grant_availability(v).state != Availability::Unavailable; }
 
 ItemPreset* find_preset(Settings& s, const std::string& name) {
     for (auto& p : s.presets)
@@ -57,9 +62,12 @@ void ItemBrowserPanel::draw(SettingsStore* settings, OperationHistory* history, 
 void ItemBrowserPanel::draw_items(SettingsStore* settings) {
     const auto& data = model_.data();
     if (!data) {
-        if (status_.state == RepoState::Failed) coloured_text(kOrange, "Katalog przedmiotów niedostępny");
-        else ImGui::TextUnformatted("Wczytuję katalog przedmiotów…");
-        if (!status_.message.empty()) ImGui::TextWrapped("%s", status_.message.c_str());
+        // A failed catalogue says so in one word; why is on the Status page and in the log (UI-1).
+        if (status_.state == RepoState::Failed) ImGui::TextDisabled("Katalog przedmiotów: %s", kUnavailableLabel);
+        else {
+            ImGui::TextUnformatted("Wczytuję katalog przedmiotów…");
+            if (!status_.message.empty()) ImGui::TextWrapped("%s", status_.message.c_str());
+        }
         return;
     }
     draw_filters();
@@ -241,12 +249,11 @@ void ItemBrowserPanel::draw_grant_status(const GrantServiceView& v) {
         ImGui::TextUnformatted("Uruchamianie…");
         return;
     }
-    if (!v.available) coloured_text(kOrange, "Niedostępne: " + v.unavailable_reason);
+    // Whether adding works: one word. Why not (the companion is silent, the server turned it off, ...) is on the
+    // Status page and in the log (UI-1). What the player just did (error_, the result below) stays.
+    const GrantAvailability can = grant_availability(v);
+    if (can.state != Availability::Works) ImGui::TextDisabled("%s", availability_label(can.state));
     if (!error_.empty()) coloured_text(kOrange, error_);
-    if (!v.local && v.available) {
-        if (!v.caps.known) coloured_text(kOrange, v.caps_error.empty() ? "Pytam serwer o zasady…" : v.caps_error);
-        else if (!v.caps.enabled) coloured_text(kOrange, "Serwer: " + v.caps.message);
-    }
     if (v.current.state != GrantState::Idle) coloured_text(grant_colour(v.current.state), describe_grant_result(v.current));
     if (v.batch.total > 1) ImGui::TextWrapped("%s", describe_batch(v.batch).c_str());
     if (v.busy && ImGui::SmallButton("Anuluj pozostałe")) svc->cancel_remaining();
@@ -267,7 +274,7 @@ void ItemBrowserPanel::draw_add(const ItemRecord& r, const GrantServiceView& v) 
     ImGui::SetNextItemWidth(170);
     ImGui::SliderInt("##health", &health_, 1, 100, "%d%%");
     ImGui::EndDisabled();
-    ImGui::BeginDisabled(!svc || !v.available);
+    ImGui::BeginDisabled(!svc || !can_add(v));
     ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.55f, 0.27f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.36f, 0.09f, 1.0f));
@@ -373,7 +380,7 @@ void ItemBrowserPanel::draw_selection_bar(const GrantServiceView& v) {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("Zaznaczone: %zu", n);
     ImGui::SameLine();
-    ImGui::BeginDisabled(n == 0 || !svc || !v.available);
+    ImGui::BeginDisabled(n == 0 || !svc || !can_add(v));
     if (ImGui::Button("Dodaj zaznaczone") && svc) {
         std::vector<std::string> missing;
         const auto batch = make_grant_batch(model_.data()->db, model_.checked_ids(), grant_form(), model_.query().language, missing);
@@ -383,7 +390,7 @@ void ItemBrowserPanel::draw_selection_bar(const GrantServiceView& v) {
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(!svc || !v.available || !v.last_request);
+    ImGui::BeginDisabled(!svc || !can_add(v) || !v.last_request);
     if (ImGui::Button("Powtórz ostatnie") && svc && v.last_request) error_ = svc->submit(*v.last_request);
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -454,7 +461,7 @@ void ItemBrowserPanel::draw_presets(SettingsStore* settings) {
         ImGui::EndChild();
         return;
     }
-    ImGui::BeginDisabled(!svc || !v.available || cur->items.empty());
+    ImGui::BeginDisabled(!svc || !can_add(v) || cur->items.empty());
     if (ImGui::Button("ADD TO INVENTORY – cały preset") && svc) error_ = svc->submit_batch(make_preset_requests(db, *cur, lang));
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -548,8 +555,9 @@ const std::vector<std::pair<std::string, std::string>>& ItemBrowserPanel::herbs(
 
 void ItemBrowserPanel::draw_own_inventory(const MultiplayerState& state, std::uint64_t icon_texture) {
     icon_texture_ = icon_texture;
-    if (state.inventory_state != ProbeState::Ok || !state.inventory) {
-        coloured_text(kOrange, state.inventory_reason.empty() ? "Czekam na odpowiedź serwera…" : state.inventory_reason);
+    if (const Availability a = own_inventory_availability(state); a != Availability::Works) {
+        // one word; the server's reason is on the Status page (UI-1)
+        ImGui::TextDisabled("%s", a == Availability::Checking ? "Czekam na odpowiedź serwera…" : kUnavailableLabel);
         return;
     }
     ImGui::SetNextItemWidth(320);

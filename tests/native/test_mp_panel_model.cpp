@@ -123,10 +123,12 @@ TEST(mp_panel_shows_the_client_even_when_the_server_status_failed) {
     s.session_reason = "the server answered HTTP 503";
     const auto lines = build_mp_panel(s);
     CHECK(has(lines, PanelLine::Kind::Text, "Klient KCD:MP: 0.54.0 (protokół 138)"));
-    CHECK(has(lines, PanelLine::Kind::Reason, "HTTP 503"));
+    CHECK(has(lines, PanelLine::Kind::Unavailable, kt::render::kUnavailableLabel));
+    CHECK(!has(lines, PanelLine::Kind::Note, "HTTP 503"));  // the reason is on the Status page (UI-1)
 }
 
-TEST(mp_panel_unavailable_sections_carry_exact_reasons) {
+// UI-1: an unavailable section says "niedostępne" and nothing longer; its reason is the Status page's.
+TEST(mp_panel_unavailable_sections_say_niedostepne_without_the_reason) {
     auto s = base();
     s.session_state = kt::ProbeState::Failed;
     s.session_reason = "the server answered HTTP 503: nobody can join it right now";
@@ -134,9 +136,36 @@ TEST(mp_panel_unavailable_sections_carry_exact_reasons) {
     s.vitals_reason = "z tego samego adresu IP gra kilku graczy";
     s.vitals.outcome = kt::VitalsOutcome::NotLinked;
     const auto lines = build_mp_panel(s);
-    CHECK(has(lines, PanelLine::Kind::Reason, "HTTP 503"));
-    CHECK(has(lines, PanelLine::Kind::Reason, "kilku graczy"));
+    int unavailable = 0;
+    for (const auto& l : lines) {
+        if (l.kind == PanelLine::Kind::Unavailable) {
+            ++unavailable;
+            CHECK_EQ(l.text, std::string(kt::render::kUnavailableLabel));
+        }
+        CHECK(l.text.find("HTTP 503") == std::string::npos);
+        CHECK(l.text.find("kilku graczy") == std::string::npos);
+    }
+    CHECK_EQ(unavailable, 2);  // the server status and the character
     CHECK(!has(lines, PanelLine::Kind::Text, "Zdrowie"));
+}
+
+// A probe that has not answered yet is not "unavailable": the status stays true in both directions.
+TEST(mp_panel_pending_sections_say_checking_not_unavailable) {
+    auto s = base();
+    s.session_state = kt::ProbeState::Pending;
+    s.session_reason = "jeszcze nie odczytano";
+    s.vitals_state = kt::ProbeState::Pending;
+    s.vitals_reason = "jeszcze nie odczytano";
+    const auto lines = build_mp_panel(s);
+    CHECK(!has(lines, PanelLine::Kind::Unavailable, ""));
+    int checking = 0;
+    for (const auto& l : lines)
+        if (l.kind == PanelLine::Kind::Checking) {
+            ++checking;
+            CHECK_EQ(l.text, std::string(kt::render::availability_label(kt::render::Availability::Checking)));
+        }
+    CHECK_EQ(checking, 2);
+    for (const auto& l : lines) CHECK(l.text.find("jeszcze nie odczytano") == std::string::npos);
 }
 
 // No chat step anywhere: the panel never shows a link command or the link code (the companion links by address).
@@ -147,10 +176,10 @@ TEST(mp_panel_never_asks_for_a_chat_command) {
         s.vitals_reason = "companion not configured: set companion_port";
         s.vitals.outcome = kt::VitalsOutcome::NotLinked;
         const auto lines = build_mp_panel(s);
-        CHECK(has(lines, PanelLine::Kind::Reason, "companion_port") || state == kt::ProbeState::Pending);
         for (const auto& l : lines) {
             CHECK(l.text.find("/kt_link") == std::string::npos);
             CHECK(l.text.find("01Z0ZABJPX") == std::string::npos);
+            CHECK(l.text.find("companion_port") == std::string::npos);  // the reason is not drawn here (UI-1)
         }
     }
 }

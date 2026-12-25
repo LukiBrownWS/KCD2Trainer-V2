@@ -511,3 +511,17 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   testy po stronie runnera, `RALPH_CLAUDE`) oraz merge `2b63e48` nie zostały przejrzane przez Codex: limit użycia Codex
   (do 2027-01-14, D17) uniemożliwia przegląd. Kolejka jest sprawdzona tylko własnymi testami
   (`tests/ralph/test_ralph.py`).
+
+## Interfejs bez żółtych bloków — co zostaje, czego nie widać (2026-12-25, UI-1, D20)
+
+- **Powód tylko na stronie Status.** Kto widzi „niedostępne”, musi wejść na Status → Diagnostyka, żeby poznać powód. To świadoma
+  decyzja zlecenia, nie błąd; test w grze ma sprawdzić, czy to wystarcza (`MP_REAL_TEST_REPORT.md`, kroki 7a i 7b).
+- **Tabela „Funkcje” na stronie Status** (rejestr) ma własne, angielskie uwagi przy funkcjach (np. `mp.camera_fov`: „KCD:MP documents
+  no way to change the field of view…”). To opis funkcji z rejestru, nie powód z bieżącej sesji, ale treść częściowo pokrywa się z
+  linią Diagnostyki. Nie ujednolicone, żeby nie zmieniać rejestru (pilnuje go `test_feature_matrix.cpp`).
+- **Wygląd nieoglądany w grze.** Wyszarzone wiersze z napisem „niedostępne” (przełączniki, przyciski, suwaki, karty Stan postaci,
+  Atrybuty, Umiejętności, Teleportacja, Czas, Pogoda) są sprawdzone modelami i kompilacją; układ (szerokość wiersza z dodatkowym
+  napisem, pozycja w kolumnie) wymaga obejrzenia w grze w SP i w KCD:MP.
+- **Przycisk dodawania wyszarzony wcześniej niż dotąd.** Przy `grant_disabled` albo „tylko administrator” (gracz nie jest adminem)
+  przycisk jest nieaktywny od razu, a nie dopiero po odmowie. Zasady serwera odświeżają się co 30 s, więc awans na admina zadziała
+  po najwyżej tyle.

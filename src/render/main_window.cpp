@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "catalog/item_search.hpp"
+#include "render/diagnostics_model.hpp"
 #include "render/item_browser_panel.hpp"
 #include "render/menu_model.hpp"
 #include "render/mp_panel.hpp"
@@ -57,6 +58,18 @@ void card(RowContext& c, const char* title, std::initializer_list<const char*> i
     if (begin_card(title, status))
         for (const char* id : ids) any_row(c, id);
     end_card();
+}
+
+// What page_availability() needs to know about the providers - for a page and for search hits alike.
+MenuInputs menu_inputs(const UiServices& s, const RowContext& c) {
+    MenuInputs in;
+    in.multiplayer = s.multiplayer != nullptr;
+    in.actions = s.actions ? &c.view : nullptr;
+    in.esp_provider = s.esp != nullptr;
+    if (s.esp) in.esp_reason = s.esp->unavailable_reason();
+    in.items = s.items != nullptr;
+    if (s.items) in.catalog = s.items->repo_status();
+    return in;
 }
 }  // namespace
 
@@ -201,6 +214,7 @@ void MainWindow::draw_window(const UiServices& s, LiveOptions& o, std::uint64_t 
         else c.view.reason = "uruchamianie";
         c.error = &player_.error;
         c.binding = &binding_;
+        c.esp_unavailable = !page_availability("esp", menu_inputs(s, c)).available;
         if (search_[0]) draw_search(s, c);
         else draw_page(s, c, frame_count, status);
         ImGui::EndChild();
@@ -248,18 +262,6 @@ void MainWindow::draw_sidebar(const UiServices& s, LiveOptions& o) {
     line("Wyładowanie", key_name(static_cast<int>(o.get("ui.panic_key"))));
 }
 
-// What page_availability() needs to know about the providers - for a page and for search hits alike.
-static MenuInputs menu_inputs(const UiServices& s, const RowContext& c) {
-    MenuInputs in;
-    in.multiplayer = s.multiplayer != nullptr;
-    in.actions = s.actions ? &c.view : nullptr;
-    in.esp_provider = s.esp != nullptr;
-    if (s.esp) in.esp_reason = s.esp->unavailable_reason();
-    in.items = s.items != nullptr;
-    if (s.items) in.catalog = s.items->repo_status();
-    return in;
-}
-
 void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t frame_count, RendererStatus status) {
     const Page& p = find_page(page_);
     const float u = ImGui::GetFontSize() / 17.0f;
@@ -288,10 +290,9 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
     const PageAvailability avail = page_availability(id, menu_inputs(s, c));
     ImGui::BeginChild(p.id);  // each page scrolls on its own
     // The page still opens: what does not need the missing provider (the crosshair, settings) stays usable.
+    // What cannot be used is greyed out and says "niedostępne" in its own row; why is spelled out once, on
+    // the Status page (draw_diagnostics) and in the log - never as a block at the top of a page (UI-1).
     // The item browser shows its catalogue's state itself.
-    if (!avail.available && id == "esp")  // the crosshair is drawn locally and needs no provider
-        coloured_text(kOrange, "ESP i znaczniki łupów niedostępne: " + avail.reason + ". Celownik działa.");
-    else if (!avail.available && id != "items") coloured_text(kOrange, "Niedostępne: " + avail.reason);
     if (id == "items") {
         if (!s.items) ImGui::TextUnformatted("Uruchamianie…");
         else if (!s.multiplayer) s.items->draw(s.settings, s.history, s.icon_texture);
@@ -303,7 +304,7 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
     } else if (id == "multiplayer") {
         draw_multiplayer(s);
     } else if (id == "status") {
-        draw_status(s, frame_count, status);
+        draw_status(s, c, frame_count, status);
     } else if (id == "favourites") {
         draw_favourites(c);
     } else if (id == "settings") {
@@ -338,9 +339,8 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
     ImGui::EndChild();
 }
 
-void MainWindow::draw_search(const UiServices& s, RowContext& c) {
+void MainWindow::draw_search(const UiServices&, RowContext& c) {
     const std::string wanted = items::fold_case(search_);
-    const MenuInputs in = menu_inputs(s, c);
     bool any = false;
     for (const Page& p : pages()) {
         std::vector<std::string> hits;
@@ -352,13 +352,8 @@ void MainWindow::draw_search(const UiServices& s, RowContext& c) {
         }
         if (hits.empty()) continue;
         any = true;
-        if (begin_card(p.label)) {
-            // the same reason as on the page itself: a hit whose page cannot be used never shows without it
-            // (rows of a missing provider draw nothing, so the reason may be all the card shows)
-            const PageAvailability avail = page_availability(p.id, in);
-            if (!avail.available) coloured_text(kOrange, "Niedostępne: " + avail.reason);
-            for (const std::string& id : hits) any_row(c, id);
-        }
+        if (begin_card(p.label))
+            for (const std::string& id : hits) any_row(c, id);  // an unusable row says "niedostępne" itself
         end_card();
     }
     if (!any) ImGui::TextDisabled("Nic nie znaleziono.");
@@ -380,7 +375,8 @@ void MainWindow::draw_favourites(RowContext& c) {
 }
 
 void MainWindow::draw_esp_page(const UiServices& s, RowContext& c) {
-    // Unavailable: draw_page() has already said why (page_availability), above this.
+    // Unavailable: the ESP rows are greyed out and say "niedostępne" (c.esp_unavailable); the reason is on the
+    // Status page. The crosshair is drawn locally and keeps working.
     if (s.esp && s.esp->unavailable_reason().empty() && !s.multiplayer && !esp_status_.empty())
         ImGui::TextWrapped("%s", esp_status_.c_str());
     if (!begin_columns("columns")) return;
@@ -437,8 +433,9 @@ void MainWindow::draw_survival(const UiServices& s, RowContext& c) {
             for (const auto& [id, name] : s.items->herbs()) {
                 const std::string hide = "herb.hide." + id;
                 ImGui::PushID(id.c_str());
-                row_text(name.c_str(), "", 38);
-                if (switch_control("switch", !c.options->on(hide))) c.options->set(hide, c.options->on(hide) ? 0 : 1);
+                row_text(name.c_str(), "", 38 + (c.esp_unavailable ? unavailable_width() : 0.0f));
+                if (c.esp_unavailable) unavailable_label();
+                if (switch_control("switch", !c.options->on(hide), !c.esp_unavailable)) c.options->set(hide, c.options->on(hide) ? 0 : 1);
                 row_end();
                 ImGui::PopID();
             }
@@ -539,10 +536,12 @@ void MainWindow::draw_multiplayer(const UiServices& s) {
         const auto list = build_mp_functions(state, s.items ? s.items->grant_view() : GrantServiceView{},
                                              s.items ? s.items->repo_status() : items::RepoStatus{});
         for (const MpFunction& f : list) {
+            // the note says how a working function works; why one does not is on the Status page (UI-1)
             row_text(f.name.c_str(), f.note.c_str(), 110);
-            if (f.state == Availability::Works) ImGui::TextColored(kGreen, "działa");
-            else if (f.state == Availability::Checking) ImGui::TextColored(kBlue, "sprawdzam…");
-            else ImGui::TextColored(kOrange, "niedostępne");
+            const char* label = availability_label(f.state);
+            if (f.state == Availability::Works) ImGui::TextColored(kGreen, "%s", label);
+            else if (f.state == Availability::Checking) ImGui::TextColored(kBlue, "%s", label);
+            else ImGui::TextDisabled("%s", label);
             row_end();
         }
     }
@@ -580,9 +579,36 @@ void MainWindow::draw_multiplayer(const UiServices& s) {
     end_card();
 }
 
-void MainWindow::draw_status(const UiServices& s, std::uint64_t frame_count, RendererStatus status) {
+// The one place where the reason a function is unavailable is spelled out (UI-1); every other page only
+// greys the function out and says "niedostępne". The same reasons are in trainer.log.
+void MainWindow::draw_diagnostics(const UiServices& s, const RowContext& c) {
+    ImGui::SeparatorText("Diagnostyka: dlaczego coś jest niedostępne");
+    const std::vector<DiagnosticLine> lines =
+        build_diagnostics(menu_inputs(s, c), s.multiplayer ? s.multiplayer->get_multiplayer_state() : MultiplayerState{},
+                          s.items ? s.items->grant_view() : GrantServiceView{});
+    if (lines.empty()) {
+        ImGui::TextDisabled("Nic nie jest niedostępne.");
+        return;
+    }
+    if (!ImGui::BeginTable("diagnostics", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp))
+        return;
+    ImGui::TableSetupColumn("Gdzie", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+    ImGui::TableSetupColumn("Powód", ImGuiTableColumnFlags_WidthStretch, 4.0f);
+    ImGui::TableHeadersRow();
+    for (const DiagnosticLine& l : lines) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextWrapped("%s", l.area.c_str());
+        ImGui::TableSetColumnIndex(1);
+        ImGui::TextWrapped("%s", l.reason.c_str());
+    }
+    ImGui::EndTable();
+}
+
+void MainWindow::draw_status(const UiServices& s, const RowContext& c, std::uint64_t frame_count, RendererStatus status) {
     draw_proof_of_life(frame_count, status);
     if (!s.multiplayer && s.player_state) draw_player_state_panel(s.player_state->get_player_state());
+    draw_diagnostics(s, c);
     if (!s.registry) return;
     ImGui::SeparatorText("Funkcje");
     if (!ImGui::BeginTable("features", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp))

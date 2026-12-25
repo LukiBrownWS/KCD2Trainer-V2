@@ -59,11 +59,13 @@ Oczekiwany koniec: `headless check: OK`. Sumy kontrolne: `build-054/pkg-054/SHA2
 | 5 | Anty-cheat/launcher: czy po wstrzyknięciu gra działa, nie wyrzuca, nie raportuje „edited game memory”? | `client.log` po wstrzyknięciu (szukaj `anti-cheat`, `memory`, `disconnect`, `kick`), konsola serwera; **zapisz dosłownie** |
 | 6 | INSERT → karta **Multiplayer** | „Klient KCD:MP: 0.54.0 (protokół 138)”, „Wersja serwera: 0.54.0 (protokół 138)”, brak żółtej uwagi o różnicy protokołów; `mp: session ok` w `trainer.log` |
 | 7 | „Twoja postać” | Działa: zdrowie/stamina z serwera (powiązanie po adresie IP `127.0.0.1`, jedyny gracz z adresu) |
+| 7a | **Interfejs bez żółtych bloków (UI-1)**: przejrzyj strony Obrażenia, Przetrwanie, ESP, Świat, Przedmioty (zakładka „Mój ekwipunek”), Multiplayer | Niedostępne funkcje są wyszarzone i mają jedno słowo „niedostępne”; **żadnego** żółtego bloku „companion nie odpowiada…”, „to sesja KCD:MP…”, „ESP i znaczniki łupów niedostępne…”, „Przedmioty można dodać tylko…”, „KCD:MP nie udostępnia zmiany pola widzenia…”. Celownik na stronie ESP działa. Stan zgadza się z rzeczywistością (np. „Dodawanie przedmiotów: działa” tylko, gdy krok 8 się udaje) |
+| 7b | Strona **Status** → „Diagnostyka: dlaczego coś jest niedostępne” | Każdy powód raz (np. jedna linia „Obrażenia, Przetrwanie, Postęp, Rzemiosło, Świat: to sesja KCD:MP – postać i świat prowadzi serwer…”, jedna „ESP: w sesji KCD:MP ESP jest wyłączone…”, jedna „Pole widzenia kamery: KCD:MP nie udostępnia…”); te same powody w `trainer.log` (`session: player, world and ESP functions unavailable - …`) |
 | 8 | **Dodawanie przedmiotu (priorytet użytkownika, D14)**: „Przedmioty” → „Jaspis” → ilość 5 → „Add to Inventory” | trener: „Dodano 5× … – postać `<nick>` – potwierdzone w rejestrze ekwipunku serwera (a → a+5)”; czat `[kt] added 5x Jasper`; serwer: `[kt_grant] <nick> (pid N) <- 5x bsmt_jaspis … confirmed=true`; **w grze** 5 sztuk w ekwipunku, także po ponownym wejściu na serwer |
 
 Kryterium sukcesu użytkownika: zwykły gracz (bez admina, bez `/kt_link`) dodaje przedmiot do **swojej** postaci w sesji
 0.54.0, a przedmiot jest w ekwipunku w grze. Jeśli któryś krok się nie powiedzie — zapisz numer kroku i dokładny tekst
-powodu z panelu (`no_player_at_address` = format `GetPlayerIP` prawdziwego gracza inny niż adres TCP, `KNOWN_ISSUES.md`;
+powodu ze strony Status → Diagnostyka (`no_player_at_address` = format `GetPlayerIP` prawdziwego gracza inny niż adres TCP, `KNOWN_ISSUES.md`;
 `ambiguous_address`; `unknown_item`; `12002` = brak companiona) i dołącz fragmenty `trainer.log`, `client.log`, konsoli serwera.
 
 ## 4. Testy dodatkowe
@@ -78,7 +80,7 @@ powodu z panelu (`no_player_at_address` = format `GetPlayerIP` prawdziwego gracz
 | F | Rozłączenie / restart serwera / ponowne wejście | nie | brak crasha, status wraca bez restartu gry |
 | G | 30 minut gry, kilka otwarć menu | nie | brak crasha z `KCD2Trainer-V2.dll` na stosie |
 | H | Funkcje „wymaga testu w grze” z `FEATURE_MATRIX.md` | jednostkowe / Lua | SP i MP osobno, zgodnie z opisem funkcji |
-| I | Dodawanie przedmiotów na serwerze **bez** `kt_grant` (D18): uruchom serwer bez `kt_vitals.lua` w trybie gry (albo z `grant.enabled = false`) | test jednostkowy `grant_on_a_server_without_the_companion_names_the_operator_as_the_only_way` | Przycisk „Add to Inventory” nieaktywny, powód zawiera port TCP i zdanie „Przedmioty można dodać tylko na serwerze, na którym operator zainstalował i włączył companion kt_vitals z modułem kt_grant…” (albo odmowa `grant_disabled`); nic nie trafia do ekwipunku |
+| I | Dodawanie przedmiotów na serwerze **bez** `kt_grant` (D18): uruchom serwer bez `kt_vitals.lua` w trybie gry (albo z `grant.enabled = false`) | test jednostkowy `grant_on_a_server_without_the_companion_names_the_operator_as_the_only_way` | Przycisk „Add to Inventory” nieaktywny, obok „niedostępne” (UI-1: bez bloku z powodem); na stronie Status → Diagnostyka powód z portem TCP w jednej linii i zdanie „Przedmioty można dodać tylko na serwerze, na którym operator zainstalował i włączył companion kt_vitals z modułem kt_grant…” w drugiej (albo „serwer: …” przy `grant_disabled`); nic nie trafia do ekwipunku |
 
 ## 5. Co robi pętla, a czego nie (granica zakresu)
 

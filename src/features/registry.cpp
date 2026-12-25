@@ -173,7 +173,8 @@ constexpr std::array<New, 17> kNew = {{
      "KCD:MP documents no way to change the field of view of the player's own camera: SetPlayerCamera only "
      "places a fixed server camera, and client scripts are limited by the KCD:MP guard"},
     {"mp.function_availability_diagnostics", Category::System, Profile::Multiplayer,
-     "the Multiplayer tab's list of functions: what works on the current server and why the rest does not; "
+     "the Multiplayer tab's list says in one word what works on the current server; the Status page lists why "
+     "each unavailable function is unavailable, every reason once (render/diagnostics_model, UI-1); "
      "unit-tested, not yet confirmed in a game session"},
     {"visuals.npc_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
     {"visuals.animal_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},

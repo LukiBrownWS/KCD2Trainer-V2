@@ -1,5 +1,7 @@
 #include "render/hotkeys.hpp"
 
+#include "render/status_label.hpp"
+
 namespace kt::render {
 
 void KeyPoller::update(bool active, const std::function<bool(int)>& is_down) {
@@ -124,7 +126,7 @@ std::string flip(const std::string& id, LiveOptions& options, IGameActions* acti
     if (game || find_action(id, k)) {
         if (!actions) return {};
         const GameActionsView v = actions->peek();
-        if (!v.available) return label_of(id) + ": niedostępne – " + v.reason;
+        if (!v.available) return label_of(id) + ": " + kUnavailableLabel;  // why: the Status page and the log
         if (!game) {
             const std::string why = actions->submit({k, 0, 0, 0, false, {}});
             return why.empty() ? std::string() : label_of(id) + ": " + why;  // the result arrives as a notice of its own

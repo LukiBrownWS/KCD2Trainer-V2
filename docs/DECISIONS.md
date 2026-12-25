@@ -430,3 +430,37 @@ albo serwer, którego operator się na to zgodził).
   odrzucane, bo ukryłyby nazwę przed kontrolą. Migawkę tworzy wyłącznie oficjalny `KcdMp.d.lua`; brak nazwy w nim zatrzymuje `--regenerate`.
 - **„Przetestowana w grze” tylko z `RealGameVerified`.** Macierz i rejestr nie mogą się różnić; `mp.session_info` wraca do „wymaga testu w grze”,
   bo dowodem jest tylko log (`mp: session ok`, klient 0.53.0 i 0.54.0), a nie sprawdzone wartości w panelu.
+
+## D20 — Powody niedostępności tylko na stronie Status i w logu; na stronach głównych jedno słowo „niedostępne” (2026-12-25, UI-1)
+
+- **Zasada.** Funkcja, której nie da się teraz użyć, jest wyszarzona i ma przy sobie krótki, neutralny status „niedostępne”
+  (`render/status_label.hpp`; w zakładce Multiplayer także „sprawdzam…” i „działa”). Pełny powód jest wyłącznie na stronie
+  **Status → Diagnostyka** (`render/diagnostics_model`, bez ImGui, testowany) i w `trainer.log`. Żadnych żółtych bloków z powodem
+  na stronach głównych i niczego w ich miejsce.
+- **Usunięte z głównego interfejsu (sześć bloków):** „companion nie odpowiada na porcie TCP…” oraz „na tym serwerze nie działa
+  kt_vitals…” (`companion_silent_text`), „Przedmioty można dodać tylko na serwerze…” (`grant_needs_operator_text`), „to sesja KCD:MP –
+  postać i świat prowadzi serwer…”, „ESP i znaczniki łupów niedostępne…” (strona ESP), „KCD:MP nie udostępnia zmiany pola widzenia…”
+  (lista „Funkcje na tym serwerze”). Tak samo: pasek ESP rysowany na ekranie gry („ESP niedostępne”, bez powodu), zakładka „Mój
+  ekwipunek”, wyniki wyszukiwania i Ulubione, blok „Niedostępne: …” nad każdą stroną gry/świata, komunikat klawisza skrótu
+  („<funkcja>: niedostępne”).
+- **Każdy powód raz.** `build_diagnostics()` zbiera powody stron (`page_availability`) i funkcji MP (`build_mp_functions`) i łączy
+  te same powody w jedną linię z listą miejsc („Obrażenia, Przetrwanie, Postęp, Rzemiosło, Świat”; „Twoja postać, Mój ekwipunek,
+  Dodawanie przedmiotów”). Powody różniące się tylko szczegółem technicznym w nawiasie (ten sam milczący companion widziany przez
+  trzy sondy) liczą się jako jeden — **tylko** dla `companion nie odpowiada na porcie TCP …` (`reason_key`), żeby nie zgubić różnych
+  przyczyn o podobnym zakończeniu. Zdanie dla operatora (D18) jest osobną linią „Dodawanie przedmiotów”: serwis dopisuje je do
+  powodu milczącego companiona, a diagnostyka je odcina; po odmowie `no_grant_module` ta sama linia pojawia się mimo działającego
+  companiona. Stany „jeszcze nie odczytano”/„pytam serwer” (Checking) nie są powodami i nie trafiają do diagnostyki.
+- **Status prawdziwy w obie strony.** Zakładka Multiplayer pokazuje „sprawdzam…” dla sondy, która jeszcze nie odpowiedziała (wcześniej
+  „Niedostępne” z powodem „jeszcze nie odczytano”). Przycisk „Add to Inventory” (serie, presety, „Powtórz ostatnie”) jest wyszarzony,
+  gdy `grant_availability()` mówi „niedostępne”: także gdy serwer wyłączył dodawanie (`grant_disabled`) albo wymaga admina, a gracz nim
+  nie jest — wcześniej przycisk był aktywny i dopiero odmowa to mówiła. Podczas czytania zasad serwera (Checking) przycisk zostaje
+  aktywny, jak dotąd. Wiersze ESP (`option_needs_esp`: `esp.`, `loot.`, `herbs.`, `herb.hide.`) są wyszarzone na każdej stronie, na
+  której się pojawiają, gdy strona ESP jest niedostępna; celownik (rysowany lokalnie) działa.
+- **Co zostaje.** Wynik operacji, którą użytkownik właśnie wykonał (`error_`, `describe_grant_result`, notatki akcji, toast, historia),
+  ostrzeżenia „Przedmiot z zadania…” i „Tabela testowa twórców…”, „Czekam na postać – wczytaj zapis.”, notatki przełączników po błędzie
+  skryptu (`toggle_note`; nie przy niedostępnym serwisie). Zmienione teksty, które były powodem: odmowa `no_grant_module` bez dopisanego
+  zdania dla operatora (jest na stronie Status; poprawia to D18), notatka akcji w sesji MP: „niedostępne w sesji KCD:MP”.
+- **Log.** Powód niedostępności funkcji gry w sesji MP: `session: player, world and ESP functions unavailable - …` (nowa linia,
+  `trainer_entry.cpp`); powody companiona i sesji były w logu już wcześniej (`mp: …`, `grant: …`).
+- **Nie zmienione:** rejestr funkcji i liczby statusów, kontrakty, protokół, logika nadawania. Wygląd stron nie był oglądany w
+  prawdziwej grze (status najwyżej „wymaga testu w grze”). Niezależny przegląd Codex: niedostępny (limit do 2027-01-14, D17).

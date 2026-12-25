@@ -84,8 +84,8 @@ Usunięte w iteracji 2 (2026-12-23):
 - Typy nadań przedmiotów i `IItemGrantService` leżały w `data/mp_item_grant.hpp` (E), a używały ich UI i
   dostawca SP (D) → `contracts/item_grant.hpp`; w `data/` zostaje adapter HTTP i serwis companiona.
 - `render/mp_panel_model.hpp` dołączał `data/mp_poller.hpp` → `contracts/multiplayer_state.hpp`.
-- ESP: licznik obiektów od dostawcy i narysowanych oraz powód, gdy nic nie ma (`esp_status_text`, w rogu
-  ekranu i na stronie ESP); brak danych nie jest pokazywany jako 0. `overlay.esp` w rejestrze ma profil SP
+- ESP: licznik obiektów od dostawcy i narysowanych, a gdy dostawcy nie ma — samo „ESP niedostępne”; powód jest na
+  stronie Status (UI-1) (`esp_status_text`, w rogu ekranu i na stronie ESP); brak danych nie jest pokazywany jako 0. `overlay.esp` w rejestrze ma profil SP
   (D7). `FEATURE_MATRIX.md` jest sprawdzana testem `feature_matrix_matches_the_registry` (id, kategoria,
   profil, status); naprawiony uszkodzony wiersz `sword.combat_stamina`.
 
@@ -105,8 +105,11 @@ Usunięte w iteracji 4 (2026-12-24):
   i narzędzi.
 - Lista stron menu i ich dostępność → `render/menu_model` (B, bez ImGui): `page_availability()` zwraca
   dla każdej strony „działa” albo niepusty powód (brak serwisu akcji, Lua nie odpowiada, brak dostawcy
-  ESP, sesja KCD:MP — ESP wyłączone, katalog nie wczytany). Okno rysuje powód na górze strony; strona
-  się otwiera, a to, co dostawcy nie potrzebuje (celownik, ustawienia), działa. Test
+  ESP, sesja KCD:MP — ESP wyłączone, katalog nie wczytany). Od UI-1 okno **nie rysuje** powodu na stronie:
+  niedostępne wiersze są wyszarzone i mają jedno słowo „niedostępne” (`render/status_label.hpp`); pełny powód
+  — raz, ze wszystkimi miejscami, których dotyczy — buduje `render/diagnostics_model` (B, bez ImGui) dla strony
+  Status; ten sam powód trafia do `trainer.log`. Strona się otwiera, a to, co dostawcy nie potrzebuje
+  (celownik, ustawienia), działa. Test
   `test_menu_model.cpp` z atrapami: milczący `IScriptChannel` pod prawdziwym `SinglePlayerGameActions`,
   brak companiona i sesji MP, brak dostawcy ESP, nieudany katalog; milczące `kt_out` nie daje „zrobione”.
   Smoke (`dll_smoke.sh`, host bez gry, bez Lua i companiona) dalej dochodzi do `Active`.

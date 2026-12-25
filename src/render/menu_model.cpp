@@ -83,4 +83,10 @@ PageAvailability page_availability(const std::string& id, const MenuInputs& in) 
     return ok();
 }
 
+bool option_needs_esp(const std::string& option_id) {
+    for (const char* prefix : {"esp.", "loot.", "herbs.", "herb.hide."})
+        if (option_id.rfind(prefix, 0) == 0) return true;
+    return false;
+}
+
 }  // namespace kt::render

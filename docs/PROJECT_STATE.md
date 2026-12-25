@@ -25,6 +25,14 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   Zadanie 8 kolejki (2026-12-25) ma tekst identyczny z zadaniem 5 i nie wnosi nowych wymagań: bez zmian w kodzie;
   ponowna weryfikacja na HEAD (serwer 0.54.0 + gracz-atrapa: 0 → 3, 473 testy, smoke DLL) i poprawiony nieaktualny
   opis standalone Item Giver poniżej.
+  **Zadanie 13 kolejki (2026-12-25, UI-1, D20): interfejs bez żółtych bloków.** Niedostępna funkcja jest wyszarzona i ma jedno
+  słowo „niedostępne” (w zakładce Multiplayer też „sprawdzam…”/„działa”); pełny powód — raz, ze wszystkimi miejscami — tylko na stronie
+  Status → Diagnostyka (`render/diagnostics_model`) i w `trainer.log`. Sześć bloków („companion nie odpowiada…”, „na tym serwerze nie
+  działa kt_vitals…”, „Przedmioty można dodać tylko na serwerze…”, „to sesja KCD:MP – postać i świat prowadzi serwer…”, „ESP i znaczniki
+  łupów niedostępne…”, „KCD:MP nie udostępnia zmiany pola widzenia…”) nie jest rysowanych nigdzie poza Status; wynik operacji i
+  ostrzeżenia o przedmiocie z zadania zostają. Przycisk dodawania przedmiotu jest wyszarzony, gdy serwer go wyłączył lub wymaga admina.
+  500 testów natywnych (493 PASS, 7 SKIP), build `build-ralph`, smoke DLL pominięty (działała gra i launcher). Wygląd w grze: nie
+  sprawdzony (`MP_REAL_TEST_REPORT.md`, kroki 7a, 7b).
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

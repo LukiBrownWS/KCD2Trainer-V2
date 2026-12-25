@@ -66,7 +66,10 @@ TEST(hotkeys_flip_bound_switches_only_with_the_menu_closed) {
     CHECK(a.sent == std::vector<ActionKind>{ActionKind::Heal});
     a.v.available = false;
     a.v.reason = "powód";
-    CHECK(flip("player.god_mode", o, &a).find("powód") != std::string::npos && a.v.on[kGod]);
+    // the notice says only "niedostępne" (UI-1); the reason is on the Status page and in the log
+    const std::string unavailable = flip("player.god_mode", o, &a);
+    CHECK(unavailable.find("niedostępne") != std::string::npos && unavailable.find("powód") == std::string::npos && a.v.on[kGod]);
+    CHECK(flip("heal", o, &a).find("powód") == std::string::npos);
 }
 
 TEST(hotkeys_quick_bar_uses_digits_only_while_its_key_is_held) {

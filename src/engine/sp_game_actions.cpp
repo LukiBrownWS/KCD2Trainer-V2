@@ -461,7 +461,9 @@ void SinglePlayerGameActions::on_main_tick(double now) {
     if (!next && !read) return;
     if (!is_single_player_()) {  // KCD:MP: no client script (DECISIONS.md D7)
         next_state_ = now + kSpStateIntervalSeconds;
-        if (next) finish(next->action, ActionOutcome::Failed, "to sesja KCD:MP – postać i świat prowadzi serwer");
+        // The result is drawn next to the action: short. The reason (the server owns the character and the
+        // world) is on the Status page and in the log (set_unavailable).
+        if (next) finish(next->action, ActionOutcome::Failed, "niedostępne w sesji KCD:MP");
         return;
     }
     if (next) {

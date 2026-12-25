@@ -22,7 +22,22 @@ std::string uptime(long seconds) {
     return buf;
 }
 
+// A probe that is not Ok: still waiting for its first answer, or really unavailable. Never the reason.
+PanelLine status_line(ProbeState state) {
+    return state == ProbeState::Pending ? PanelLine{PanelLine::Kind::Checking, availability_label(Availability::Checking)}
+                                        : PanelLine{PanelLine::Kind::Unavailable, kUnavailableLabel};
+}
+
 }  // namespace
+
+const char* availability_label(Availability a) {
+    switch (a) {
+        case Availability::Works: return "działa";
+        case Availability::Checking: return "sprawdzam…";
+        case Availability::Unavailable: break;
+    }
+    return kUnavailableLabel;
+}
 
 std::vector<PanelLine> build_mp_panel(const MultiplayerState& s) {
     using K = PanelLine::Kind;
@@ -64,8 +79,7 @@ std::vector<PanelLine> build_mp_panel(const MultiplayerState& s) {
                                      : s.self_listed == 0 ? "nie ma"
                                                           : "nie wiadomo")});
     } else {
-        out.push_back({K::Unavailable, "Niedostępne"});
-        out.push_back({K::Reason, s.session_reason.empty() ? "(bez podanej przyczyny)" : s.session_reason});
+        out.push_back(status_line(s.session_state));  // why: the Status page (render/diagnostics_model)
     }
 
     out.push_back({K::Heading, "Twoja postać (dane z serwera)"});
@@ -75,11 +89,38 @@ std::vector<PanelLine> build_mp_panel(const MultiplayerState& s) {
         out.push_back({K::Text, "Wytrzymałość: " + fmt1(v.stamina) + " / " + fmt1(v.max_stamina)});
         if (v.dead) out.push_back({K::Text, "Stan: postać nie żyje"});
     } else {
-        out.push_back({K::Unavailable, "Niedostępne"});
-        out.push_back({K::Reason, s.vitals_reason.empty() ? "(bez podanej przyczyny)" : s.vitals_reason});
+        out.push_back(status_line(s.vitals_state));
     }
     out.push_back({K::Note, "Wszystkie wartości pochodzą z serwera: z publicznego statusu KCD:MP i z companiona kt_vitals operatora."});
     return out;
+}
+
+GrantAvailability grant_availability(const GrantServiceView& g) {
+    using A = Availability;
+    GrantAvailability a;  // Unavailable until shown otherwise
+    if (!g.available) {
+        a.reason = g.unavailable_reason.empty() ? "uruchamianie" : g.unavailable_reason;
+    } else if (g.local) {
+        a.state = A::Works;  // Single Player: no server rules to wait for
+    } else if (!g.caps.known) {
+        a.state = g.caps_error.empty() ? A::Checking : A::Unavailable;
+        a.reason = g.caps_error.empty() ? "pytam serwer o zasady" : g.caps_error;
+    } else if (!g.caps.enabled) {
+        a.reason = "serwer: " + g.caps.message;
+    } else if (g.caps.who == "admins" && !g.caps.admin) {
+        a.reason = "na tym serwerze przedmioty może dodawać tylko administrator";
+    } else {
+        a.state = A::Works;
+        if (g.caps.link == "address")
+            a.note = "postać ustalona po adresie IP (jedyny gracz z tego adresu na serwerze); wynik potwierdza "
+                     "ekwipunek serwera";
+    }
+    return a;
+}
+
+Availability own_inventory_availability(const MultiplayerState& s) {
+    if (s.inventory_state == ProbeState::Ok) return s.inventory ? Availability::Works : Availability::Checking;
+    return s.inventory_state == ProbeState::Pending ? Availability::Checking : Availability::Unavailable;
 }
 
 std::vector<MpFunction> build_mp_functions(const MultiplayerState& s, const GrantServiceView& g,
@@ -89,7 +130,7 @@ std::vector<MpFunction> build_mp_functions(const MultiplayerState& s, const Gran
     if (!s.is_multiplayer) return out;
     const auto probe = [&out](const char* name, ProbeState p, const std::string& reason) {
         const A a = p == ProbeState::Ok ? A::Works : p == ProbeState::Pending ? A::Checking : A::Unavailable;
-        out.push_back({name, a, a == A::Works ? std::string() : reason});
+        out.push_back({name, a, std::string(), a == A::Works ? std::string() : reason});
     };
     probe("Status serwera", s.session_state, s.session_reason);
     probe("Twoja postać", s.vitals_state, s.vitals_reason);
@@ -98,24 +139,13 @@ std::vector<MpFunction> build_mp_functions(const MultiplayerState& s, const Gran
     const bool catalog_failed = catalog.state == items::RepoState::Failed;
     out.push_back({"Katalog przedmiotów",
                    catalog.state == items::RepoState::Ready ? A::Works : catalog_failed ? A::Unavailable : A::Checking,
-                   catalog.state == items::RepoState::Ready ? std::string() : catalog.message});
+                   std::string(), catalog.state == items::RepoState::Ready ? std::string() : catalog.message});
 
-    MpFunction grant{"Dodawanie przedmiotów", A::Unavailable, ""};
-    if (!g.available) grant.note = g.unavailable_reason;
-    else if (!g.caps.known) {
-        grant.state = g.caps_error.empty() ? A::Checking : A::Unavailable;
-        grant.note = g.caps_error.empty() ? "pytam serwer o zasady" : g.caps_error;
-    } else if (!g.caps.enabled) grant.note = "serwer: " + g.caps.message;
-    else if (g.caps.who == "admins" && !g.caps.admin) grant.note = "na tym serwerze przedmioty może dodawać tylko administrator";
-    else {
-        grant.state = A::Works;
-        if (g.caps.link == "address")
-            grant.note = "postać ustalona po adresie IP (jedyny gracz z tego adresu na serwerze); wynik potwierdza "
-                         "ekwipunek serwera";
-    }
-    out.push_back(std::move(grant));
+    const GrantAvailability grant = grant_availability(g);
+    out.push_back({"Dodawanie przedmiotów", grant.state, grant.note, grant.reason});
 
-    out.push_back({"Pole widzenia kamery", A::Unavailable, "KCD:MP nie udostępnia zmiany pola widzenia własnej kamery"});
+    out.push_back({"Pole widzenia kamery", A::Unavailable, std::string(),
+                   "KCD:MP nie udostępnia zmiany pola widzenia własnej kamery"});
     return out;
 }
 

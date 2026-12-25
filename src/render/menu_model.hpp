@@ -40,4 +40,9 @@ struct PageAvailability {
 
 PageAvailability page_availability(const std::string& page_id, const MenuInputs& in);
 
+// The options that only mean something while the ESP provider works (ESP, loot markers, herbs from afar), on
+// whichever page they are drawn: they are greyed out, with "niedostępne", when the "esp" page is unavailable.
+// The crosshair is drawn locally and does not need it.
+bool option_needs_esp(const std::string& option_id);
+
 }  // namespace kt::render

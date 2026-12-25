@@ -173,9 +173,11 @@ TEST(esp_status_counts_objects_and_never_shows_missing_data_as_zero) {
     req.kinds = "pw";
     req.actor_range = 150;
     CHECK(esp_status_text(true, "", none, EspFrame{}, 0).empty());  // ESP switched off: nothing to say
-    CHECK(has(esp_status_text(false, "", req, EspFrame{}, 0), "brak dostawcy"));
+    // UI-1: the line drawn over the game says only that the ESP is unavailable; the reason is on the Status page
+    const std::string none_provider = esp_status_text(false, "", req, EspFrame{}, 0);
+    CHECK(has(none_provider, "niedostępne") && !has(none_provider, "dostawcy"));
     const std::string mp = esp_status_text(true, "to sesja KCD:MP", req, EspFrame{}, 0);
-    CHECK(has(mp, "niedostępne") && has(mp, "KCD:MP"));
+    CHECK(has(mp, "niedostępne") && !has(mp, "KCD:MP"));
     const std::string wait = esp_status_text(true, "", req, EspFrame{}, 0);
     CHECK(has(wait, "czekam") && !has(wait, "0 obiekt"));
     EspFrame cam;
