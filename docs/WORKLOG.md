@@ -903,3 +903,22 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   usuwania); opisy `--help` w `scripts/ralph.py`.
 - **Poza zakresem:** kod trenera, companiona i Game Mode bez zmian, więc build Release i testy natywne nie dotyczą tej
   zmiany; nie były uruchamiane w tym zadaniu.
+
+## 2026-12-25 — Zadanie 8 kolejki: „Dodawanie przedmiotów na serwerach MP” (duplikat zadania 5)
+
+- **Stan zastany:** tekst zlecenia jest identyczny z zadaniem 5 (zamknięte w `4768e45`, D18) i nie wskazuje nowej luki,
+  więc nie powtarzałem wykonanej pracy ani nie zmieniałem kodu. Zakres bez zmian: dokumentowane, autoryzowane API i
+  serwer z `kt_grant` włączonym przez operatora; dla serwerów, na których użytkownik nie jest operatorem — „niedostępna
+  z udokumentowanego powodu” (D18), bez obejścia.
+- **Ponowna weryfikacja na HEAD (`build-054`, nic nie było uruchomione: ani gra, ani launcher):**
+  - `./scripts/live_companion.sh build-054 <serwer 0.54.0> address`: prawdziwy `KcdMp.Server 0.54.0`, kt_grant 1.3.0,
+    gracz-atrapa bez `/kt_link` i bez admina: „Dodano 3× Cuman shield … (0 → 3), postać KtTester”; 473 testy, 0 błędów.
+    To dowodzi transportu i logiki companiona na serwerze 0.54.0, nie prawdziwego `GivePlayerItem` ani klienta w grze.
+  - `./scripts/test.sh --build-dir build-054` (ze smoke): 473 testy natywne, testy Lua (w tym kontrakt SDK: 144
+    sygnatury z `KcdMp.d.lua` 0.54.0), `check_distribution: OK`, `DLL SMOKE PASSED`, `ALL TEST SUITES PASSED`;
+    `check_layers: OK`, `check_targets: OK`.
+- **Jedyna zmiana (dokumentacja):** w `PROJECT_STATE.md` opis standalone Item Giver był nieaktualny względem kodu
+  (`src/tools/item_giver_main.cpp`): podawał wymóg kodu `/kt_link`, port 5580 i komendę `link <kod>`. Kod od D14 sam
+  losuje kod, polegając na powiązaniu po adresie IP; domyślny port to 27880; `link` tylko pokazuje kod. Poprawione.
+- **Nie sprawdzone:** nadanie prawdziwemu graczowi z klientem 0.54.0 w grze (`MP_REAL_TEST_REPORT.md`, test 7 i I).
+  Przegląd Codex: nie dotyczy (zmiana tylko w dokumentach; limit Codex do 2027-01-14, D17).

@@ -22,6 +22,9 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   Zadanie 5 kolejki (2026-12-25, D18): nadawanie przedmiotów w MP bez zmian funkcjonalnych; na serwerze bez `kt_grant`
   operatora trener podaje powód (przedmioty daje tylko serwer, dokumentacja 0.54.0) i kto może to zmienić; 473 testy
   natywne. W grze z klientem 0.54.0: nie sprawdzone.
+  Zadanie 8 kolejki (2026-12-25) ma tekst identyczny z zadaniem 5 i nie wnosi nowych wymagań: bez zmian w kodzie;
+  ponowna weryfikacja na HEAD (serwer 0.54.0 + gracz-atrapa: 0 → 3, 473 testy, smoke DLL) i poprawiony nieaktualny
+  opis standalone Item Giver poniżej.
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).
@@ -410,13 +413,15 @@ God mode, nieskończona stamina, brak głodu, zmęczenia i upojenia, leczenie, u
 ## Standalone Item Giver (KCD:MP) — `KCD2Trainer-V2-ItemGiver.exe` (2026-12-22)
 
 Samodzielny program konsolowy do dodawania przedmiotów przez API KCD:MP — bez wstrzykiwania DLL,
-bez overlay'u, bez D3D12. Wymaga: uruchomionego serwera KCD:MP z zainstalowanym `kt_grant`,
-katalogu gry (Tables.pak), kodu `/kt_link`.
+bez overlay'u, bez D3D12. Wymaga: uruchomionego serwera KCD:MP z zainstalowanym i włączonym przez operatora
+`kt_grant` (D18) oraz katalogu gry (Tables.pak). **Od D14 bez `/kt_link`:** program sam losuje kod połączenia, a
+companion wiąże go z postacią po adresie IP (uruchom go na komputerze z grą); `--link-code` jest opcjonalne.
 
-**Użycie:** `KCD2Trainer-V2-ItemGiver.exe --game-dir “C:\...\KCD2” --server host:port --companion-port 5580 --link-code ABCDE12345`
+**Użycie:** `KCD2Trainer-V2-ItemGiver.exe --game-dir “C:\...\KCD2” --server host:port [--companion-port 27880] [--link-code ABCDE12345]`
+(domyślny port companiona: 27880, `kDefaultCompanionPort`).
 
-**Komendy:** `search <tekst>`, `list`, `info <id>`, `give <id> [ilość] [jakość] [stan]`, `caps`,
-`link <kod>`, `help`, `quit`.
+**Komendy:** `search <tekst>`, `list`, `info <nr|GUID>`, `give <nr|GUID> [ilość] [jakość] [stan]`, `caps`,
+`link` (pokazuje kod połączenia), `help`, `quit`.
 
 **Zależności:** wyłącznie systemowe DLL (`KERNEL32`, `WINHTTP`, `bcrypt`, UCRT API sets) — zero
 zależności MinGW runtime. Linkuje się ze wspólną biblioteką `kt_v2_portable`.
