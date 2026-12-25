@@ -1,29 +1,29 @@
 # KcdMp.d.lua signatures of the API names used by kcdmp-companion (see test_sdk_contract.lua).
 # source: https://docs.kcd-mp.com/KcdMp.d.lua (0.54.0), fetched 2026-12-24, sha256 5b2cd62993cd8a53807c8e3ec873c7595caa057ce3199856c90ffc9ebf299550
-GetItemInfo(key)
-GetPlayerHealth(pid)
-GetPlayerIP(pid)
-GetPlayerInventory(pid)
-GetPlayerMaxHealth(pid)
-GetPlayerMaxStamina(pid)
-GetPlayerName(pid)
-GetPlayerStamina(pid)
-GetPlayerUid(pid)
-GetPlayers()
-GetServerTime()
-GivePlayerItem(pid, item, amount, health, quality)
-IsPlayerAdmin(pid)
-IsPlayerConnected(pid)
-IsPlayerDead(pid)
-IsPlayerInWorld(pid)
-JsonDecode(text)
-JsonEncode(value)
-KillTimer(id)
+GetItemInfo(key: string|number) -> table
+GetPlayerHealth(pid: number) -> number
+GetPlayerIP(pid: number) -> string
+GetPlayerInventory(pid: number) -> table
+GetPlayerMaxHealth(pid: number) -> number
+GetPlayerMaxStamina(pid: number) -> number
+GetPlayerName(pid: number) -> string|nil
+GetPlayerStamina(pid: number) -> number
+GetPlayerUid(pid: number) -> string
+GetPlayers() -> table
+GetServerTime() -> number
+GivePlayerItem(pid: number, item: string|number, amount?: number, health?: number, quality?: number) -> boolean
+IsPlayerAdmin(pid: number) -> boolean
+IsPlayerConnected(pid: number) -> boolean
+IsPlayerDead(pid: number) -> boolean
+IsPlayerInWorld(pid: number) -> boolean
+JsonDecode(text: string) -> any, string|nil
+JsonEncode(value: any) -> string|nil, string
+KillTimer(id: number) -> boolean
 Log(...)
 OnGameModeExit()
 OnGameModeInit()
-OnPlayerConnect(pid)
-OnPlayerDisconnect(pid, reason)
-RegisterCommand(name, fn, options)
-SendClientMessage(pid, color, text)
-SetTimer(fn, ms, repeating)
+OnPlayerConnect(pid: number)
+OnPlayerDisconnect(pid: number, reason: string)
+RegisterCommand(name: string, fn: function, options?: table) -> boolean, string
+SendClientMessage(pid: number, color: number, text: string) -> boolean
+SetTimer(fn: function, ms: number, repeating?: boolean) -> number

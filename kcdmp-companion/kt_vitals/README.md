@@ -36,17 +36,20 @@ oficjalne API (docs.kcd-mp.com), za zgodą operatora.
   je obejmuje.
 - **Wykorzystane API serwera** (wszystkie z oficjalnej dokumentacji):
   `GivePlayerItem(pid, item, amount, health, quality)`, `GetPlayerInventory(pid)`,
-  `GetItemInfo(key)`, `IsPlayerAdmin`, `IsPlayerInWorld`, `IsPlayerConnected`, `GetPlayerName`,
-  `GetPlayerUid`, `SendClientMessage`, `RegisterCommand`, `JsonEncode`, `JsonDecode`, `SetTimer`,
+  `GetItemInfo(key)`, `GetPlayers`, `GetPlayerIP` (powiązanie po adresie), `IsPlayerAdmin`,
+  `IsPlayerInWorld`, `IsPlayerConnected`, `IsPlayerDead`, `GetPlayerName`, `GetPlayerUid`,
+  `GetPlayerHealth`, `GetPlayerMaxHealth`, `GetPlayerStamina`, `GetPlayerMaxStamina`, `SendClientMessage`, `RegisterCommand`, `JsonEncode`, `JsonDecode`, `SetTimer`,
   `KillTimer`, `GetServerTime`, `Log`.
 - **Stan sprawdzenia zgodności (uczciwie):**
   - sprawdzone na prawdziwym procesie `KcdMp.Server` **0.52.0**: wszystkie funkcje obecne; katalog
     rozpoznał 5604/5604 GUID-ów gry bazowej z tymi samymi klasami; `GivePlayerItem` dla
     niepołączonego gracza zwraca `false`;
-  - sygnatury w aktualnej dokumentacji online są identyczne;
-  - **0.54.x nie zostało sprawdzone na żywym serwerze.** Dlatego `kt_grant` przy starcie sprawdza
-    obecność każdej funkcji. Jeśli którejś brakuje, w logu pojawi się
-    `grants OFF - this server lacks <nazwa>` i nadawanie pozostaje wyłączone.
+  - sprawdzone na prawdziwym procesie `KcdMp.Server` **0.54.0** (protocol 138) **bez podłączonego gracza**:
+    companion startuje i odpowiada, `GivePlayerItem` dla niepołączonego gracza zwraca `false`, katalog zna
+    Jaspis; typy argumentów i wartości zwracanych zgadzają się z oficjalnym `KcdMp.d.lua` 0.54.0;
+  - **niesprawdzone: 0.54.0 z prawdziwym klientem gry** (adres IP gracza, jego ekwipunek, skutek nadania).
+  - `kt_grant` przy starcie sprawdza obecność każdej potrzebnej funkcji. Jeśli którejś brakuje, w logu
+    pojawi się `grants OFF - this server lacks <nazwa>` i nadawanie pozostaje wyłączone.
 
 ## Instalacja (operator)
 
