@@ -357,3 +357,34 @@ z identycznymi klasami.
 - **Czego to NIE jest:** wersja i protokół są wyłącznie diagnostyką — żadna funkcja trenera od nich nie zależy, więc
   nieznana wersja niczego nie wyłącza (tryb sesji nadal wynika z `KcdMp_client.dll` / `-KcdMp_connect`). Trener nie
   używa protokołu KCD:MP (D15); tabela służy tylko do opisania sesji w logu i panelu.
+
+## D17 — Uzupełnienie audytu 0.54.0: API klienta, C/C++, wersja gry, ekwipunek; recenzja Codex niedostępna (2026-12-24, iteracja 3)
+
+Źródła te same co w D15 (katalog `C:/Users/lukib/Downloads/kcdmp-054-docs/`, pobrane 2026-12-24); porównanie z lokalnym SDK
+0.52.x (`C:/Users/lukib/Downloads/kcdmp-sdk/`). Czego D15 nie obejmował:
+
+- **API Lua klienta (`KcdMp-client.d.lua`):** plik 0.54.0 jest **bajt w bajt ten sam** co w SDK 0.52.x (SHA256
+  `1623f0ef61b2a2de4b1dfccf…`, `cmp` bez różnic). Trener nie używa Lua klienta KCD:MP w sesji MP (D7), więc nie ma tu
+  nic do dostosowania. `KcdMp-web.d.ts` (interfejs WWW serwera) też identyczny (SHA256 `e44dec4ad825a1a8aed217bd…`).
+- **API C/C++:** dokumentacja 0.54.0 nie opisuje żadnego natywnego API C/C++. „Warstwą natywną” serwera jest **C#**
+  (`sdk/KcdMp.Api.dll`, wtyczki `IGameMode`/`IServerApi`; `c-plugins.txt`: „There is no client tier in C#” — połowa
+  kliencka trybu to zawsze skrypt Lua). Trener nie używa żadnego z nich: z KCD:MP łączy go tylko własny companion po
+  HTTP (D9). Nie ma więc interfejsu C/C++ do migracji ani do wymyślania.
+- **Wersja gry:** każde wydanie KCD:MP od 0.51.0 do 0.54.0 podaje „Steam / Microsoft Store / Epic / GOG **1.5.6**”
+  (changelog). Wersja KCD2, na której oparto offsety i sygnatury silnika (`kcd2_layout.hpp`, 1.5.6), nie zmienia się
+  przy migracji; zmienia się tylko KCD:MP.
+- **Nowe API 0.53.0/0.54.0 a ekwipunek i identyfikacja gracza:** 42 nowe funkcje serwera (lista w D15) — wśród nich
+  `SetPlayerCanEquip`, `CanPlayerEquip`, `OnPlayerEquip` (zakaz/odmowa **zmiany tego, co gracz ma na sobie**, nie
+  nadania przedmiotu do plecaka). Żadnej nowej funkcji tożsamości, sesji ani adresu gracza nie ma; `GetPlayerIP`
+  zachowuje opis `"a.b.c.d"`, `""` przy braku połączenia — **format jest więc udokumentowany**, dopiero zgodność z
+  adresem TCP trenera u prawdziwego klienta wymaga testu. Companion nie woła nowych funkcji. Poprawki w changelogu
+  (`GetHorseGear`, zdublowany ekwipunek konia, stos upuszczonego przedmiotu trybu gry u graczy w pobliżu) nie dotyczą
+  `GetPlayerInventory`/`GivePlayerItem`, ale ich wpływu na potwierdzenie z ekwipunku nie sprawdzono w grze.
+- **Ładowanie modułów:** 0.53.0 dodaje szyfrowanie modów serwera (`[mods] protect`, domyślnie wyłączone) — dotyczy
+  plików modów wysyłanych graczom, nie skryptów trybu gry, więc `kt_freeroam.lua` / `kt_vitals.lua` ładują się jak
+  dotąd (dowód: `prepare_054_test_package.sh`, 29 callbacków, brak błędów Lua).
+- **Recenzja Codex:** limit użycia nadal wyczerpany („try again at Jan 14th, 2027 2:33 AM”, sprawdzone 2026-12-24
+  w iteracji 3). `7fe82fe` został przejrzany w iteracji 2 (1×P2, poprawione w `f5a083a`); sama poprawka i reszta
+  `f5a083a` (poller, `kt_freeroam.lua`, skrypt pakietu) — **bez niezależnego przeglądu**, tak jak każda zmiana kodu
+  po nim. Zgodnie ze specyfikacją: oznaczone jako nieprzejrzane, bez zastępowania Codexa własnym przeglądem
+  (samodzielna recenzja implementatora to wada procesu, `CLAUDE.md`).

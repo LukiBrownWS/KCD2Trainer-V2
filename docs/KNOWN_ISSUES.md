@@ -264,7 +264,9 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   jest uczciwie `Unavailable`. Klient nie ma udokumentowanej drogi do tych danych.
 - **Odpowiedź 200 companiona z wartościami prawdziwego gracza jest niezweryfikowana.** Lokalny
   serwer 0.52 nie przyjmuje klienta 0.53. Zweryfikowano 403, 404, 429 i pełną ścieżkę `not_linked`
-  na prawdziwym procesie serwera.
+  na prawdziwym procesie serwera. *(Od migracji do 0.54.0, D15: lokalny serwer 0.54.0 mówi protokołem 138 jak
+  klient 0.53.0 i 0.54.0, więc przeszkoda protokołu zniknęła; odpowiedź 200 prawdziwego gracza nadal czeka na
+  test przez `KcdMp_launcher.exe`, `MP_REAL_TEST_REPORT.md`.)*
 - **Kształt `playerList` przy graczach online nie jest znany.** Przy 0 graczach serwer zwraca `[]`.
   Parser akceptuje stringi i obiekty z `name`. Inny kształt daje „cannot tell”, nie zgadujemy.
 - **`companion_port` trzeba wpisać ręcznie w `mp.ini`.** Nie ma udokumentowanego sposobu, żeby
@@ -357,7 +359,8 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 
 ## Stage 5 (Item Grant w KCD:MP) — ograniczenia i stan weryfikacji (2026-12-22)
 
-- **Nie wykonano nadania prawdziwemu graczowi.**
+- **Nie wykonano nadania prawdziwemu graczowi.** *(Stan z 2026-12-22; od 2026-12-24 cel to serwer 0.54.0 / 138,
+  companion działa na nim z graczem wirtualnym — patrz sekcja „Migracja do 0.54.0” na końcu pliku.)*
   - Lokalny serwer to 0.52.0, a klient 0.53.0 się z nim nie połączy.
   - Serwer docelowy (0.54.0 według użytkownika) nie ma jeszcze companiona.
   - Na prawdziwym procesie serwera sprawdzono tylko: obecność API, katalog 5604/5604, `GivePlayerItem`
@@ -437,7 +440,7 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 ## Audyt 2026-12-23 — otwarte
 
 - **Klient 0.53.0 a serwer 0.52.0:** klient mówi protokołem 138, serwer 128. Test z graczem na 0.52.0 wymaga
-  klienta zgodnego z 128.
+  klienta zgodnego z 128. *(Zamknięte zmianą celu 2026-12-24: serwer 0.54.0 mówi protokołem 138 — D15.)*
 - **Kod linku idzie zwykłym HTTP**; kto podsłucha ruch, może go użyć do czasu wygaśnięcia linku.
 - **(Przegląd Codex, P2, otwarte) Wyjątek w wątku init po starcie workerów** zostawia trainer częściowo
   zainicjalizowany; workery działają dalej.
@@ -450,3 +453,29 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **(Przegląd Codex, P3, otwarte) `return_focus_to_game()`** czyta `g_hwnd` bez synchronizacji ze zdejmowaniem
   przechwytywania wejścia (możliwe tylko przy wyłączaniu trainera równocześnie z awarią rysowania).
 - **Osobna kolejka na każdy bufor (`ResizeBuffers1`, multi-GPU)** nie jest obsługiwana: overlay się wyłącza.
+
+## Migracja do KCD:MP 0.54.0 / protokół 138 — ograniczenia i stan weryfikacji (2026-12-24, D15–D17)
+
+- **Nic z tej sekcji nie zostało sprawdzone z prawdziwym klientem 0.54.0 w grze.** Zainstalowany klient jest 0.54.0
+  (D16), ale `client.log` nie ma jeszcze żadnej sesji tej wersji. Co zostało sprawdzone, a co nie: `WORKLOG.md`
+  (iteracje 1–3) i `MP_REAL_TEST_REPORT.md`.
+- **Anty-cheat klienta a wstrzyknięta DLL — nieznane dla 0.54.0.** Changelog 0.53.0: „Fixed snow being reported by the
+  anti-cheat as edited game memory” — klient czyta pamięć gry. W sesji 0.53.0 DLL trenera ładowała się, a renderer
+  był `Active` (potwierdzone w grze, `PROJECT_STATE.md`); dla 0.54.0 brak dowodu w żadną stronę. Zgodnie z granicą
+  zakresu nie omijamy tego mechanizmu: jeśli klient 0.54.0 odrzuci overlay lub wyrzuci gracza, funkcja jest
+  „niedostępna z udokumentowanego powodu”, nie przedmiot obejścia.
+- **Format `GetPlayerIP` u prawdziwego gracza:** udokumentowany jako `"a.b.c.d"` (D17), więc dawne „format
+  niesprawdzony” zawęża się do pytania, czy adres TCP trenera równa się temu adresowi (np. gra i trener przez IPv6
+  albo przez sieć wirtualną); w razie niezgodności powiązanie da `no_player_at_address` z powodem po polsku.
+- **Recenzja Codex niedostępna do 2027-01-14** (limit użycia, D17): zmiany kodu rundy 0.54.0 po `7fe82fe` są
+  nieprzejrzane niezależnie.
+- **Tryb gry:** companion wymaga czterech wywołań w trybie gry. Dla stockowego `freeroam` robi to `kt_freeroam.lua`
+  (sprawdzone na serwerze 0.54.0 bez klienta); własny tryb musi je dodać wg `kt_host_example.lua`.
+- **Test na żywo = gracz-atrapa, nie prawdziwy gracz.** W `live_companion.sh` proces serwera 0.54.0, jego Lua
+  (NLua), gniazda .NET, JSON i timery są prawdziwe, ale gracz i jego ekwipunek to atrapy napisane w Lua
+  (`tests/integration/live_gamemode.lua` nadpisuje m.in. `GetPlayers`, `GetPlayerIP`, `GivePlayerItem`,
+  `GetPlayerInventory`, `GetPlayerName`). Test dowodzi więc transportu trener (WinHTTP) → listener companiona →
+  logika Lua companiona → odpowiedź oraz tego, że companion ładuje się i działa w środowisku Lua serwera 0.54.0.
+  **Nie dowodzi** zachowania prawdziwych `GetPlayerIP`/`GivePlayerItem`/`GetPlayerInventory` wobec prawdziwego
+  gracza; te funkcje w 0.54.0 mają tylko zgodność sygnatur z `KcdMp.d.lua` (`test_sdk_contract.lua`) i — przy
+  zerze graczy — odpowiedź prawdziwego `GetPlayers` w teście pakietu (`prepare_054_test_package.sh`).

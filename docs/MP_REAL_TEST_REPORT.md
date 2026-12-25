@@ -82,10 +82,14 @@ powodu z panelu (`no_player_at_address` = format `GetPlayerIP` prawdziwego gracz
 - Pętla **nie klika** w launcherze, **nie uruchamia** gry ani `KcdMp_launcher.exe` i niczego do nich nie wstrzykuje; kopię
   serwera 0.54.0 uruchamia tylko do kontroli bez klienta i zatrzymuje wyłącznie własny proces.
 - Dotychczas dowiedzione bez klienta: serwer 0.54.0 + companion + stock `freeroam` ładują się razem
-  (`prepare_054_test_package.sh`), gracz wirtualny pod `127.0.0.1` dostaje przedmiot z potwierdzeniem `0 → 3`
-  (`live_companion.sh build-054 <serwer> address|code`), trener czyta wersję klienta i protokół (testy jednostkowe).
+  (`prepare_054_test_package.sh`), gracz-atrapa pod `127.0.0.1` dostaje przedmiot z potwierdzeniem `0 → 3`
+  (`live_companion.sh build-054 <serwer> address|code`; prawdziwy jest proces serwera 0.54.0, jego Lua i gniazda, a
+  gracz i jego ekwipunek to atrapy z `tests/integration/live_gamemode.lua` — to dowód transportu i logiki companiona,
+  nie prawdziwych `GetPlayerIP`/`GivePlayerItem`/`GetPlayerInventory`), trener czyta wersję klienta i protokół
+  (testy jednostkowe).
 - Nie dowiedzione: zachowanie klienta 0.54.0 i jego anty-cheatu wobec wstrzykniętej DLL; format `GetPlayerIP` prawdziwego
-  gracza; czy swap chain gry jest opakowany; czy przedmiot z rekordów serwera pojawia się w ekwipunku w grze.
+  gracza (udokumentowany jako `"a.b.c.d"`, ale nie sprawdzony); działanie prawdziwych `GivePlayerItem`/`GetPlayerInventory`
+  na graczu; czy swap chain gry jest opakowany; czy przedmiot z rekordów serwera pojawia się w ekwipunku w grze.
 
 ## 6. Jak odtworzyć sprawdzenia bez gry
 

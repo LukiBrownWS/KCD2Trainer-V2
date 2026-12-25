@@ -313,6 +313,21 @@ do -- nobody at the address: refused with its own reason, no link made
   check(status == 200, "the code was not bound by the refused request")
 end
 
+do -- KCD:MP 0.54.0 (probe_054_api.sh, real server): GetPlayerIP answers nil, not "" as documented, for a pid that is
+   -- not connected; a player whose address the server cannot give must never match anybody, not even an empty peer
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  api.players[5] = { name = "Hans", in_world = true, health = 90, stamina = 90 }
+  api.GetPlayerIP = function(pid) return api.players[pid] and api.players[pid].ip or nil end
+  local kv = M.new(api)
+  local status, body = kv.handle(req(CODE), "", 0)
+  check(status == 403 and body:find("no_player_at_address", 1, true), "an empty peer address matches nobody, even a player without an address")
+  status, body = kv.handle(req(CODE), "10.0.0.77", 1)
+  check(status == 403 and body:find("no_player_at_address", 1, true), "a nil address is not an address any peer has")
+  check(kv.handle(req(CODE), "10.0.0.5", 2) == 200, "the player with a known address is still linked")
+  check(kv.players_at("10.0.0.5") == 1 and kv.players_at("10.0.0.77") == 0, "players_at counts only players with that address")
+end
+
 do -- two players behind one address: ambiguous, nobody is linked
   local api = auto_mock()
   api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
