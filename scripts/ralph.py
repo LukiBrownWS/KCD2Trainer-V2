@@ -4,18 +4,22 @@
 State lives in <main repository>/.ralph (RALPH_HOME overrides it), shared by every worktree.
 """
 import argparse
+import ctypes
 import json
+import msvcrt
 import os
+import secrets
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 PRIORITIES = ("high", "normal", "low")
 NOTHING_TO_DO = 3
-HEARTBEAT_STALE_S = 30
+TIMED_OUT = 124
 STATUS_PL = {"pending": "oczekuje", "running": "w toku", "done": "wykonane", "failed": "błąd",
              "cancelled": "anulowane"}
 
@@ -55,27 +59,33 @@ def load():
         raise SystemExit(f"ralph: uszkodzona kolejka {path} ({error}); nic nie zapisano")
 
 
+def try_lock(path):
+    """An OS lock on the file, released by Windows when its holder dies. None while someone else has it."""
+    handle = os.open(path, os.O_RDWR | os.O_CREAT)
+    try:
+        msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+    except OSError:
+        os.close(handle)
+        return None
+    return handle
+
+
+def unlock(handle):
+    os.lseek(handle, 0, os.SEEK_SET)
+    msvcrt.locking(handle, msvcrt.LK_UNLCK, 1)
+    os.close(handle)
+
+
 @contextmanager
 def queue():
-    """Read-modify-write under a lock file, saved atomically."""
+    """Read-modify-write under an OS lock, saved atomically."""
     directory = home()
     directory.mkdir(parents=True, exist_ok=True)
-    lock = directory / "queue.lock"
     deadline = time.time() + 30
-    while True:
-        try:
-            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except (FileExistsError, PermissionError):
-            try:
-                if time.time() - lock.stat().st_mtime > 60:  # left by a killed process
-                    lock.unlink()
-                    continue
-            except OSError:
-                pass
-            if time.time() > deadline:
-                raise SystemExit(f"ralph: kolejka zablokowana ({lock})")
-            time.sleep(0.05)
+    while (handle := try_lock(directory / "queue.lock")) is None:
+        if time.time() > deadline:
+            raise SystemExit("ralph: kolejka zablokowana przez inny proces")
+        time.sleep(0.05)
     try:
         data = load()
         yield data
@@ -86,8 +96,82 @@ def queue():
             os.fsync(out.fileno())
         replace(temporary, directory / "queue.json")
     finally:
-        os.close(handle)
-        lock.unlink(missing_ok=True)
+        unlock(handle)
+
+
+def runner_alive():
+    if not (home() / "runner.lock").exists():
+        return False
+    handle = try_lock(home() / "runner.lock")
+    if handle is None:
+        return True
+    unlock(handle)
+    return False
+
+
+def only_the_runner():
+    """next, finish and recover belong to the live runner; by hand they would take or requeue its task."""
+    if not runner_alive():
+        return
+    if os.environ.get("RALPH_RUNNER") != (home() / "runner.token").read_text(encoding="utf-8"):
+        raise SystemExit("ralph: runner działa; to polecenie należy do niego")
+
+
+class _Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64), ("flags", wintypes.DWORD),
+                ("min_set", ctypes.c_size_t), ("max_set", ctypes.c_size_t), ("active", wintypes.DWORD),
+                ("affinity", ctypes.c_size_t), ("priority", wintypes.DWORD), ("scheduling", wintypes.DWORD),
+                ("io", ctypes.c_uint64 * 6), ("process_memory", ctypes.c_size_t),
+                ("job_memory", ctypes.c_size_t), ("peak_process", ctypes.c_size_t), ("peak_job", ctypes.c_size_t)]
+
+
+def kill_on_close_job():
+    """A job object whose processes all die when its last handle closes, with its owner at the latest."""
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.CreateJobObjectW.restype = wintypes.HANDLE
+    api.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    api.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    api.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    job = api.CreateJobObjectW(None, None)
+    limits = _Limits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not job or not api.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        raise OSError(ctypes.get_last_error(), "job object")
+    return api, job
+
+
+def run_bounded(command, timeout, **options):
+    """Runs the command in its own job: a timeout, or our death, takes its whole process tree."""
+    api, job = kill_on_close_job()
+    child = subprocess.Popen(command, **options)
+    if not api.AssignProcessToJobObject(job, int(child._handle)):
+        child.kill()
+        raise OSError(ctypes.get_last_error(), "cannot put the child into its job object")
+    try:
+        return child.wait(timeout or None)
+    except subprocess.TimeoutExpired:
+        api.TerminateJobObject(job, TIMED_OUT)
+        child.wait()
+        return TIMED_OUT
+
+
+def cmd_guard(args):
+    """--runner: the only runner of this queue, for as long as it lives. Otherwise: one bounded agent run."""
+    command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+    if not args.runner:
+        raise SystemExit(run_bounded(command, args.timeout))
+    directory = home()
+    directory.mkdir(parents=True, exist_ok=True)
+    for _ in range(10):  # "status" holds the lock for an instant
+        handle = try_lock(directory / "runner.lock")
+        if handle is not None:
+            break
+        time.sleep(0.2)
+    else:
+        raise SystemExit("ralph: inny runner już działa na tej kolejce")
+    token = secrets.token_hex(16)
+    (directory / "runner.token").write_text(token, encoding="utf-8")
+    (directory / "runner.pid").write_text(str(os.getpid()), encoding="utf-8")
+    raise SystemExit(run_bounded(command, 0, env=dict(os.environ, RALPH_RUNNER=token)))
 
 
 def find(data, task_id):
@@ -112,7 +196,7 @@ def cmd_task(args):
     with queue() as data:
         task = {"id": data["next_id"], "text": text, "priority": args.priority, "added": now(),
                 "status": "pending", "result": "", "error": "", "report": "", "commits": [], "files": [],
-                "base": "", "started": "", "finished": "", "attempts": 0}
+                "base": "", "dirty": [], "verified": "", "started": "", "finished": "", "attempts": 0}
         data["next_id"] += 1
         data["tasks"].append(task)
     print(f"Dodano zadanie {task['id']} (priorytet: {task['priority']})")
@@ -127,17 +211,12 @@ def cmd_tasks(args):
         print(f"{task['id']:>3}  {STATUS_PL[task['status']]:<10} {task['priority']:<6} {task['added']}  {first[:90]}")
         if task["error"]:
             print(f"     błąd: {task['error']}")
+        if task.get("verified"):
+            print(f"     {task['verified']}")
         if task["commits"]:
             print(f"     commity: {' '.join(task['commits'])}")
         if task["report"]:
             print(f"     raport: {task['report']}")
-
-
-def runner_alive():
-    try:
-        return time.time() - (home() / "heartbeat").stat().st_mtime < HEARTBEAT_STALE_S
-    except OSError:
-        return False
 
 
 def cmd_status(args):
@@ -179,6 +258,7 @@ def report_path(task_id):
 
 def cmd_next(args):
     """Claims the next task, writes its prompt and prints its id."""
+    only_the_runner()
     with queue() as data:
         pending = [t for t in data["tasks"] if t["status"] == "pending"]
         if data["paused"] or not pending:
@@ -204,42 +284,80 @@ def cmd_next(args):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(prompt, encoding="utf-8")
         task.update(status="running", started=now(), error="", base=git("rev-parse", "HEAD"),
-                    attempts=task["attempts"] + 1)
+                    dirty=sorted(dirty_files()), attempts=task["attempts"] + 1)
     print(task["id"])
 
 
+def dirty_files():
+    """Uncommitted and untracked paths of the work directory (nothing outside a repository)."""
+    try:
+        done = subprocess.run(["git", "-c", "core.autocrlf=true", "status", "--porcelain", "--untracked-files=all"],
+                              capture_output=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    if done.returncode:
+        return set()
+    return {line[3:] for line in done.stdout.splitlines() if not line[3:].startswith(".ralph/")}
+
+
+def verify(task_id):
+    """The runner's own test run (RALPH_VERIFY). Returns the exit code and the log's path."""
+    log = home() / "reports" / f"{task_id}.verify.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "wb") as out:
+        code = run_bounded([os.environ.get("RALPH_BASH", "bash"), "-c", os.environ["RALPH_VERIFY"]],
+                           int(os.environ.get("RALPH_VERIFY_TIMEOUT", "3600")),
+                           stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+    return code, log.as_posix()
+
+
 def cmd_finish(args):
+    only_the_runner()
     report = report_path(args.id)
     body = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+    task = find(load(), args.id)
+    if task["status"] != "running":
+        return
+    commits, files, leftovers, verified = [], [], [], ""
+    if task["base"]:
+        commits = git("log", "--format=%h", f"{task['base']}..HEAD").split()
+        files = git("diff", "--name-only", task["base"], "HEAD").splitlines()
+        leftovers = sorted(dirty_files() - set(task.get("dirty", [])))
+    if args.exit == TIMED_OUT:
+        error = "przekroczony limit czasu zadania"
+    elif args.exit != 0:
+        error = f"claude zakończył się kodem {args.exit}"
+    elif not body:
+        error = "brak raportu z realizacji"
+    elif body.lstrip("\ufeff").splitlines()[0].strip() != "STATUS: done":
+        error = "raport nie potwierdza wykonania (szczegóły w raporcie)"
+    elif leftovers:
+        error = "niezacommitowane zmiany po zadaniu: " + ", ".join(leftovers[:10])
+    else:
+        error = ""
+        if not files:
+            verified = "testy runnera: nie uruchamiane (brak zmian w plikach)"
+        elif not os.environ.get("RALPH_VERIFY"):
+            verified = "testy runnera: nie uruchamiane (brak polecenia RALPH_VERIFY)"
+        else:
+            code, log = verify(args.id)
+            if code:
+                error = f"testy runnera nie przeszły (kod {code}), log: {log}"
+            verified = f"testy runnera: {'BŁĄD' if code else 'OK'}"
     with queue() as data:
         task = find(data, args.id)
         if task["status"] != "running":
             return
-        if args.exit != 0:
-            error = f"claude zakończył się kodem {args.exit}"
-        elif not body:
-            error = "brak raportu z realizacji"
-        elif body.lstrip("﻿").splitlines()[0].strip() != "STATUS: done":
-            error = "raport nie potwierdza wykonania (szczegóły w raporcie)"
-        else:
-            error = ""
-        if task["base"]:
-            task["commits"] = git("log", "--format=%h", f"{task['base']}..HEAD").split()
-            task["files"] = git("diff", "--name-only", task["base"], "HEAD").splitlines()
-        task.update(status="failed" if error else "done", error=error, finished=now(),
-                    result=body[:4000], report=report.as_posix() if body else "")
+        task.update(status="failed" if error else "done", error=error, finished=now(), commits=commits,
+                    files=files, verified=verified, result=body[:4000],
+                    report=report.as_posix() if body else "")
     print(f"Zadanie {args.id}: {'błąd - ' + error if error else 'wykonane'}")
 
 
 def cmd_recover(args):
-    """Called by a starting runner: whatever is still 'running' was interrupted.
-
-    Refused while another runner is alive; claiming the heartbeat under the lock makes this one it.
-    """
+    """Called by a starting runner: whatever is still 'running' was interrupted."""
+    only_the_runner()
     with queue() as data:
-        if runner_alive():
-            raise SystemExit("ralph: inny runner już działa na tej kolejce (po awarii odczekaj 30 s)")
-        (home() / "heartbeat").touch()
         for task in data["tasks"]:
             if task["status"] == "running":
                 task.update(status="pending", error="przerwane (restart runnera); wróciło do kolejki")
@@ -264,6 +382,11 @@ def main():
         command.set_defaults(run=run)
         if name == "finish":
             command.add_argument("--exit", type=int, default=0)
+    guard = commands.add_parser("guard")
+    guard.add_argument("--runner", action="store_true")
+    guard.add_argument("--timeout", type=int, default=0)
+    guard.add_argument("argv", nargs=argparse.REMAINDER)
+    guard.set_defaults(run=cmd_guard)
     commands.add_parser("next").set_defaults(run=cmd_next)
     commands.add_parser("recover").set_defaults(run=cmd_recover)
     args = parser.parse_args()

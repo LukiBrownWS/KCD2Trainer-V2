@@ -6,10 +6,30 @@ SPEC_FILE="$1"
 WORK_DIR="$2"
 BACKEND="$3"
 EXTRA_FLAGS="$4"
-MAX_ITERATIONS=5
+MAX_ITERATIONS="${RALPH_SPEC_ITERATIONS:-5}"
 QUEUE="${RALPH_QUEUE:?path of ralph.py}"
+# MSYS2's Python: the job objects do not hold for the Microsoft Store one that "python" can resolve to
+PYTHON="${RALPH_PYTHON:-/ucrt64/bin/python}"
+q() { "$PYTHON" "$QUEUE" "$@"; }
 
-q() { python "$QUEUE" "$@"; }
+# "--agent <backend> <flags> <system prompt file> <prompt file>": one agent run, started inside its own job
+if [[ "$1" == "--agent" ]]; then
+    unset RALPH_RUNNER
+    if [[ "$2" == "codex" ]]; then
+        exec codex exec --dangerously-bypass-approvals-and-sandbox \
+            --config "developer_instructions=$(cat "$4")" $3 - < "$5"
+    fi
+    exec claude -p --dangerously-skip-permissions $3 --append-system-prompt "$(cat "$4")" < "$5"
+fi
+
+[[ -x "$PYTHON" || -x "$PYTHON.exe" ]] || { echo "ralph: no MSYS2 python at $PYTHON (pacman -S mingw-w64-ucrt-x86_64-python)"; exit 1; }
+
+# Become the queue's only runner: the guard holds an OS lock and takes every child with it when it dies
+export RALPH_BASH="$(/usr/bin/cygpath -w "$BASH")"
+if [[ -z "$RALPH_RUNNER" ]]; then
+    exec "$PYTHON" "$QUEUE" guard --runner -- "$RALPH_BASH" "$0" "$@"
+fi
+
 
 check_status() {
     head -50 "$SPEC_FILE" | sed -n '/^---$/,/^---$/p' | grep -qiE 'status:.*(open|active)'
@@ -17,14 +37,13 @@ check_status() {
 
 # run_agent <system prompt> <prompt file> [time limit in seconds, 0 = none]
 run_agent() {
-    local bounded=()
-    [[ "${3:-0}" != 0 ]] && bounded=(timeout -k 30 "$3")
-    if [[ "$BACKEND" == "codex" ]]; then
-        "${bounded[@]}" codex exec --dangerously-bypass-approvals-and-sandbox \
-            --config "developer_instructions=$1" $EXTRA_FLAGS - < "$2"
-    else
-        "${bounded[@]}" claude -p --dangerously-skip-permissions $EXTRA_FLAGS --append-system-prompt "$1" < "$2"
-    fi
+    local system code
+    system=$(mktemp /tmp/ralph-system-XXXXXX.txt)
+    printf '%s\n' "$1" > "$system"
+    q guard --timeout "${3:-0}" -- "$RALPH_BASH" "$0" --agent "$BACKEND" "$EXTRA_FLAGS" "$system" "$2"
+    code=$?
+    rm -f "$system"
+    return $code
 }
 
 banner() {
@@ -42,9 +61,6 @@ STATE="${RALPH_HOME:-$STATE/.ralph}"
 mkdir -p "$STATE"
 activity() { echo "$1" > "$STATE/activity"; }
 activity "start"
-touch "$STATE/heartbeat"
-( while kill -0 $$ 2>/dev/null; do touch "$STATE/heartbeat"; sleep 5; done ) >/dev/null 2>&1 &
-HEARTBEAT=$!
 
 iteration=0
 idle=0
@@ -85,6 +101,4 @@ $(cat "$SPEC_FILE")" "$PROMPT_FILE"
     fi
     sleep "${RALPH_PAUSE_BETWEEN:-2}"
 done
-kill "$HEARTBEAT" 2>/dev/null
-rm -f "$STATE/heartbeat"
 exit 0

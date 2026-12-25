@@ -53,9 +53,16 @@ echo "  Backend: $BACKEND"
 echo "  Work dir: $WORK_DIR"
 [[ -n "$EXTRA_FLAGS" ]] && echo "  Flags:    $EXTRA_FLAGS"
 
+# The runner's own check after a task that changed files; passed through MSYS path conversion untouched
+if [[ -z "${RALPH_VERIFY+set}" && -f "$WORK_DIR/scripts/test.sh" ]]; then
+    RALPH_VERIFY="./scripts/test.sh --build-dir build-task --no-smoke"
+fi
+
 # Launch tmux with a login shell running the loop script
 tmux new-session -d -s "$SESSION" -c "$WORK_DIR" \
     env RALPH_QUEUE="$SCRIPTS/ralph.py" ${RALPH_HOME:+RALPH_HOME="$RALPH_HOME"} \
+    RALPH_VERIFY="$RALPH_VERIFY" MSYS2_ENV_CONV_EXCL=RALPH_VERIFY \
+    RALPH_SPEC_ITERATIONS="${RALPH_SPEC_ITERATIONS:-5}" \
     bash -l -c 'bash "$@"; exec bash -l' ralph "$LOOP_SCRIPT" "$SPEC_FILE" "$WORK_DIR" "$BACKEND" "$EXTRA_FLAGS"
 
 echo "  Session:  $SESSION"
