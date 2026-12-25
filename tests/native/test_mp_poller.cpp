@@ -220,6 +220,24 @@ TEST(mp_poller_automatic_link_refusals_have_their_own_reasons) {
     }
 }
 
+// A-01: linked_elsewhere clears by itself once the earlier link expires (kt_vitals 2.4.1) - the reason
+// must not claim it lasts until the player rejoins, and the poller keeps asking, so the new code links then.
+TEST(mp_poller_linked_elsewhere_clears_after_the_earlier_link_expires) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    http.vitals_replies.push_back({true, 403, R"({"v":1,"error":"linked_elsewhere"})", ""});
+    http.vitals_replies.push_back({true, 200, kVitals, ""});
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+    poller.tick(0.0);
+    auto s = poller.snapshot();
+    CHECK(s.vitals_state == ProbeState::Failed);
+    CHECK(s.vitals_reason.find("wygaśnięcia") != std::string::npos);
+    CHECK(s.vitals_reason.find("link_ttl_minutes") != std::string::npos);
+    poller.tick(1000.0);
+    s = poller.snapshot();
+    CHECK(s.vitals_state == ProbeState::Ok);
+}
+
 TEST(mp_poller_vitals_transport_failure_backs_off) {
     FakeHttp http;
     http.status_replies.push_back(ok(kStatus));

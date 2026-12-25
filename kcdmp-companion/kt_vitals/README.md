@@ -115,8 +115,10 @@ zawęża nasłuch do `127.0.0.1`. Zły typ wartości (np. `per_minute = "10"`,
 - Odmowy (403, trener pokazuje je jako „funkcja niedostępna” z powodem):
   `no_player_at_address` — z tego adresu nie gra nikt (VPN, przekierowanie, trener na innym komputerze);
   `ambiguous_address` — z tego adresu gra kilku graczy (wspólna sieć): companion nie zgaduje;
-  `linked_elsewhere` — postać jest już powiązana z innym kodem (pierwszy trener wygrywa, drugi nie
-  przejmuje powiązania).
+  `linked_elsewhere` — postać jest już powiązana z innym, **aktywnym** kodem (pierwszy aktywny trener
+  wygrywa, drugi nie przejmuje powiązania). Od 2.4.1 link starszy niż `link_ttl_minutes` nie jest już
+  aktywny: nowy kod (np. po ponownym uruchomieniu Item Givera) wiąże się przy najbliższym zapytaniu, a stary
+  kod nie odbiera go z powrotem. Przy `link_ttl_minutes = 0` nowy kod czeka na rozłączenie gracza.
 - Link z adresu odpowiada tylko na żądania z tego samego adresu i tylko póki gracz ma ten adres, nick
   i `GetPlayerUid`. Po `link_ttl_minutes` jest sprawdzany na nowo (bez udziału gracza). Znika przy
   rozłączeniu i ponownym połączeniu na tym pid. Kod raz powiązany należy do tego gracza na zawsze: po

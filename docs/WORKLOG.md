@@ -944,3 +944,28 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
 - **Nie sprawdzone / poza zakresem:** kod trenera, companiona i Game Mode bez zmian. Zmiana w `ralph.py` ogranicza się do
   tekstów pomocy. Niezależny przegląd Codex: nie wykonany (limit Codex do 2027-01-14, D17), zmiana oznaczona jako
   nieprzejrzana.
+
+## 2026-12-25 — Zadanie 12 kolejki: poprawka A-01 (odnawianie powiązania companiona, kt_vitals 2.4.1)
+
+- **Przyczyna:** w `auto_link` (`kt_vitals.lua`) poprzedni link gracza blokował nowy kod (`linked_elsewhere`), gdy
+  był `still_valid`, bez sprawdzenia `link_ttl`. Po ponownym uruchomieniu Item Givera (nowy kod `X-KT-Link`) link po
+  czasie nadal wygrywał. Wygaśnięcie było sprawdzane tylko w `handle`, dla kodu z żądania.
+- **Cykl życia linku (przeanalizowany):** tworzenie przez `auto_link` (adres) albo `/kt_link`; ważność `still_valid`
+  (połączony, nick, uid, adres); wygaśnięcie (`link_ttl`, także cofnięty zegar); usuwanie przez `unlink`
+  (rozłączenie, `on_connect` przy nowym posiadaczu pid, `/kt_unlink`, wygaśnięcie, nowy link gracza); `bound`
+  (kod raz powiązany należy do jednego gracza na zawsze).
+- **Poprawka:** funkcja `expired(link, t)` używana w `handle` i w `auto_link`. Blokuje tylko link ważny i niewygasły.
+  Wersja 2.4.1. Kontrakt HTTP bez zmian.
+- **Trener (natywnie):** tekst odmowy `linked_elsewhere` (`src/contracts/companion_link.cpp`) mówił „do ponownego
+  wejścia na serwer”. Teraz podaje wygaśnięcie (`link_ttl_minutes`) albo ponowne wejście i to, że trener sam ponawia
+  próbę (poller pyta co interwał, bez zmian w logice).
+- **Testy (TDD):** 5 bloków Lua A-01: restart po TTL, aktywny link nadal wygrywa, stary kod nie odbiera nowego, trzeci
+  kod odrzucony, cofnięty zegar, wygasły link `/kt_link`, `link_ttl = 0` z rozłączeniem i ponownym połączeniem,
+  ponowne użycie pid bez `on_connect`. RED: 5 błędów przed poprawką; GREEN: `test_kt_vitals` 120/0 (było 95).
+  Nowy test natywny `mp_poller_linked_elsewhere_clears_after_the_earlier_link_expires` (474 testy).
+- **Wyniki:** czysty build `build-054` (`ninja clean` i pełny build), `./scripts/test.sh --build-dir build-054` ze smoke
+  (gra i launcher nie działały): 474 testy natywne 0 błędów, testy Lua 0 błędów, `check_layers: OK`,
+  `check_targets: OK`, `check_distribution: OK`, `DLL SMOKE PASSED`, `ALL TEST SUITES PASSED`.
+- **Nie wykonane:** `live_companion.sh`. Porty 7793/27893 zajmuje proces spoza tej sesji (PID 42796), więc go nie
+  zamykałem. Test w prawdziwej grze też nie był wykonany. Codex: brak przeglądu (limit do 2027-01-14, D17), zmiana jest
+  nieprzejrzana.
