@@ -1,5 +1,15 @@
 # Changelog — kt_vitals / kt_grant
 
+## kt_vitals 2.4.2 (2026-12-25): serwer bez którejś funkcji API nie psuje startu trybu gry
+
+- Błąd: `KtVitalsInit` miał nigdy nie zgłaszać błędu do trybu gry, a na serwerze bez `SetTimer`, `RegisterCommand`
+  albo `Log` przerywał jego `OnGameModeInit`. Bez `GetServerTime`, `GetPlayerName`, `IsPlayerConnected`,
+  `IsPlayerInWorld`, `IsPlayerDead` albo odczytu zdrowia/staminy port był otwarty, ale żądania zostawały bez odpowiedzi.
+- Poprawka: `M.REQUIRED_API` sprawdzane przed otwarciem portu. Brak którejkolwiek = brak nasłuchu i linia
+  `[kt_vitals] NOT serving: this server lacks <nazwa>`. Bez `RegisterCommand` działa samo powiązanie po adresie.
+- Serwer 0.54.0 ma wszystkie te funkcje, więc nic się tam nie zmienia. Kontrakt HTTP bez zmian.
+- Test: `tests/lua/test_companion_integration.lua` (atrapa serwera, każda funkcja API usuwana po kolei).
+
 ## kt_vitals 2.4.1 (2026-12-25): poprawka A-01 — odnawianie powiązania po wygaśnięciu
 
 - Błąd: przy próbie powiązania nowego kodu (`X-KT-Link`, np. po ponownym uruchomieniu Item Givera) `auto_link`

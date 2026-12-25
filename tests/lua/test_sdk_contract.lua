@@ -99,14 +99,16 @@ for _, n in ipairs({ "GetPlayers", "GetPlayerIP", "GetPlayerInventory", "GivePla
                      "GetPlayerUid", "GetPlayerName" }) do
   check(sdk[n] ~= nil, "contract has " .. n .. " (the grant path depends on it)")
 end
--- `api[name]` hides the name from the audit: only kt_grant's start check does it, over its own list
+-- `api[name]` hides the name from the audit: only the start checks do it, each over its module's REQUIRED_API
 for path, r in pairs(scans) do
   local n = 0
   for _, d in ipairs(r.dynamic) do if d.base == "api" then n = n + 1 end end
-  check(n == (path == "kt_grant.lua" and 1 or 0), path .. ": " .. n .. " dynamic api[...] lookups")
+  check(n == ((path == "kt_grant.lua" or path == "kt_vitals.lua") and 1 or 0), path .. ": " .. n .. " dynamic api[...] lookups")
 end
 package.path = DIR .. "?.lua;" .. package.path
-for _, n in ipairs(require("kt_grant").REQUIRED_API) do check(sdk[n] ~= nil, "kt_grant requires the documented " .. n) end
+for _, m in ipairs({ "kt_vitals", "kt_grant" }) do
+  for _, n in ipairs(require(m).REQUIRED_API) do check(sdk[n] ~= nil, m .. " requires the documented " .. n) end
+end
 
 -- 3. what the operator is told: README and the host example
 local readme = assert(C.read(DIR .. "README.md"))

@@ -110,7 +110,11 @@ for _, name in ipairs(names) do
       check(st ~= nil, "without " .. name .. ": a grant request is answered")
       if GRANT[name] then check(not has(body, '"status":"granted"'), "without " .. name .. ": nothing is granted") end
     end
-    if name ~= "Log" and (GRANT[name] or not open) then
+    if s.commands.kt_link then
+      local typed, raised = pcall(s.commands.kt_link, 0, "7KTTEST234")
+      check(typed, "without " .. name .. ": /kt_link does not raise: " .. tostring(raised))
+    end
+    if name ~= "Log" and (GRANT[name] or name == "RegisterCommand" or not open) then
       check(s.logged("lacks " .. name), "without " .. name .. ": the log names it")
     end
     check(pcall(s.env.OnGameModeExit) and s.open_ports() == "", "without " .. name .. ": exit is clean")

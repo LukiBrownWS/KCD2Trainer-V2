@@ -49,7 +49,8 @@ oficjalne API (docs.kcd-mp.com), za zgodą operatora.
     Jaspis; typy argumentów i wartości zwracanych zgadzają się z oficjalnym `KcdMp.d.lua` 0.54.0;
   - **niesprawdzone: 0.54.0 z prawdziwym klientem gry** (adres IP gracza, jego ekwipunek, skutek nadania).
   - `kt_grant` przy starcie sprawdza obecność każdej potrzebnej funkcji. Jeśli którejś brakuje, w logu
-    pojawi się `grants OFF - this server lacks <nazwa>` i nadawanie pozostaje wyłączone.
+    pojawi się `grants OFF - this server lacks <nazwa>` i nadawanie pozostaje wyłączone. Bez funkcji
+    potrzebnych samemu `kt_vitals` port nie jest otwierany: `NOT serving: this server lacks <nazwa>`.
 
 ## Instalacja (operator)
 

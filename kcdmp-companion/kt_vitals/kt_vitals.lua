@@ -25,7 +25,14 @@
 -- This file itself never changes any player's state. Optional modules register further routes on
 -- the same listener and link (kt_grant.lua: POST /kt/v1/grant - off unless the operator enables it).
 
-local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.4.1" }
+local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.4.2" }
+
+-- Without any one of these the companion could only hold a port open and answer nothing useful, so it does not
+-- serve at all and says which is missing. GetPlayers, GetPlayerIP and GetPlayerUid (linking by address, identity),
+-- GetPlayerInventory, RegisterCommand and SendClientMessage are optional: only what needs them is off.
+M.REQUIRED_API = { "GetPlayerName", "IsPlayerConnected", "IsPlayerInWorld", "IsPlayerDead", "GetPlayerHealth",
+                   "GetPlayerMaxHealth", "GetPlayerStamina", "GetPlayerMaxStamina", "GetServerTime", "SetTimer",
+                   "JsonEncode", "Log" }
 
 local CODE_LEN = 10
 local CODE_CHARS = "^[0-9A-HJKMNP-TV-Z]+$"  -- Crockford base32 upper-case, as the trainer makes them
@@ -67,7 +74,10 @@ function M.new(api, opts)
     return ok and tonumber(t) or 0
   end
 
-  local function tell(pid, text) api.SendClientMessage(pid, self.color, "[kt_vitals] " .. text) end
+  local function tell(pid, text)
+    if not api.SendClientMessage then return end
+    api.SendClientMessage(pid, self.color, "[kt_vitals] " .. text)
+  end
 
   local function uid_of(pid)
     if not api.GetPlayerUid then return "" end
@@ -464,7 +474,8 @@ end
 -- Convenience for a game mode: call KtVitalsInit({ port = 27880 }) from OnGameModeInit,
 -- KtVitalsOnDisconnect(pid) from OnPlayerDisconnect and KtVitalsExit() from OnGameModeExit (a hot
 -- reload discards timers and commands but not the .NET socket - KtVitalsExit() closes it so the
--- reloaded mode can listen on the same port again). Never raises into the caller's init.
+-- reloaded mode can listen on the same port again). Never raises into the caller's init, also on a
+-- server that lacks a function (M.REQUIRED_API).
 local active
 function KtVitalsExit()
   if KT_VITALS_TIMER and KillTimer then
@@ -536,6 +547,15 @@ function KtVitalsInit(opts)
     IsPlayerAdmin = IsPlayerAdmin, JsonDecode = JsonDecode,
   }
   KtVitalsExit()  -- a listener left over from before a reload in this same Lua state
+  local missing = {}
+  for _, name in ipairs(M.REQUIRED_API) do
+    if type(api[name]) ~= "function" then missing[#missing + 1] = name end
+  end
+  if #missing > 0 then
+    active = nil
+    if Log then Log("[kt_vitals] NOT serving: this server lacks " .. table.concat(missing, ", ")) end
+    return nil
+  end
   KT_VITALS_BOUND = KT_VITALS_BOUND or {}  -- which player each code was bound to survives a /reload of the mode
   opts.bound = KT_VITALS_BOUND
   active = M.new(api, opts)
@@ -551,15 +571,19 @@ function KtVitalsInit(opts)
   end
   -- Not `secret = true` on purpose: the SDK says a secret command's handler "must not log or
   -- store" its argument, and the companion has to store the code to answer the trainer.
-  local ok, why = api.RegisterCommand("kt_link", function(pid, args) active.link(pid, args) end, {
-    help = "Link your KCD2Trainer-V2 so it can read your own health, stamina and inventory (read-only)",
-    params = "<code>",
-  })
-  if not ok then api.Log("[kt_vitals] RegisterCommand(kt_link) failed: " .. tostring(why)) end
-  ok, why = api.RegisterCommand("kt_unlink", function(pid) active.unlink_command(pid) end, {
-    help = "Revoke your KCD2Trainer-V2 link (its code stops working at once)",
-  })
-  if not ok then api.Log("[kt_vitals] RegisterCommand(kt_unlink) failed: " .. tostring(why)) end
+  if api.RegisterCommand then
+    local ok, why = api.RegisterCommand("kt_link", function(pid, args) active.link(pid, args) end, {
+      help = "Link your KCD2Trainer-V2 so it can read your own health, stamina and inventory (read-only)",
+      params = "<code>",
+    })
+    if not ok then api.Log("[kt_vitals] RegisterCommand(kt_link) failed: " .. tostring(why)) end
+    ok, why = api.RegisterCommand("kt_unlink", function(pid) active.unlink_command(pid) end, {
+      help = "Revoke your KCD2Trainer-V2 link (its code stops working at once)",
+    })
+    if not ok then api.Log("[kt_vitals] RegisterCommand(kt_unlink) failed: " .. tostring(why)) end
+  else
+    api.Log("[kt_vitals] this server lacks RegisterCommand - no /kt_link and /kt_unlink, linking by address only")
+  end
   local listener, err, timer = M.serve(active, api, opts)
   if listener then
     KT_VITALS_LISTENER = listener
