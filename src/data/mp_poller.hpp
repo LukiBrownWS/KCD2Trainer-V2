@@ -73,6 +73,7 @@ private:
     mutable std::mutex mutex_;
     CompanionTarget target_;
     unsigned target_generation_ = 0;  // set_companion() calls: an answer to an older one is dropped
+    unsigned scheduled_generation_ = 0;  // worker thread only: the target the next_* times belong to
     MultiplayerState state_;
     bool inventory_mirrors_vitals_ = true;  // inventory_state repeats the vitals probe's failure, no answer of its own
 };

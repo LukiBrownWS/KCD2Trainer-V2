@@ -112,11 +112,14 @@ void MultiplayerPoller::tick(double now) {
         poll_status();
         next_status_ = now + config_.status_interval_seconds;
     }
-    bool vitals_configured;
+    bool vitals_configured, retargeted;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         vitals_configured = state_.vitals_state != ProbeState::NotConfigured;
+        retargeted = scheduled_generation_ != target_generation_;
+        scheduled_generation_ = target_generation_;
     }
+    if (retargeted) next_vitals_ = next_inventory_ = now;  // a new address does not wait out the old one's back-off
     if (vitals_configured && now >= next_vitals_) poll_vitals(now);
     if (now >= next_inventory_ && inventory_wanted_.exchange(false)) poll_inventory(now);
 }

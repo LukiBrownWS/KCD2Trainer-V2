@@ -1,5 +1,6 @@
 #include "test.hpp"
 
+#include <algorithm>
 #include <deque>
 #include <string>
 #include <vector>
@@ -379,6 +380,27 @@ TEST(mp_poller_keeps_probing_while_the_client_version_is_unreadable) {
     version = "0.52.1";
     poller.tick(6.0);
     CHECK_EQ(poller.snapshot().client_protocol, 128);
+}
+
+// A-02: "Zapisz i połącz" with a corrected address must not wait out the old address's failure back-off.
+TEST(mp_poller_new_companion_address_is_asked_on_the_next_tick) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+    const auto companion_requests = [&http] {
+        return std::count_if(http.requests.begin(), http.requests.end(),
+                             [](const auto& r) { return r.path == "/kt/v1/vitals"; });
+    };
+    poller.tick(0.0);  // no reply queued for the companion: it fails and backs off
+    CHECK(poller.snapshot().vitals_state == ProbeState::Failed);
+    CHECK_EQ(companion_requests(), 1);
+    poller.tick(0.1);
+    CHECK_EQ(companion_requests(), 1);  // the back-off holds for an unchanged address
+    poller.set_companion(config_with_companion());
+    poller.tick(0.2);
+    CHECK_EQ(companion_requests(), 2);
+    poller.tick(0.3);
+    CHECK_EQ(companion_requests(), 2);  // once, then the usual schedule again
 }
 
 TEST(mp_poller_companion_address_can_change_while_running) {
