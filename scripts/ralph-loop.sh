@@ -19,7 +19,7 @@ if [[ "$1" == "--agent" ]]; then
         exec codex exec --dangerously-bypass-approvals-and-sandbox \
             --config "developer_instructions=$(cat "$4")" $3 - < "$5"
     fi
-    exec claude -p --dangerously-skip-permissions $3 --append-system-prompt "$(cat "$4")" < "$5"
+    exec "${RALPH_CLAUDE:-claude}" -p --dangerously-skip-permissions $3 --append-system-prompt "$(cat "$4")" < "$5"
 fi
 
 [[ -x "$PYTHON" || -x "$PYTHON.exe" ]] || { echo "ralph: no MSYS2 python at $PYTHON (pacman -S mingw-w64-ucrt-x86_64-python)"; exit 1; }

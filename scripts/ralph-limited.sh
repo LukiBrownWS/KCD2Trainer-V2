@@ -63,6 +63,7 @@ tmux new-session -d -s "$SESSION" -c "$WORK_DIR" \
     env RALPH_QUEUE="$SCRIPTS/ralph.py" ${RALPH_HOME:+RALPH_HOME="$RALPH_HOME"} \
     RALPH_VERIFY="$RALPH_VERIFY" MSYS2_ENV_CONV_EXCL=RALPH_VERIFY \
     RALPH_SPEC_ITERATIONS="${RALPH_SPEC_ITERATIONS:-5}" \
+    RALPH_CLAUDE="${RALPH_CLAUDE:-claude}" \
     bash -l -c 'bash "$@"; exec bash -l' ralph "$LOOP_SCRIPT" "$SPEC_FILE" "$WORK_DIR" "$BACKEND" "$EXTRA_FLAGS"
 
 echo "  Session:  $SESSION"

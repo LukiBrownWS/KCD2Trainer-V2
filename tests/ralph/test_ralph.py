@@ -220,6 +220,12 @@ class Runner(Base):
         self.cli("task", "only")
         self.assertEqual(self.run_loop("active", RALPH_SPEC_ITERATIONS="0"), ["only"])
 
+    def test_the_agent_named_by_ralph_claude_is_used_whatever_path_says(self):
+        other = self.root / "other-agent"
+        other.write_text('#!/bin/sh\ncat > /dev/null\necho other >> "$FAKE_LOG"\n', encoding="utf-8", newline="\n")
+        self.cli("task", "a")
+        self.assertEqual(self.run_loop(RALPH_CLAUDE=other.as_posix()), ["other"])
+
     def test_timeout_kills_the_whole_agent_tree(self):
         self.cli("task", "hang")
         self.run_loop(RALPH_TASK_TIMEOUT="4")
