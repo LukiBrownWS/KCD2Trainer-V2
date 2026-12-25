@@ -419,3 +419,14 @@ albo serwer, którego operator się na to zgodził).
   test `grant_on_a_server_without_the_companion_names_the_operator_as_the_only_way`.
 - **Nie sprawdzone:** nadanie prawdziwemu graczowi z klientem 0.54.0 w grze (nie wykonano; procedura:
   `docs/MP_REAL_TEST_REPORT.md`, test 7).
+
+## D19 — Pominięty test nie jest zaliczeniem; kontrakt API sprawdza parser, nie wyszukiwanie tekstu (2026-12-25, audyt C-02/C-03/A-05)
+
+- **SKIP osobno.** Test, który nic nie sprawdził, kończył się `return` i był liczony jako zaliczony (9 z 473). Teraz `SKIP("powód")`,
+  trzy liczniki i lista tego, czego przebieg nie sprawdził. SKIP w zwykłym `test.sh` nie jest błędem (serwer i gra są opcjonalne),
+  ale skrypt, który uruchamia testy live, podaje je przez `--require` i wtedy pominięcie to błąd.
+- **Kontrakt KCD:MP.** `lua_scan.lua` parsuje pliki companiona z zakresami nazw (zgodne z `luac`). Dozwolona nazwa globalna to: funkcja
+  z migawki SDK, jawna lista funkcji Lua, `luanet` albo nazwa zdefiniowana przez companion (`KtVitals*`, `KT_*`). `_G`, `load` i podobne są
+  odrzucane, bo ukryłyby nazwę przed kontrolą. Migawkę tworzy wyłącznie oficjalny `KcdMp.d.lua`; brak nazwy w nim zatrzymuje `--regenerate`.
+- **„Przetestowana w grze” tylko z `RealGameVerified`.** Macierz i rejestr nie mogą się różnić; `mp.session_info` wraca do „wymaga testu w grze”,
+  bo dowodem jest tylko log (`mp: session ok`, klient 0.53.0 i 0.54.0), a nie sprawdzone wartości w panelu.

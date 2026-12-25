@@ -1,29 +1,21 @@
-# WORKLOG.md — chronologiczny dziennik prac KCD2Trainer-V2
 
-Format wpisu: data, cel, przeanalizowane pliki, zmienione pliki, przyczyna zmiany, rozwiązanie,
-wyniki testów, wyniki review, commit, pozostałe problemy. Wpisy poniżej rekonstruowane retrospektywnie
-2026-12-21 z historii sesji (Stage 2A) — od tego punktu wpisy pisane na bieżąco.
+## 2026-12-25 — Audyt: C-02, C-03, A-02, A-03, A-04, A-05, C-01 (gałąź `work/audit-followup`)
 
----
-
-## 2026-12-19/20 — Stage 2A, zadania 1-10 (plan subagent-driven-development)
-
-**Cel:** zaimplementować rdzeń renderera D3D12/DXGI + overlay ImGui wg planu
-`docs/superpowers/plans/2026-12-19-kcd2trainer-v2-stage2a-d3d12-renderer-core.md`.
-**Rozwiązanie:** hook `CreateSwapChainForHwnd`/`Present`/`ResizeBuffers`, `Dx12Renderer` jako maszyna
-stanów, `win32_input.*` (WndProc subclass), `MenuToggle`, Feature Registry, attach summary.
-**Wyniki:** wszystkie 10 zadań ukończone, każde z osobną recenzją zadania.
-**Pozostałe problemy:** żadne na tym etapie — przegląd całej gałęzi niżej.
-
-## 2026-12-20 — przegląd całej gałęzi (final review) + jedna fala poprawek
-
-**Przeanalizowane:** cała gałąź Stage 2A.
-**Znaleziska:** 2 Critical (C1: wyścig ImGui context vs. input subclass; C2: ImGui dotykane z dwóch
-niezsynchronizowanych wątków), 4 Important (imgui.ini zapisywany w folderze gry; brak hooka legacy
-`CreateSwapChain`; brak logowania przejść stanu/backoff; present/resize niefiltrowane do bound chain),
-11 Minor.
-**Rozwiązanie:** jedna połączona fala poprawek (zgodnie z regułą skilla "jedna fala, nie jedno
-zlecenie na znalezisko"), rozdział wątków Present/Window (D3, `DECISIONS.md`).
+- **C-02:** wynik testów natywnych rozdzielony na PASS/FAIL/SKIP, `--require`, kody wyjścia (D19). Dawne „473 przeszły” to
+  464 PASS i 9 SKIP. `live_companion.sh` wymaga testów swojego trybu.
+- **C-03:** `lua_scan.lua` + `sdk_contract.lua` (parser zamiast wyrażeń regularnych, typy, podpięcie, README), `kcdmp_sim.lua` +
+  `test_companion_integration.lua`. Znalezione i naprawione: `KtVitalsInit` przerywał start trybu gry bez `SetTimer`,
+  `RegisterCommand` albo `Log` (kt_vitals 2.4.2); w README brakowało 7 używanych funkcji API.
+- **A-02:** po zmianie adresu companiona pytanie idzie w następnym ticku (RED: 1 zapytanie zamiast 2).
+- **C-01:** tryb `shipped`: dostarczany `kt_settings.lua` i katalog gry na prawdziwym serwerze 0.54.0, gracz-atrapa: Jaspis
+  0 → 5, `Money` `category_denied`, nieznany GUID `unknown_item`, 101 sztuk `bad_amount`.
+- **A-03/A-04/A-05:** README companiona, dokumenty stanu i macierz zgodne z kodem; macierz pilnowana testem.
+- **A-01 (Ralph, `f1ab4a2`) sprawdzone niezależnie:** jego testy dają 5 błędów na starym `kt_vitals.lua` i 0 na nowym.
+- **Dowód z gry (sesja użytkownika, 17:12, klient 0.54.0):** wstrzyknięcie, renderer `Active`, menu, `mp: session ok`; companion
+  12002 na zdalnym serwerze.
+- **Wyniki:** czysty build, `test.sh --no-smoke` bez błędów. Smoke DLL: SKIP (działała gra). Port 7793/27893 z wpisu zadania 12
+  zajmował przebieg `live_companion.sh` z tej pracy. Przegląd: tylko własny, bez niezależnej recenzji.
+NS.md`).
 **Re-review:** 6 znalezisk ADDRESSED + 2 nowe Important (nieograniczona kolejka wejścia; fałszywa
 teza w dokumentacji o naprawie late injection) — zgodnie z regułą "brak drugiej fali" jedno naprawione
 od razu (czysto tekstowa korekta), drugie przekazane użytkownikowi.

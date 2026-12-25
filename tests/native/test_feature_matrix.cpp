@@ -3,6 +3,7 @@
 #include "features/registry.hpp"
 #include "test.hpp"
 
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -43,9 +44,14 @@ TEST(feature_matrix_matches_the_registry) {
     CHECK(in.good());
     if (!in) return;
     std::map<std::string, std::vector<std::string>> rows;  // id -> (category, profile, status)
+    std::map<std::string, int> counted, stated;  // first words of the status -> rows / the "Zliczenie" section
+    static const char* const kStatuses[] = {"do zbadania", "wymaga testu w grze", "wymaga zależności",
+                                            "przetestowana w grze", "nie realizowana"};
     std::string line;
     int duplicates = 0;
     while (std::getline(in, line)) {
+        for (const char* s : kStatuses)
+            if (line.rfind(std::string("- ") + s, 0) == 0) stated[s] = std::atoi(line.substr(line.rfind(':') + 1).c_str());
         if (line.rfind("| `", 0) != 0) continue;
         std::vector<std::string> cells;
         std::stringstream ss(line.substr(1));
@@ -54,6 +60,22 @@ TEST(feature_matrix_matches_the_registry) {
         const std::string id = cells[0].substr(1, cells[0].size() - 2);
         duplicates += rows.count(id) ? 1 : 0;
         rows[id] = {cells[1], cells[2], cells[3]};
+        CHECK(cells.size() >= 8);
+        if (cells.size() < 8) continue;
+        // "tested in the game" is one claim, made in both places or in neither (audit A-05)
+        const bool verified = cells[7].rfind("przetestowana w grze", 0) == 0;
+        if (verified != (cells[3] == "RealGameVerified")) {
+            std::printf("    %s: status \"%s\" but the registry says %s\n", id.c_str(), cells[7].c_str(), cells[3].c_str());
+            CHECK(false);
+        }
+        int known = 0;
+        for (const char* s : kStatuses)
+            if (cells[7].rfind(s, 0) == 0) ++counted[s], ++known;
+        CHECK_EQ(known, 1);
+    }
+    for (const char* s : kStatuses) {
+        if (stated[s] != counted[s]) std::printf("    Zliczenie: \"%s\" says %d, the table has %d\n", s, stated[s], counted[s]);
+        CHECK_EQ(stated[s], counted[s]);
     }
     CHECK_EQ(duplicates, 0);
     const FeatureRegistry reg = build_default_registry();

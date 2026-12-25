@@ -11,7 +11,7 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
 
 - **Migracja do KCD:MP 0.54.0 / protocol 138 (od 2026-12-24, D15):** praca na gałęzi `ralph/kcd2trainer-v2-054`
   (`ralph/kcd2trainer-v2` = punkt odniesienia 0.52.0), build `build-054/`. Stan po iteracji 1: companion
-  (kt_vitals 2.4.0, kt_grant 1.3.0) przechodzi `live_companion.sh` w trybach `address` i `code` na prawdziwym
+  (kt_vitals 2.4.0, dziś 2.4.2; kt_grant 1.3.0) przechodzi `live_companion.sh` w trybach `address`, `code` i `shipped` na prawdziwym
   `KcdMp.Server 0.54.0` z graczem wirtualnym; test kontraktu API (`tests/lua/test_sdk_contract.lua`) pilnuje
   27 używanych sygnatur względem `KcdMp.d.lua` 0.54.0. **Nie sprawdzone z prawdziwym klientem.**
   Po iteracji 2: zainstalowany klient jest **0.54.0** (samoaktualizacja launchera 2026-12-24 16:58, D16); trener
@@ -28,7 +28,11 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).
-- **Cel testów:** serwer 0.54.0 (protokół 138) — wspólny protokół z zainstalowanym klientem 0.53.0. (Dawny cel
+- **Cel testów:** serwer 0.54.0 (protokół 138) i zainstalowany klient 0.54.0 (`client.log` z 2026-12-25: `KcdMp_client
+  0.54.0`, `protocol v138`). **Pierwsza sesja 0.54.0 z trenerem (2026-12-25 17:12, `trainer.log`):** wstrzyknięcie,
+  `session: multiplayer … version 0.54.0, protocol 138`, renderer `Active`, menu otwarte i zamknięte, `mp: session ok`.
+  Companion: 12002 — gra była na zdalnym, publicznym serwerze, którego port TCP 27880 nie odpowiadał; dane postaci i
+  nadawanie nadal niepotwierdzone. (Dawny cel
   0.52.0/128 — tylko gałąź `ralph/kcd2trainer-v2`.)
 
 ## Stage 2A (renderer D3D12 + overlay ImGui) — status: ZAMKNIĘTY — REAL-GAME TEST PASSED (2026-12-22)
@@ -75,8 +79,8 @@ problemu, tylko brak jeszcze przeprowadzonego testu):**
   `Present` + tworzenie/bindowanie swap chaina potwierdzone w grze.** `ResizeBuffers` (zmiana
   rozdzielczości/trybu), legacy `CreateSwapChain` i odzyskiwanie po utracie urządzenia — **NIE
   potwierdzone w grze**, tylko testami jednostkowymi. `IDXGISwapChain3::ResizeBuffers1` (slot 39)
-  **nie jest hookowany w ogóle** — patrz `KNOWN_ISSUES.md` po konkretne ryzyko z tego wynikające
-  (audyt finałowy Stage 2A, 2026-12-22).
+  **jest hookowany** (`dx12_hook.cpp`, od rundy implementacji po Stage 2A; w audycie z 2026-12-22 jeszcze nie
+  był) — sprawdzone w atrapie D3D12, nie w grze.
 - `src/render/dx12_renderer.*` — stan renderera (`NotImplemented`/`Active`/`Error`), bounded
   input queue koordynacja z Present/ResizeBuffers. Odzyskiwanie po transient failure **potwierdzone
   tylko testami jednostkowymi (fake renderer), NIE w prawdziwej grze**.
@@ -134,13 +138,16 @@ Build po poprawkach: czysty `rm -rf build`, 46/46, **162/162 testów**, `check_d
 
 ## Co NIE jest jeszcze zrobione
 
-- Stage 2B (funkcje gameplayowe) poza pierwszą funkcją — **104 z 106 pozycji rejestru nadal
-  `NotImplemented`/`Unavailable`**, patrz sekcja "Stage 2B" niżej dla stanu pierwszej funkcji i
-  proponowanej kolejnej partii.
+- Rejestr ma **117 pozycji: 49 `Tested`, 0 `RealGameVerified`**, reszta `NotImplemented`/`Unavailable`. Aktualna lista:
+  `FEATURE_MATRIX.md` (zgodność z rejestrem pilnuje `test_feature_matrix.cpp`).
 - Alt+Tab, wymuszona utrata urządzenia w trakcie otwartego menu — patrz lista wyżej, nie testowane
   jeszcze w realnej grze (nie blokuje niczego — brak dowodu problemu).
 
 ## Gotowość do Stage 2B (raport, BEZ implementacji — zgodnie z zadaniem użytkownika)
+
+> **Zapis historyczny (2026-12-22), nieaktualny.** Od tego czasu: warstwa danych SP/MP działa (nie jest stubem),
+> `ResizeBuffers1` jest hookowany, 49 funkcji ma status `Tested`. Stan bieżący: sekcje na początku pliku i
+> `FEATURE_MATRIX.md`.
 
 **Co jest gotowe i może być fundamentem Stage 2B:**
 - Hook `Present`/`Present1` + stan renderera (`Dx12Renderer`) — potwierdzony w grze, stabilny.
@@ -314,11 +321,11 @@ się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie u�
   `kt_settings.lua`: `enabled = true`, `who = "everyone"`, `allow_address_link = true`. Przy każdym
   nadaniu: dokładnie jeden gracz z adresu, przypięcie do gracza i adresu, potwierdzenie z ekwipunku
   serwera. Dowód: prawdziwy serwer 0.52.0 + gracz wirtualny (`live_companion.sh … address`): 0 → 3,
-  postać `KtTester`. **Kryterium sukcesu (prawdziwy gracz w grze) niespełnione:** brak klienta
-  zgodnego z protokołem 128; procedura w `MP_REAL_TEST_REPORT.md`, test 7. Potwierdzone na żywym serwerze: 403,
+  postać `KtTester`. Na serwerze 0.54.0 to samo, także z dostarczanymi ustawieniami i katalogiem gry
+  (`live_companion.sh … shipped`). **Kryterium sukcesu (prawdziwy gracz w grze) niespełnione:** test z klientem
+  0.54.0 nie był wykonany; procedura w `MP_REAL_TEST_REPORT.md`, krok 8. Potwierdzone na żywym serwerze: 403,
   404, 429, odporność na zerwane połączenia, hot reload oraz pełny przebieg e2e z pollerem trenera
-  (`not_linked`). **Odpowiedź 200 z wartościami prawdziwego gracza NIE jest potwierdzona**, bo
-  serwer 0.52 nie przyjmuje klienta 0.53.
+  (`not_linked`). **Odpowiedź 200 z wartościami prawdziwego gracza NIE jest potwierdzona.**
 - Panel „KCD2Trainer-V2 - Multiplayer (KCD:MP)” zastępuje w MP panel SP. Każdy brak danych pokazuje
   `Unavailable` z dokładnym powodem, bez liczb.
 - `RealGameVerified` = 0. Procedura testu: `docs/MANUAL_SMOKE_TEST_STAGE2B_MP.md`.
@@ -386,12 +393,19 @@ się nie zainicjalizował). Nie przypisujemy mu tamtej awarii. Projekt MP nie u�
 - **Acceptance:** Jaspis ×5 (`e0db7ff2-cde0-455f-9af8-ce4f39055196`) przechodzi tylko na mockach.
   Prawdziwy test po wdrożeniu dodatku na serwerze: `docs/MANUAL_SMOKE_TEST_STAGE5_GRANT.md`.
 
-## Infrastruktura testowa (stan na 2026-12-22, po Stage 2B MP)
+## Infrastruktura testowa (stan na 2026-12-25)
 
-- 251 testów natywnych i 36 sprawdzeń Lua (`tests/lua/test_kt_vitals.lua`, wymaga Lua 5.4;
-  `test.sh` kończy się FAIL bez interpretera).
-- Testy na żywym serwerze są opcjonalne: `KT_LIVE_KCDMP_STATUS=host:port`,
-  `KT_LIVE_KTVITALS_PORT=port`.
+- Testy natywne mają trzy wyniki: **PASS, FAIL, SKIP** (`SKIP("powód")` w `tests/native/test.hpp`). SKIP nie jest
+  zaliczeniem: liczony osobno, wypisany z powodem na końcu, także w podsumowaniu `test.sh`. Kod wyjścia: 0 = coś
+  przeszło i nic nie zawiodło, 1 = błąd albo pominięty test wymagany przez `--require`, 2 = nic nie przeszło, 3 = złe
+  argumenty. Liczby podaje sam przebieg; nie przepisuj ich tutaj.
+- Testy Lua wymagają Lua 5.4; `test.sh` kończy się FAIL bez interpretera.
+  - `test_sdk_contract.lua`: każdy plik companiona parsowany (`lua_scan.lua`) i porównany z API 0.54.0 — nazwy, liczba
+    i typy argumentów, podpięcie w `KtVitalsInit`, README i przykład instalacji. Nieznana funkcja = FAIL.
+  - `test_companion_integration.lua`: prawdziwe pliki companiona razem, w ścisłej **atrapie** serwera
+    (`kcdmp_sim.lua`), także na serwerze bez każdej z funkcji API po kolei.
+- Prawdziwy serwer, gracz wirtualny: `scripts/live_companion.sh <build> <serwer> address|code|shipped`. Skrypt wymaga
+  testów swojego trybu (`--require`), więc pominięty test to błąd. `shipped` = dostarczany `kt_settings.lua` i katalog gry.
 - `check_distribution.sh` musi zawsze przejść. `winhttp.dll` i `bcrypt.dll` to systemowe DLL-e
   Windows.
 

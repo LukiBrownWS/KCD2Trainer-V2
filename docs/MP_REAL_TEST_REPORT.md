@@ -1,6 +1,8 @@
 # KCD2Trainer-V2 — test w prawdziwej grze: KCD:MP 0.54.0 (protocol 138) przez `KcdMp_launcher.exe`
 
-Cel: klient i serwer **0.54.0, protokół 138**. **Nic z poniższych nie jest jeszcze potwierdzone w grze.** Test z graczem
+Cel: klient i serwer **0.54.0, protokół 138**. **Potwierdzone w grze 2026-12-25 17:12 (`trainer.log`, zdalny
+serwer bez companiona): kroki 3 i 4 oraz `mp: session ok` z kroku 6. Kroki 7 i 8 — nie: na tym serwerze companion nie odpowiada
+(12002); potrzebny jest własny serwer z pakietu testowego.** Test z graczem
 wirtualnym na serwerze 0.54.0 (`live_companion.sh`, `prepare_054_test_package.sh`) dowodzi transportu i companiona, nie
 klienta; tego dokumentu nie wolno uznać za zaliczony bez przeprowadzenia kroków 1–8 niżej. Stan na 2026-12-24
 (iteracja 2 migracji; decyzje: `DECISIONS.md` D15, D16).
@@ -10,9 +12,9 @@ klienta; tego dokumentu nie wolno uznać za zaliczony bez przeprowadzenia krokó
 | Element | Stan | Jak sprawdzić |
 |---|---|---|
 | Zainstalowany klient | **0.54.0** (`FileVersion` `KcdMp_client.dll`, zmieniony 2026-12-24 16:58 przez samoaktualizację launchera) | `(Get-Item C:\Users\lukib\Desktop\KCD2MULTIPLAYER\KcdMp_client.dll).VersionInfo.FileVersion` |
-| `client.log` | jeszcze z sesji **0.53.0** (ostatni wpis 2026-12-23) — pierwszą sesją 0.54.0 jest ten test | pierwsza linia: `KcdMp_client 0.54.0 loaded into pid …` i `protocol v138` |
+| `client.log` | od 2026-12-25 z sesji **0.54.0** (`protocol v138`) | pierwsza linia: `KcdMp_client 0.54.0 loaded into pid …` i `protocol v138` |
 | Serwer | `KcdMp.Server 0.54.0 (protocol 138)` z `C:\Users\lukib\Downloads\kcdmp-server-054\srv\windows` (zip `0d8dc558…`) | konsola serwera, pierwsza linia |
-| Companion | `kt_vitals` 2.4.0, `kt_grant` 1.3.0, gamemode `kt_freeroam.lua` (stock `freeroam` + 4 wywołania companiona) | log serwera, niżej |
+| Companion | `kt_vitals` 2.4.2, `kt_grant` 1.3.0, gamemode `kt_freeroam.lua` (stock `freeroam` + 4 wywołania companiona) | log serwera, niżej |
 | BSP z V2 | crash `bspkcd2.dll+0x16438d` (znany) | **testuj bez BSP**, inaczej crash nic nie mówi o V2 |
 | Anty-cheat klienta (0.53.0: „snow … reported by the anti-cheat as edited game memory”) | zachowanie wobec wstrzykniętej DLL trenera **nieznane** | krok 5; zapisz wszystko, co launcher/klient powie; nie omijaj niczego |
 
@@ -98,6 +100,7 @@ powodu z panelu (`no_player_at_address` = format `GetPlayerIP` prawdziwego gracz
 ./scripts/test.sh --build-dir build-054 [--no-smoke]                    # testy + smoke prawdziwej DLL (smoke tylko, gdy nie działa gra ani launcher)
 ./scripts/live_companion.sh build-054 <serwer 0.54.0> address           # prawdziwy serwer, gracz wirtualny po adresie IP, zwykły gracz (D14)
 ./scripts/live_companion.sh build-054 <serwer 0.54.0> code              # ścieżka zgodności starszych trenerów (/kt_link)
+./scripts/live_companion.sh build-054 <serwer 0.54.0> shipped build-054/pkg-054/server/data/combat/items.json   # dostarczany kt_settings.lua + katalog gry (po prepare_054_test_package.sh --tables)
 ./scripts/prepare_054_test_package.sh build-054 <serwer 0.54.0> [--tables <gra>]   # pakiet testowy + kontrola serwera
 ```
 

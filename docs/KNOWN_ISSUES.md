@@ -314,16 +314,14 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **`/kt_link` to celowo NIE komenda `secret`.** Recenzja I2 to sugerowała. Odrzucone:
   dokumentacja SDK mówi o handlerze komendy `secret`, że „must not log or store it”, a companion
   musi przechować kod.
-- **Ponowne wykrycie trybu działa tylko do momentu instalacji hooka ticka (recenzja I4).** Jeśli
-  `KcdMp_client.dll` załaduje się dopiero PO instalacji hooka w sesji uznanej za SP, nie zostanie
-  wykryty. W obserwowanych sesjach KCD:MP ładuje się przed naszym DLL (`client.log`: „hook watch:
-  + KCD2Trainer-V2.dll”). Okresowego sprawdzania nie dodano, bo brak dowodu potrzeby.
+- **Ponowne wykrycie trybu (recenzja I4) — rozwiązane.** Sesja zaczęta jako SP jest sprawdzana co 1 s przez cały
+  czas gry (`trainer_entry.cpp`, `switch_to_multiplayer_if_detected`), także po instalacji hooka ticka. Sprawdzone
+  w atrapie (`dll_smoke.sh`), nie w grze.
 
 ## Stage 3 (Item Browser) — ograniczenia (2026-12-22)
 
-- **Tylko przeglądanie.** Nie ma dodawania przedmiotów do ekwipunku. Wymagałoby to Lua albo
-  pamięci gry; w MP to zakaz (guard KCD:MP, przedmioty są autorytatywne po stronie serwera). W SP
-  będzie to osobny etap.
+- **Tylko przeglądanie — dotyczyło Stage 3.** Dodawanie doszło później: w MP przez `kt_grant` na serwerze
+  (`mp.item_grant`), w SP przez Lua gry (`items.sp_grant`). Oba niepotwierdzone w grze.
 - **Nadpisania przez mody serwera** stosują semantykę „table patch” KCD2 (późniejszy rekord
   z tym samym `Id` wygrywa). Na danych użytkownika to 108 rekordów. **Nie potwierdzono w grze**,
   że KCD:MP ładuje mody w tej kolejności i z tą semantyką. Panel oznacza je jako „mod*” i pokazuje,
@@ -381,8 +379,8 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   nadania tej samej klasy (np. przez tryb gry w tej samej chwili) mogą dać fałszywe „confirmed”.
   Rzeczywiste ryzyko jest małe, bo serwer Lua jest jednowątkowy, a nadanie i odczyt dzieją się
   w jednym wywołaniu.
-- **Tylko MP.** W SP „Add to inventory” nie jest podłączone w tej wersji (wymagałoby mostu Lua
-  `items.spawn` jak w V1).
+- **Tylko MP — dotyczyło Stage 5.** W SP „Add to inventory” działa dziś osobno (`items.sp_grant`,
+  `inventory:CreateItem`); niepotwierdzone w grze.
 - **Build obok uruchomionej gry:** gra trzyma `build\KCD2Trainer-V2.dll`, więc buduj przez
   `./scripts/test.sh --build-dir <inny>`. Zmienna `KT_BUILD_DIR` nie przechodzi, gdy shebang uruchamia
   bash z innego środowiska MSYS.

@@ -4,7 +4,7 @@ Wygenerowane z `build_default_registry()` 2026-12-23. „Potwierdzone” oznacza
 „Po załadowaniu” i „po połączeniu” mają w KCD:MP jedną kolumnę: loader wstrzykuje DLL do gry uruchomionej przez launcher KCD:MP,
 więc nie mamy jeszcze dowodu rozróżniającego te dwa stany (zadanie dla pętli Ralph).
 
-„Przetestowana w grze” = *wykonalna i przetestowana*. „Wymaga testu w grze” = zaimplementowana i przetestowana automatycznie,
+„Przetestowana w grze” = *wykonalna i przetestowana*; tylko razem ze statusem `RealGameVerified` w rejestrze (pilnuje tego `test_feature_matrix.cpp`, razem ze zliczeniem na końcu). „Wymaga testu w grze” = zaimplementowana i przetestowana automatycznie,
 status docelowy nada dopiero dowód z gry.
 Status „do zbadania” = nie przeprowadzono jeszcze analizy wykonalności; to nie jest ocena „niemożliwe”.
 Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Active`), attach silnika, wykrycie sesji MP; w SP także menu i blokada kamery (Stage 2A).
@@ -19,7 +19,7 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 | `sword.combat_advisor` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `ranged.steady_aim` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `ranged.infinite_ammo` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `overlay.crosshair` | Ranged | SP+MP | Tested | nie potwierdzone | nie potwierdzone (rysowanie własne) | Lua gry, główny wątek | wymaga testu w grze |
+| `overlay.crosshair` | Ranged | SP+MP | Tested | nie potwierdzone | nie potwierdzone (rysowanie własne) | rysowany lokalnie przez overlay (`src/render/overlay.cpp`), bez Lua i pamięci gry | wymaga testu w grze |
 | `ranged.max_marksmanship` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `ranged.aim_assist` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `damage.multiplier` | Damage | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
@@ -102,7 +102,7 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 | `mp.own_character_info` | Player | MP | Tested | brak (tylko MP) | **nieudane**: companion nie odpowiada | HTTP `kt_vitals` | wymaga zależności: `kt_vitals` na serwerze |
 | `mp.own_inventory_browser` | Items | MP | Tested | brak (tylko MP) | **nieudane**: companion nie odpowiada | HTTP `kt_vitals` | wymaga zależności: `kt_vitals` na serwerze |
 | `mp.item_catalog` | Items | MP | Tested | brak (tylko MP) | nie potwierdzone | jak `items.browser` | wymaga testu w grze |
-| `mp.session_info` | System | MP | Tested | brak (tylko MP) | **potwierdzone** (`trainer.log`: `mp: session ok`) | HTTP `http_status` serwera; wersja klienta z zasobu `KcdMp_client.dll` | przetestowana w grze (status serwera, klient 0.53.0); wersja klienta i protokół 138 (D16): jednostkowo + serwer 0.54.0, w grze nie sprawdzone |
+| `mp.session_info` | System | MP | Tested | brak (tylko MP) | **potwierdzone** (`trainer.log`: `mp: session ok`) | HTTP `http_status` serwera; wersja klienta z zasobu `KcdMp_client.dll` | wymaga testu w grze (wartości w panelu); dowód częściowy z `trainer.log`: `mp: session ok` z klientem 0.53.0 (2026-12-23) i 0.54.0 (2026-12-25), tam też odczytana wersja klienta i protokół 138 |
 | `mp.camera_fov` | Visuals | MP | Unavailable | brak (tylko MP) | nie zbadane natywnie | brak udokumentowanego API FOV | do zbadania |
 | `mp.function_availability_diagnostics` | System | MP | Tested | brak (tylko MP) | nie potwierdzone | stan własny trainera | wymaga testu w grze |
 | `visuals.npc_esp` | Visuals | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
@@ -126,14 +126,14 @@ Poza oceną funkcji potwierdzone w grze są: ładowanie DLL, renderer D3D12 (`Ac
 | `crafting.sharpening_speed` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.state_panel` | Player | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `items.sp_grant` | Items | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | `items.sp_grant`: `inventory:CreateItem` | wymaga testu w grze |
-| `mp.item_grant` | Items | MP | Tested | brak (tylko MP) | **nieudane**: serwer bez companiona (12002); 0 udanych dodań w grze | HTTP `kt_grant` → `GivePlayerItem` | wymaga zależności (`kt_vitals` 2.4.0 na serwerze) i testu w grze z prawdziwym graczem; dostarczany `kt_settings.lua`: zwykły gracz, powiązanie po adresie IP bez `/kt_link` (D14); serwer 0.54.0 (protokół 138) + gracz-atrapa w Lua (jego ekwipunek też jest atrapą): 0 → 3 w atrapie, dowodzi transportu i logiki companiona, nie prawdziwego `GivePlayerItem` (0.52.0: tak samo); klient 0.54.0 w grze: nie sprawdzony; **serwer bez `kt_grant` operatora: niedostępna z udokumentowanego powodu (D18, `KNOWN_ISSUES.md`)** — przedmioty daje tylko serwer (`GivePlayerItem`), klient nie ma takiego wywołania, trener pokazuje powód i kto może to zmienić (test jednostkowy; w grze nie sprawdzone) |
+| `mp.item_grant` | Items | MP | Tested | brak (tylko MP) | **nieudane**: serwer bez companiona (12002); 0 udanych dodań w grze | HTTP `kt_grant` → `GivePlayerItem` | wymaga zależności (`kt_vitals` na serwerze) i testu w grze z prawdziwym graczem; dostarczany `kt_settings.lua`: zwykły gracz, powiązanie po adresie IP bez `/kt_link` (D14); serwer 0.54.0 (protokół 138) + gracz-atrapa w Lua (jego ekwipunek też jest atrapą): 0 → 3 w atrapie, dowodzi transportu i logiki companiona, nie prawdziwego `GivePlayerItem` (0.52.0: tak samo); klient 0.54.0 w grze: nie sprawdzony; **serwer bez `kt_grant` operatora: niedostępna z udokumentowanego powodu (D18, `KNOWN_ISSUES.md`)** — przedmioty daje tylko serwer (`GivePlayerItem`), klient nie ma takiego wywołania, trener pokazuje powód i kto może to zmienić (test jednostkowy; w grze nie sprawdzone) |
 | `items.browser` | Items | SP+MP | Tested | nie potwierdzone | wybór przedmiotu użyty (`history.json`); okno nie zgłoszone osobno | pliki `Tables.pak`, mody serwera | wymaga testu w grze |
 
 ## Zliczenie
 
 - do zbadania: 67
-- wymaga testu w grze: 45
+- wymaga testu w grze: 46
 - wymaga zależności: `kt_vitals` na serwerze: 3
-- przetestowana w grze: 1
+- przetestowana w grze: 0
 - nie realizowana (przewaga nad innymi graczami): 1
 - razem: 117
