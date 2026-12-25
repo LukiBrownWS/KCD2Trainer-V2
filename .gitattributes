@@ -1,0 +1,3 @@
+ralph text eol=lf
+scripts/ralph-loop.sh text eol=lf
+scripts/ralph-limited.sh text eol=lf

@@ -1,14 +1,15 @@
 #!/bin/bash
 # Run a ralph loop on a spec file
-# Loops while spec status is open/active, appending spec content to system prompt
-# Usage: ralph <spec.md> [--backend claude|codex] [-- extra-flags...]
+# Runs queued owner tasks (ralph task "..."), then up to five spec iterations while the spec status is
+# open/active, then waits for tasks. The loop itself is ralph-loop.sh.
+# Usage: ralph-limited.sh <spec.md> [--backend claude|codex] [-- extra-flags...]
 #
 # Supports both Claude Code and Codex backends.
 # Default: claude. Set RALPH_BACKEND=codex or pass --backend codex.
 
 set -e
 
-SPEC_FILE="${1:?Usage: ralph <spec.md> [--backend claude|codex] [-- extra-flags...]}"
+SPEC_FILE="${1:?Usage: ralph-limited.sh <spec.md> [--backend claude|codex] [-- extra-flags...]}"
 shift
 
 BACKEND="${RALPH_BACKEND:-claude}"
@@ -36,80 +37,15 @@ WORK_DIR="$(pwd)"
 
 # Check if already running
 if tmux has-session -t "$SESSION" 2>/dev/null; then
-    echo "Ralph already running: $SESSION"
+    echo "tmux session already exists: $SESSION (check: ralph status; a dead one: tmux kill-session -t $SESSION)"
     echo "  Attach: tmux attach -t $SESSION"
     exit 0
 fi
 
-# Write loop script to temp file (avoids heredoc quoting hell)
+# Run the loop from a temporary copy (editing ralph-loop.sh must not change a running loop)
+SCRIPTS="$(cd "$(dirname "$0")" && pwd -W 2>/dev/null || pwd)"
 LOOP_SCRIPT=$(mktemp /tmp/ralph-loop-XXXXXX.sh)
-cat > "$LOOP_SCRIPT" << 'LOOP'
-#!/bin/bash
-SPEC_FILE="$1"
-WORK_DIR="$2"
-BACKEND="$3"
-EXTRA_FLAGS="$4"
-
-iteration=0
-
-# Check YAML frontmatter for status field
-check_status() {
-    head -50 "$SPEC_FILE" | sed -n '/^---$/,/^---$/p' | grep -qiE 'status:.*(open|active)'
-}
-
-MAX_ITERATIONS=5
-while check_status && [ "$iteration" -lt "$MAX_ITERATIONS" ]; do
-    cd "$WORK_DIR"
-    iteration=$((iteration + 1))
-    echo ""
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "Ralph iteration $iteration — $(date '+%H:%M:%S')"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-
-    SPEC_CONTENT=$(cat "$SPEC_FILE")
-
-    SYSPROMPT_FILE=$(mktemp /tmp/ralph-sys-XXXXXX.txt)
-    PROMPT_FILE=$(mktemp /tmp/ralph-prompt-XXXXXX.txt)
-
-    cat > "$SYSPROMPT_FILE" << SYSEOF
-Ralph iteration $iteration. Spec: $SPEC_FILE
-
-$SPEC_CONTENT
-SYSEOF
-
-    cat > "$PROMPT_FILE" << 'PROMPTEOF'
-You are inside a Ralph loop — a meditative iteration toward a desired state. Activate the ralph-loops skill and follow its instructions for iterating on the spec above.
-PROMPTEOF
-
-    PROMPT=$(cat "$PROMPT_FILE")
-
-    if [[ "$BACKEND" == "codex" ]]; then
-        codex --dangerously-bypass-approvals-and-sandbox \
-            --config "developer_instructions=$(cat "$SYSPROMPT_FILE")" \
-            $EXTRA_FLAGS \
-            "$PROMPT"
-    else
-        claude -p --dangerously-skip-permissions \
-            $EXTRA_FLAGS \
-            --append-system-prompt "$(cat "$SYSPROMPT_FILE")" \
-            <<< "$PROMPT"
-    fi
-
-    rm -f "$SYSPROMPT_FILE" "$PROMPT_FILE"
-
-    echo "--- Iteration complete ---"
-    sleep 2
-done
-
-echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "Ralph complete — $iteration iterations"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo ""
-echo "Session kept open for inspection. Type exit to close."
-exec bash -l
-LOOP
-
+tr -d '\r' < "$SCRIPTS/ralph-loop.sh" > "$LOOP_SCRIPT"
 chmod +x "$LOOP_SCRIPT"
 
 echo "Starting ralph on $SPEC_FILE"
@@ -117,9 +53,18 @@ echo "  Backend: $BACKEND"
 echo "  Work dir: $WORK_DIR"
 [[ -n "$EXTRA_FLAGS" ]] && echo "  Flags:    $EXTRA_FLAGS"
 
+# The runner's own check after a task that changed files; passed through MSYS path conversion untouched
+if [[ -z "${RALPH_VERIFY+set}" && -f "$WORK_DIR/scripts/test.sh" ]]; then
+    RALPH_VERIFY="./scripts/test.sh --build-dir build-task --no-smoke"
+fi
+
 # Launch tmux with a login shell running the loop script
 tmux new-session -d -s "$SESSION" -c "$WORK_DIR" \
-    bash -l "$LOOP_SCRIPT" "$SPEC_FILE" "$WORK_DIR" "$BACKEND" "$EXTRA_FLAGS"
+    env RALPH_QUEUE="$SCRIPTS/ralph.py" ${RALPH_HOME:+RALPH_HOME="$RALPH_HOME"} \
+    RALPH_VERIFY="$RALPH_VERIFY" MSYS2_ENV_CONV_EXCL=RALPH_VERIFY \
+    RALPH_SPEC_ITERATIONS="${RALPH_SPEC_ITERATIONS:-5}" \
+    RALPH_CLAUDE="${RALPH_CLAUDE:-claude}" \
+    bash -l -c 'bash "$@"; exec bash -l' ralph "$LOOP_SCRIPT" "$SPEC_FILE" "$WORK_DIR" "$BACKEND" "$EXTRA_FLAGS"
 
 echo "  Session:  $SESSION"
 echo "  Attach:   tmux attach -t $SESSION"
