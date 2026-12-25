@@ -263,6 +263,15 @@ class Delete(Base):
         self.assertIn("delete", out)
         self.assertIn("clear-failed", out)
 
+    def test_help_describes_every_command_of_the_owner(self):
+        out = self.cli("--help").stdout
+        for name in ("task", "tasks", "status", "pause", "resume", "cancel", "delete", "clear-failed"):
+            described = [line for line in out.splitlines() if line.startswith(f"    {name} ")
+                         and line[4 + len(name):].strip()]
+            self.assertTrue(described, f"`ralph --help` gives no description of {name}")
+        self.assertIn("numer zadania", self.cli("delete", "--help").stdout)
+        self.assertIn("numer zadania", self.cli("cancel", "--help").stdout)
+
     def test_deletes_and_adds_in_parallel_lose_nothing(self):
         self.seed(*["failed"] * 6)
         procs = [subprocess.Popen([sys.executable, str(CLI), "delete", str(i), "--yes"], env=self.env,
@@ -454,6 +463,37 @@ class Runner(Base):
     def test_tasks_come_before_spec_iterations_which_stay_capped(self):
         self.cli("task", "urgent")
         self.assertEqual(self.run_loop("active"), ["urgent"] + ["spec"] * 5)
+
+    def test_the_task_the_runner_is_executing_cannot_be_deleted_or_cleared(self):
+        self.cli("task", "slow")
+        runner = self.start_loop()
+        self.wait_for("slow")  # the runner has claimed it: a real running task, not one set by hand
+        self.assertEqual(self.statuses(), {"slow": "running"})
+        refused = self.cli("delete", "1", "--yes", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("w toku", refused.stderr)
+        self.cli("clear-failed", "--yes")  # nothing failed yet: nothing to remove, and the runner's task stays
+        self.assertEqual(self.statuses(), {"slow": "running"})
+        out = runner.communicate(timeout=120)[0]
+        self.assertEqual(runner.returncode, 0, out)  # the runner was not disturbed and finished the task
+        self.assertEqual(self.statuses(), {"slow": "done"})
+        self.assertEqual(self.log(), ["slow", "late"])
+
+    def test_reports_of_tasks_finished_by_the_runner_survive_clear_failed_and_delete(self):
+        self.init_repo()
+        self.cli("task", "dirty")  # fails: leaves an uncommitted file, yet its report exists
+        self.cli("task", "fine")
+        self.run_loop()
+        self.assertEqual(self.statuses(), {"dirty": "failed", "fine": "done"})
+        reports = {i: (self.home / "reports" / f"{i}.md").read_text(encoding="utf-8") for i in (1, 2)}
+        self.cli("clear-failed", answer="t\n")
+        self.assertEqual(self.statuses(), {"fine": "done"})
+        self.cli("delete", "2", "--yes")
+        self.assertEqual(self.queue()["tasks"], [])
+        for i, text in reports.items():
+            self.assertEqual((self.home / "reports" / f"{i}.md").read_text(encoding="utf-8"), text)
+        self.cli("task", "again")  # a deleted task's id is not reused, so its report is never mistaken
+        self.assertEqual(self.queue()["tasks"][0]["id"], 3)
 
     def test_interrupted_task_is_run_again_after_restart(self):
         self.cli("task", "again")

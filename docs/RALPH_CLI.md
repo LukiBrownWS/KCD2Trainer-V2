@@ -47,6 +47,25 @@ oczekującego.
   — zadanie, które zakończyło się błędem w trakcie pytania, zostaje w kolejce. Zapis idzie przez ten sam
   mechanizm co reszta kolejki (plik tymczasowy + `os.replace`); nieudany zapis zostawia `queue.json` bez zmian.
 
+### Pomoc w terminalu
+
+`ralph --help` opisuje każde polecenie właściciela (`task`, `tasks`, `status`, `pause`, `resume`, `cancel`, `delete`,
+`clear-failed`); `ralph <polecenie> --help` podaje argumenty i opcje (`id` = numer z `ralph tasks`, `-y/--yes`).
+Polecenia runnera (`finish`, `guard`, `next`, `recover`) nie mają opisu w pomocy, bo nie służą właścicielowi.
+
+## Testy
+
+`python -m unittest tests.ralph.test_ralph` (38 testów; `test.sh` ich nie uruchamia). Trzy poziomy:
+
+| Poziom | Klasa / testy | Co sprawdza |
+|---|---|---|
+| jednostkowy (w procesie) | `Delete`: ponowne sprawdzenie stanu po pytaniu, zbiór pokazany właścicielowi, nieudany zapis | `cmd_delete`, `cmd_clear_failed`, `queue()` wołane bezpośrednio, `confirm`/`replace` podmienione |
+| integracyjny CLI (podproces) | `Queue`, `Delete` | prawdziwe wywołania `ralph.py` na tymczasowym `RALPH_HOME`: potwierdzenie, `--yes`, odmowy, równoległe zapisy, pliki na dysku, `--help` |
+| integracyjny runner | `Runner`: `…cannot_be_deleted_or_cleared`, `…survive_clear_failed_and_delete` | zadanie, które runner naprawdę wykonuje (stan `w toku` nadany przez `next`), nie daje się usunąć; raporty zadań zakończonych przez runner przeżywają `clear-failed` i `delete` |
+
+Testy nigdy nie dotykają prawdziwej kolejki (`RALPH_HOME` wskazuje katalog tymczasowy, zmienne `RALPH_*` z powłoki nie
+są dziedziczone).
+
 ## Polecenia runnera (nie dla właściciela)
 
 `ralph next`, `ralph finish <id> [--exit <kod>]`, `ralph recover` i `ralph guard` wywołuje `scripts/ralph-loop.sh`.

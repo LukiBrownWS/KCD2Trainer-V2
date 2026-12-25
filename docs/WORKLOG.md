@@ -922,3 +922,25 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   losuje kod, polegając na powiązaniu po adresie IP; domyślny port to 27880; `link` tylko pokazuje kod. Poprawione.
 - **Nie sprawdzone:** nadanie prawdziwemu graczowi z klientem 0.54.0 w grze (`MP_REAL_TEST_REPORT.md`, test 7 i I).
   Przegląd Codex: nie dotyczy (zmiana tylko w dokumentach; limit Codex do 2027-01-14, D17).
+
+## 2026-12-25 — Zadanie 11 kolejki: zarządzanie zakończonymi zadaniami (duplikat zadania 6)
+
+- **Stan zastany:** wszystkie osiem punktów zlecenia było już zrealizowane w `aed7574` (zadanie 6): `ralph delete <id>`,
+  `ralph clear-failed`, zakaz usuwania zadania w toku, raporty zostają, zapis atomowy, potwierdzenie, 15 testów
+  `Delete`, `docs/RALPH_CLI.md`. Sprawdziłem każdy punkt względem kodu i testów; nie powtarzałem implementacji.
+- **Luki znalezione i zamknięte (jedyne zmiany):**
+  - *Testy integracyjne (pkt 3, 4, 7):* wszystkie testy zakazu usuwania „w toku” ustawiały status ręcznie w
+    `queue.json`. Dodane w klasie `Runner` (prawdziwa pętla z atrapą `claude`): (1) `delete` i `clear-failed` nie ruszają
+    zadania, które runner właśnie wykonuje, a runner kończy je normalnie; (2) raporty zadań zakończonych przez runner
+    (jedno `błąd`, jedno `wykonane`) przeżywają `clear-failed` i `delete`, a identyfikator nie wraca do obiegu.
+  - *Dokumentacja CLI (pkt 8):* `ralph --help` nie opisywało `cancel`, a `id` w `delete`/`cancel` nie miało opisu
+    (`scripts/ralph.py`: tylko teksty pomocy). Nowy test `test_help_describes_every_command_of_the_owner` (RED na
+    brakującym opisie `cancel`, potem GREEN). `docs/RALPH_CLI.md`: sekcje „Pomoc w terminalu” i „Testy” (trzy poziomy).
+- **Kontrola testów:** dwie mutacje na kopii poza repozytorium (runner pracuje na prawdziwym `ralph.py`): `DELETABLE` z
+  `running` oraz `delete` kasujący raport. Każda łamie po jednym starym i jednym nowym teście integracyjnym.
+- **Wyniki:** `python -m unittest tests.ralph.test_ralph` 38 OK (było 35); `./scripts/test.sh --build-dir build-task`
+  ze smoke (nic nie było uruchomione: gra, launcher, serwer): 473 testy natywne, testy Lua i kontrakt SDK 0 błędów,
+  `check_distribution: OK`, `DLL SMOKE PASSED`; `check_layers: OK`, `check_targets: OK`.
+- **Nie sprawdzone / poza zakresem:** kod trenera, companiona i Game Mode bez zmian. Zmiana w `ralph.py` ogranicza się do
+  tekstów pomocy. Niezależny przegląd Codex: nie wykonany (limit Codex do 2027-01-14, D17), zmiana oznaczona jako
+  nieprzejrzana.

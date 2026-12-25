@@ -437,15 +437,15 @@ def main():
     commands.add_parser("status", help="stan runnera i kolejki").set_defaults(run=cmd_status)
     commands.add_parser("pause", help="wstrzymaj pobieranie zadań").set_defaults(run=lambda a: set_paused(True))
     commands.add_parser("resume", help="wznów").set_defaults(run=lambda a: set_paused(False))
-    for name, run in (("cancel", cmd_cancel), ("finish", cmd_finish)):
-        command = commands.add_parser(name)
-        command.add_argument("id", type=int)
+    for name, run, what in (("cancel", cmd_cancel, "anuluj oczekujące zadanie"), ("finish", cmd_finish, None)):
+        command = commands.add_parser(name, help=what)  # finish belongs to the runner: no help line for it
+        command.add_argument("id", type=int, help="numer zadania (ralph tasks)")
         command.set_defaults(run=run)
         if name == "finish":
             command.add_argument("--exit", type=int, default=0)
     delete = commands.add_parser("delete", help="usuń wykonane lub zakończone błędem zadanie z kolejki "
                                                 "(po potwierdzeniu; raporty i Git zostają)")
-    delete.add_argument("id", type=int)
+    delete.add_argument("id", type=int, help="numer zadania (ralph tasks)")
     clear = commands.add_parser("clear-failed", help="usuń z kolejki wszystkie zadania z błędem "
                                                      "(po potwierdzeniu; raporty i Git zostają)")
     for command, run in ((delete, cmd_delete), (clear, cmd_clear_failed)):
