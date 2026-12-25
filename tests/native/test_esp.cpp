@@ -195,7 +195,7 @@ TEST(esp_status_counts_objects_and_never_shows_missing_data_as_zero) {
 
 TEST(esp_dump_chunks_when_requested) {
     const char* dir = std::getenv("KT_DUMP_SP_GRANT");
-    if (!dir || !*dir) return;
+    if (!dir || !*dir) SKIP("needs KT_DUMP_SP_GRANT=<folder> (scripts/test.sh sets it)");
     const auto dump = [dir](const char* name, const std::string& code) {
         std::FILE* f = std::fopen((std::string(dir) + "/" + name).c_str(), "wb");
         CHECK(f != nullptr);

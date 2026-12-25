@@ -267,7 +267,7 @@ TEST(sp_grant_health_bands_match_v1) {
 // scripts/test.sh sets KT_DUMP_SP_GRANT and runs the real chunks in a Lua interpreter afterwards.
 TEST(sp_grant_dump_chunks_when_requested) {
     const char* dir = std::getenv("KT_DUMP_SP_GRANT");
-    if (!dir || !*dir) return;
+    if (!dir || !*dir) SKIP("needs KT_DUMP_SP_GRANT=<folder> (scripts/test.sh sets it)");
     const std::pair<const char*, std::string> files[] = {{"/sp_grant.lua", build_sp_grant_chunk(kJasper, 1.0, 5)},
                                                          {"/sp_count.lua", build_sp_count_chunk(kJasper)}};
     for (const auto& [name, text] : files) {

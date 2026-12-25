@@ -90,7 +90,7 @@ TEST(player_toggle_turns_off_after_repeated_errors_but_survives_loading) {
 
 TEST(player_features_dump_chunk_when_requested) {
     const char* dir = std::getenv("KT_DUMP_SP_GRANT");
-    if (!dir || !*dir) return;
+    if (!dir || !*dir) SKIP("needs KT_DUMP_SP_GRANT=<folder> (scripts/test.sh sets it)");
     PlayerPass all;
     for (int i = 0; i <= static_cast<int>(PlayerToggle::FastTravel); ++i) all.toggles[i] = true;
     all.add_god_buff = true;

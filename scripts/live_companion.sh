@@ -22,10 +22,15 @@ if [ "$MODE" = address ]; then
   GRANT='enabled = true, who = "everyone", allow_address_link = true, allow_unverified = true, deny_categories = {}'
   WAIT="linked: by address only"
   ENV="KT_LIVE_ADDRESS_LINK=1"
+  # tests that must run and pass in this mode: without --require a skipped one would go unnoticed
+  REQUIRE="live_kcdmp_status_endpoint_parses_when_requested live_address_linked_ordinary_player_grant_when_requested"
 else
   GRANT='enabled = true, who = "everyone", allow_unverified = true, deny_categories = {}'
   WAIT="virtual player linked"
   ENV="KT_LIVE_LINK_CODE=7KTTEST234"
+  REQUIRE="live_kcdmp_status_endpoint_parses_when_requested live_poller_end_to_end_when_requested
+           live_item_grant_service_against_a_real_companion_when_requested
+           live_linked_player_vitals_and_confirmed_grant_when_requested"
 fi
 cat > "$RUN/gamemodes/kt_settings.lua" <<CFG
 return { port = $VPORT, bind = "127.0.0.1", rate_per_second = 50, burst = 100,
@@ -46,7 +51,7 @@ CFG
 for _ in $(seq 1 60); do grep -q "$WAIT" "$RUN/console.txt" 2>/dev/null && break; sleep 0.5; done
 grep -E "kt_vitals|kt_grant|\[live\]" "$RUN/console.txt"
 env KT_LIVE_KCDMP_STATUS=127.0.0.1:$PORT KT_LIVE_KTVITALS_PORT=$VPORT $ENV "$BUILD/kt_v2_native_tests.exe" \
-    | grep -E "  live|^\[FAIL|FAIL|tests,"
+    $(printf -- '--require %s ' $REQUIRE) | grep -E "^  live|FAIL|^\[PASS\] live_| tests: "
 CODE=${PIPESTATUS[0]}
 grep -E "\[kt_grant\]|\[live\] to player|serve error" "$RUN/console.txt"
 # only our own copy of the server

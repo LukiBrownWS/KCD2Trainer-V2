@@ -28,7 +28,7 @@ TEST(discovery_without_a_game_folder_says_why) {
 // optional KT_LIVE_KCDMP_DIR=<%LOCALAPPDATA%\KcdMp>. Prints what was actually read.
 TEST(live_game_item_data_loads_when_requested) {
     const char* exe = std::getenv("KT_LIVE_GAME_EXE_DIR");
-    if (!exe || !*exe) return;
+    if (!exe || !*exe) SKIP("needs KT_LIVE_GAME_EXE_DIR=<folder of KingdomCome.exe>");
     const char* mp = std::getenv("KT_LIVE_KCDMP_DIR");
     auto wide = [](const char* s) {
         std::wstring w;

@@ -12,7 +12,7 @@
 
 TEST(live_kcdmp_status_endpoint_parses_when_requested) {
     const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
-    if (!target || !*target) return;
+    if (!target || !*target) SKIP("needs KT_LIVE_KCDMP_STATUS (a real KcdMp.Server; scripts/live_companion.sh)");
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     const auto ep = kt::parse_kcdmp_connect(cmd);
@@ -39,8 +39,9 @@ TEST(live_kcdmp_status_endpoint_parses_when_requested) {
 TEST(live_poller_end_to_end_when_requested) {
     const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
     const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
-    if (!target || !*target || !vport || !*vport) return;
-    if (std::getenv("KT_LIVE_ADDRESS_LINK")) return;  // that run has a player at the test's own address
+    if (!target || !*target || !vport || !*vport)
+        SKIP("needs KT_LIVE_KCDMP_STATUS and KT_LIVE_KTVITALS_PORT (scripts/live_companion.sh)");
+    if (std::getenv("KT_LIVE_ADDRESS_LINK")) SKIP("this live run has a player at the test's own address");
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     kt::net::WinHttpClient http;
@@ -67,8 +68,9 @@ TEST(live_poller_end_to_end_when_requested) {
 TEST(live_item_grant_service_against_a_real_companion_when_requested) {
     const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
     const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
-    if (!target || !*target || !vport || !*vport) return;
-    if (std::getenv("KT_LIVE_ADDRESS_LINK")) return;  // that run has a player at the test's own address
+    if (!target || !*target || !vport || !*vport)
+        SKIP("needs KT_LIVE_KCDMP_STATUS and KT_LIVE_KTVITALS_PORT (scripts/live_companion.sh)");
+    if (std::getenv("KT_LIVE_ADDRESS_LINK")) SKIP("this live run has a player at the test's own address");
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     kt::net::WinHttpClient http;
@@ -104,7 +106,8 @@ TEST(live_linked_player_vitals_and_confirmed_grant_when_requested) {
     const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
     const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
     const char* code = std::getenv("KT_LIVE_LINK_CODE");
-    if (!target || !*target || !vport || !*vport || !code || !*code) return;
+    if (!target || !*target || !vport || !*vport || !code || !*code)
+        SKIP("needs KT_LIVE_LINK_CODE (scripts/live_companion.sh ... code)");
     std::wstring cmd = L"x.exe -KcdMp_name KtTester -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     const kt::SessionInfo session = kt::classify_session(false, cmd);
@@ -158,7 +161,8 @@ TEST(live_linked_player_vitals_and_confirmed_grant_when_requested) {
 TEST(live_address_linked_ordinary_player_grant_when_requested) {
     const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
     const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
-    if (!target || !*target || !vport || !*vport || !std::getenv("KT_LIVE_ADDRESS_LINK")) return;
+    if (!target || !*target || !vport || !*vport || !std::getenv("KT_LIVE_ADDRESS_LINK"))
+        SKIP("needs KT_LIVE_ADDRESS_LINK (scripts/live_companion.sh ... address)");
     std::wstring cmd = L"x.exe -KcdMp_name KtTester -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     const kt::SessionInfo session = kt::classify_session(false, cmd);

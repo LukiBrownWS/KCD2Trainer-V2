@@ -43,7 +43,17 @@ if ! ninja -C "$BUILD_DIR" -j1; then
   ninja -C "$BUILD_DIR" -j1
 fi
 case "$BUILD_DIR" in /*|?:*) TESTS="$BUILD_DIR/kt_v2_native_tests.exe" ;; *) TESTS="./$BUILD_DIR/kt_v2_native_tests.exe" ;; esac
-KT_DUMP_SP_GRANT="$BUILD_DIR" "$TESTS"
+# What this run did not verify; printed again at the end, so a skip is never read as a pass.
+SKIPPED=()
+collect_skips() {  # <label> <log>
+  local line
+  while IFS= read -r line; do SKIPPED+=("$1: ${line#\[SKIP\] }"); done \
+    < <(tr -d '\r' < "$2" | grep '^\[SKIP\]' || true)
+}
+NATIVE_LOG="$BUILD_DIR/native-tests.log"
+KT_DUMP_SP_GRANT="$BUILD_DIR" "$TESTS" | tee "$NATIVE_LOG"
+NATIVE_SUMMARY="$(tr -d '\r' < "$NATIVE_LOG" | grep -E '^[0-9]+ tests: ' | tail -1)"
+collect_skips native "$NATIVE_LOG"
 
 # Stage 2B MP: the kt_vitals server companion's pure-Lua tests (mocked KCD:MP API). Needs a Lua 5.4
 # interpreter: `lua` on PATH or KT_LUA=<path>. Missing interpreter = a loud FAIL, not a silent skip.
@@ -60,7 +70,8 @@ fi
 # Contract of the companion with the KCD:MP 0.54.0 server API (snapshot of the used signatures; compared with
 # the official KcdMp.d.lua too when the file is there - KT_SDK_DEFS overrides the default download folder).
 KT_SDK_DEFS="${KT_SDK_DEFS:-/c/Users/$(whoami)/Downloads/kcdmp-054-docs/KcdMp.d.lua}" \
-  "$LUA_BIN" tests/lua/test_sdk_contract.lua
+  "$LUA_BIN" tests/lua/test_sdk_contract.lua | tee "$BUILD_DIR/sdk-contract.log"
+collect_skips lua "$BUILD_DIR/sdk-contract.log"
 "$LUA_BIN" tests/lua/test_sp_grant.lua "$BUILD_DIR"
 "$LUA_BIN" tests/lua/test_player_features.lua "$BUILD_DIR"
 "$LUA_BIN" tests/lua/test_sp_features.lua "$BUILD_DIR"
@@ -70,6 +81,18 @@ KT_SDK_DEFS="${KT_SDK_DEFS:-/c/Users/$(whoami)/Downloads/kcdmp-054-docs/KcdMp.d.
 
 # The real DLL in a D3D12 stand-in host: early and late injection, KCD:MP's module arriving later.
 # Needs a GPU and a desktop session; KT_NO_SMOKE=1 / --no-smoke skips it, loudly.
-if [ "$NO_SMOKE" = "1" ]; then echo "DLL smoke test SKIPPED (KT_NO_SMOKE=1 / --no-smoke)"; else ./scripts/dll_smoke.sh "$BUILD_DIR"; fi
+if [ "$NO_SMOKE" = "1" ]; then
+  SKIPPED+=("DLL smoke test (KT_NO_SMOKE=1 / --no-smoke)")
+else
+  ./scripts/dll_smoke.sh "$BUILD_DIR"
+fi
 
-echo "ALL TEST SUITES PASSED"
+echo
+echo "native: $NATIVE_SUMMARY"
+if [ ${#SKIPPED[@]} -gt 0 ]; then
+  echo "NOT VERIFIED BY THIS RUN (${#SKIPPED[@]} skipped):"
+  printf '  %s\n' "${SKIPPED[@]}"
+  echo "ALL TEST SUITES THAT RAN PASSED"
+else
+  echo "ALL TEST SUITES PASSED"
+fi
