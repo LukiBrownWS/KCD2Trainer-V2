@@ -18,7 +18,9 @@ std::string companion_link_refusal_text(std::string_view code) {
                "Twoja, więc nikogo nie wiąże; funkcja niedostępna";
     if (code == "linked_elsewhere")
         return "Twoja postać jest już powiązana z innym trenerem z tego adresu (np. druga kopia trenera) – "
-               "companion nie przełącza powiązania; funkcja niedostępna do ponownego wejścia na serwer";
+               "companion nie przełącza aktywnego powiązania; funkcja niedostępna do jego wygaśnięcia "
+               "(link_ttl_minutes w kt_settings.lua, domyślnie 12 h) albo ponownego wejścia na serwer – "
+               "trener sam ponawia próbę";
     if (code == "link_expired")
         return "powiązanie z companionem wygasło – companion odnowi je przy następnym zapytaniu";
     return "companion nie powiązał tego trenera z Twoją postacią (companion starszy niż kt_vitals 2.3.0 nie "

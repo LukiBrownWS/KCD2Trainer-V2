@@ -25,7 +25,7 @@
 -- This file itself never changes any player's state. Optional modules register further routes on
 -- the same listener and link (kt_grant.lua: POST /kt/v1/grant - off unless the operator enables it).
 
-local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.4.0" }
+local M = { PROTOCOL = 1, PATH = "/kt/v1/vitals", INVENTORY_PATH = "/kt/v1/inventory", VERSION = "2.4.1" }
 
 local CODE_LEN = 10
 local CODE_CHARS = "^[0-9A-HJKMNP-TV-Z]+$"  -- Crockford base32 upper-case, as the trainer makes them
@@ -89,6 +89,11 @@ function M.new(api, opts)
            uid_of(link.pid) == link.uid and (not link.by_address or ip_of(link.pid) == link.ip)
   end
 
+  -- Has `link` outlived link_ttl at server time `t`? (A clock that went back counts as expired.)
+  local function expired(link, t)
+    return self.link_ttl > 0 and link.at ~= nil and (t - link.at > self.link_ttl or t < link.at)
+  end
+
   -- Automatic link (no chat command): the request's peer address is compared with GetPlayerIP of
   -- every connected player. Only exactly one match links, and only when that player has no other
   -- live link (the first trainer from the player's address wins; a second one is refused, never
@@ -114,7 +119,9 @@ function M.new(api, opts)
     if self.bound[code] and self.bound[code] ~= who then return nil, "not_linked" end
     local held = self.by_pid[found]
     local other = held and held ~= code and self.links[held]
-    if other and still_valid(other) then return nil, "linked_elsewhere" end
+    -- only an ACTIVE other link wins: one past link_ttl no longer blocks the player's new code (A-01:
+    -- a restarted trainer); it is dropped below by unlink(found) and its code is not revived
+    if other and still_valid(other) and not expired(other, now) then return nil, "linked_elsewhere" end
     local stale = self.links[code]
     if stale then self.by_pid[stale.pid] = nil end
     self.unlink(found)
@@ -295,7 +302,7 @@ function M.new(api, opts)
     end
     if not link.peer then link.peer = M.normalize_address(remote) end  -- a /kt_link link: pinned on first use
     local t = now or 0
-    if self.link_ttl > 0 and link.at and (t - link.at > self.link_ttl or t < link.at) then
+    if expired(link, t) then
       self.unlink(link.pid)  -- expired: an automatic link is checked afresh, a /kt_link one must be typed again
       local why
       if link.by_address then link, why = auto_link(code, remote, t) end

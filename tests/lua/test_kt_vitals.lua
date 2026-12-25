@@ -348,6 +348,79 @@ do -- first trainer wins: a second code from the same address cannot take the pl
   check(kv.handle(req(CODE), "10.0.0.5", 2) == 200, "the first link is untouched")
 end
 
+-- A-01: the Item Giver restarted (new code) after the first link's time ran out. The old link is no
+-- longer active, so it must not block the new code as linked_elsewhere; while active it still wins.
+do
+  local CODE3 = "ABCDEFGHJK"
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api, { link_ttl_minutes = 1 })
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "A-01: first trainer linked")
+  local status, body = kv.handle(req(CODE2), "10.0.0.5", 30000)
+  check(status == 403 and body:find("linked_elsewhere", 1, true), "A-01: within the TTL the first active link still wins")
+  status, body = kv.handle(req(CODE2), "10.0.0.5", 120000)
+  check(status == 200 and body:find('"health":50', 1, true), "A-01: after the TTL the restarted trainer's new code links")
+  status, body = kv.handle(req(CODE), "10.0.0.5", 121000)
+  check(status == 403 and body:find("linked_elsewhere", 1, true), "A-01: the old code cannot take the player back from the new active link")
+  check(kv.handle(req(CODE2), "10.0.0.5", 122000) == 200, "A-01: the new link is untouched")
+  status, body = kv.handle(req(CODE3), "10.0.0.5", 123000)
+  check(status == 403 and body:find("linked_elsewhere", 1, true), "A-01: a third code cannot take over the new active link")
+end
+
+do -- A-01: server time went backwards (the existing expiry rule treats that as expired)
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api, { link_ttl_minutes = 1 })
+  check(kv.handle(req(CODE), "10.0.0.5", 500000) == 200, "A-01: linked")
+  check(kv.handle(req(CODE2), "10.0.0.5", 1000) == 200, "A-01: clock went back: the old link is expired, the new code links")
+end
+
+do -- A-01: an expired /kt_link link does not block the player's new automatic code either
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  api.GetServerTime = function() return 0 end
+  local kv = M.new(api, { link_ttl_minutes = 1 })
+  check(kv.link(4, CODE), "A-01: /kt_link")
+  check(kv.handle(req(CODE), "10.0.0.5", 1000) == 200, "A-01: the /kt_link code answers")
+  local status, body = kv.handle(req(CODE2), "10.0.0.5", 2000)
+  check(status == 403 and body:find("linked_elsewhere", 1, true), "A-01: a live /kt_link link still wins")
+  check(kv.handle(req(CODE2), "10.0.0.5", 120000) == 200, "A-01: after its TTL the new automatic code links")
+  check(kv.handle(req(CODE), "10.0.0.5", 121000) == 403, "A-01: the expired /kt_link code is not revived")
+end
+
+do -- A-01: link_ttl 0 = no expiry: a restarted trainer links after a disconnect and reconnect
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api, { link_ttl_minutes = 0 })
+  local day = 86400000
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "A-01: linked, no TTL")
+  local status, body = kv.handle(req(CODE2), "10.0.0.5", 10 * day)
+  check(status == 403 and body:find("linked_elsewhere", 1, true), "A-01: no TTL: the first link stays active")
+  api.players[4] = nil
+  kv.unlink(4)  -- KtVitalsOnDisconnect
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 60, stamina = 20 }
+  kv.on_connect(4)
+  status, body = kv.handle(req(CODE2), "10.0.0.5", 10 * day + 1)
+  check(status == 200 and body:find('"health":60', 1, true), "A-01: after a reconnect the new code links")
+  status, body = kv.handle(req(CODE), "10.0.0.5", 10 * day + 2)
+  check(status == 403 and body:find("linked_elsewhere", 1, true), "A-01: the pre-reconnect code does not take it back")
+end
+
+do -- A-01: an expired link of the pid's previous holder neither blocks nor serves its new holder
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api, { link_ttl_minutes = 1 })
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "A-01: Henry linked")
+  -- worst case: Hans gets pid 4 and the game mode never called on_connect
+  api.players[4] = { name = "Hans", uid = "u-x", ip = "10.0.0.5", in_world = true, health = 99, stamina = 99 }
+  local status, body = kv.handle(req(CODE), "10.0.0.5", 120000)
+  check(status == 403 and not body:find('"health"', 1, true), "A-01: Henry's old code does not reach Hans")
+  status, body = kv.handle(req(CODE2), "10.0.0.5", 121000)
+  check(status == 200 and body:find('"health":99', 1, true), "A-01: Hans's own new code links")
+  status, body = kv.handle(req(CODE), "10.0.0.5", 122000)
+  check(status == 403 and not body:find('"health"', 1, true), "A-01: Henry's code still does not reach Hans")
+end
+
 do -- a known code used from another address does not reach the player
   local api = auto_mock()
   api.players[4] = { name = "Henry", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }

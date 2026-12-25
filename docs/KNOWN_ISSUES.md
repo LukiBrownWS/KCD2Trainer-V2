@@ -281,6 +281,14 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   (`address_link_read_only`). Przy dwóch graczach z jednego
   IP, VPN albo przekierowaniu funkcje companiona są niedostępne z powodem. Niesprawdzone w prawdziwej
   grze: czy `GetPlayerIP` gracza i adres TCP trenera z tego samego komputera są równe (np. przy IPv6).
+- **A-01 (naprawione w kt_vitals 2.4.1, 2026-12-25): nowy kod po restarcie Item Givera odrzucany jako
+  `linked_elsewhere` mimo wygasłego poprzedniego linku.** `auto_link` nie sprawdzał `link_ttl` poprzedniego
+  linku gracza. Teraz blokuje tylko link aktywny (ważny i niewygasły). **Ograniczenie, które zostaje
+  (zamierzone, zasada „pierwszy aktywny link wygrywa”):** dopóki poprzedni link jest aktywny (domyślnie
+  do 12 h, `link_ttl_minutes`), nowy kod tego samego gracza dostaje `linked_elsewhere`. Odblokowuje go
+  wygaśnięcie TTL, rozłączenie i ponowne wejście na serwer albo `/kt_unlink`. Serwer nie ma dowodu, że nowy
+  kod pochodzi od tego samego trenera, a nie od innej osoby z tego adresu, więc nie przełącza linku od razu.
+  Trener ponawia zapytania i sam się powiąże po wygaśnięciu. Test w prawdziwej grze nie był wykonany.
 - **Nieudane podejście (kt_vitals 2.3.0, wykryte 2026-12-24 na prawdziwym `KcdMp.Server` 0.52.0):**
   adres żądania brany z `tostring(tcp.Client.RemoteEndPoint.Address)` — NLua daje `"127.0.0.1: 1752773402"`
   (wartość + hash obiektu), więc porównanie z `GetPlayerIP` nigdy nie pasowało i każde powiązanie po

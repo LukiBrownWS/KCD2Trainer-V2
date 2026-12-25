@@ -1,5 +1,17 @@
 # Changelog — kt_vitals / kt_grant
 
+## kt_vitals 2.4.1 (2026-12-25): poprawka A-01 — odnawianie powiązania po wygaśnięciu
+
+- Błąd: przy próbie powiązania nowego kodu (`X-KT-Link`, np. po ponownym uruchomieniu Item Givera) `auto_link`
+  sprawdzał, czy poprzedni link gracza jest ważny (`still_valid`), ale nie, czy nie minął jego `link_ttl`. Link
+  po czasie blokował nowy kod jako `linked_elsewhere`, choć sam przy następnym użyciu zostałby uznany za wygasły.
+- Poprawka: wspólna funkcja `expired(link, t)` (ta sama reguła co dotąd w `handle`, łącznie z cofniętym zegarem).
+  Blokuje tylko link ważny **i** niewygasły. Wygasły link jest usuwany, a jego kod nie wraca: gracz ma już nowy,
+  aktywny link, więc stary kod dostaje `linked_elsewhere`.
+- Bez zmian: pierwszy aktywny link wygrywa, kod raz powiązany należy do jednego gracza (`bound`), ochrona przed
+  ponownym użyciem pid (`on_connect`, `still_valid`), przypięcie adresu. Kontrakt HTTP bez zmian (te same ścieżki,
+  pola i kody błędów).
+
 ## Dodatek (2026-12-24): `kt_freeroam.lua`, KCD:MP 0.54.0 (protocol 138)
 
 - Nowy plik `kt_freeroam.lua`: stock tryb `freeroam` + 4 wywołania companiona (`[gamemode] script =
