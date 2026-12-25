@@ -863,3 +863,20 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   testów kolejki przeszły. **Smoke pominięty** (`--no-smoke`), bo działała gra.
 - **Ograniczenia kolejki:** `KNOWN_ISSUES.md`, sekcja „Kolejka zadań Ralph” (Python z MSYS2, zmiany w pliku już
   brudnym, brak niezależnego przeglądu poprawek kolejki z powodu limitu Codex).
+
+## 2026-12-25 — Zadanie 5 kolejki: dodawanie przedmiotów na serwerach MP (D18)
+
+- **Stan zastany:** nadawanie przedmiotów w MP już działa na własnym serwerze 0.54.0 (`kt_grant` 1.3.0, zwykły gracz,
+  powiązanie po adresie IP, potwierdzenie z ekwipunku; iteracje 1–5 poprzedniej rundy). Zadanie nie wskazywało luki, więc
+  zakres = granica specyfikacji: autoryzowane API, serwer z `kt_grant` włączonym przez operatora.
+- **Sprawdzone w dokumentacji 0.54.0 (nie wymyślone):** `KcdMp.d.lua` (sekcja „Items and inventory”) i
+  `KcdMp-client.d.lua` (`GetInventory`): przedmioty daje wyłącznie serwer (`GivePlayerItem`, `SetPlayerInventory`),
+  „the server keeps the books”, przy `[audit] mode = "enforce"` przedmiot bez zapisu w księgach jest zabierany z gry
+  gracza. Klient nie ma wywołania dodającego przedmiot. Stąd: na serwerze bez `kt_grant` operatora funkcja jest
+  „niedostępna z udokumentowanego powodu” (D18); nie dodano żadnego obejścia.
+- **Zmiana w kodzie (TDD, RED→GREEN):** `grant_needs_operator_text()` w `src/contracts/item_grant.*`, dopisane do
+  powodu niedostępności, gdy companion nie odpowiada (`src/data/mp_item_grant.cpp`), i do odmowy `no_grant_module`
+  (`describe_grant_result`). Nowy test `grant_on_a_server_without_the_companion_names_the_operator_as_the_only_way`;
+  testy natywne: 473 (było 472), 0 błędów.
+- **Dokumenty:** D18, `FEATURE_MATRIX.md` (`mp.item_grant`), `KNOWN_ISSUES.md`, `PROJECT_STATE.md`,
+  `MP_REAL_TEST_REPORT.md` (test I). Test w grze z prawdziwym klientem 0.54.0: nie wykonany.

@@ -77,6 +77,10 @@ bool is_class_guid(std::string_view s);
 // answer, never decided here.
 std::string validate_grant_request(const ItemGrantRequest& r, int max_amount = kGrantAbsoluteMaxAmount);
 std::string describe_grant_result(const GrantResult& g);
+// Why adding items needs the server operator: KCD:MP's documented server API (GivePlayerItem) is
+// server-side only and a player's client has no call that adds an item, so a server without the
+// operator's kt_grant cannot be given items by the trainer - and the trainer does not look for another way.
+std::string grant_needs_operator_text();
 // The grant's parameters (class, amount, quality, condition) as JSON for the clipboard - explicitly
 // NOT a copy of an inventory item: the server recreates class, amount, condition and quality only.
 std::string grant_parameters_text(const ItemGrantRequest& r);

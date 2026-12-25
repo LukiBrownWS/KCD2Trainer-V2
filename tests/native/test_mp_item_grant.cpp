@@ -543,6 +543,28 @@ TEST(grant_is_not_offered_or_sent_while_the_companion_does_not_answer) {
     CHECK_EQ(batch.http.posts(), static_cast<std::size_t>(0));
 }
 
+TEST(grant_on_a_server_without_the_companion_names_the_operator_as_the_only_way) {
+    // A server the player does not run: the documented API gives a player no way to add items without the
+    // operator's kt_grant, and the trainer must say so instead of leaving a bare "port closed".
+    const std::string need = grant_needs_operator_text();
+    CHECK(need.find("operator") != std::string::npos);
+    CHECK(need.find("kt_grant") != std::string::npos);
+
+    const net::HttpResponse down{false, 0, "", "WinHttpSendRequest failed (12002)", true};
+    Rig rig;
+    rig.http.caps.push_back(down);
+    rig.run(1);
+    const std::string reason = rig.svc.view().unavailable_reason;
+    CHECK(reason.find("27880") != std::string::npos);  // the technical cause stays visible
+    CHECK(reason.find(need) != std::string::npos);     // and the reason + who can change it is added
+
+    // The same words when the companion answers but has no grant module (an old companion).
+    const ItemGrantRequest r = req();
+    GrantResult g = interpret_grant_reply(ok(404, R"({"v":1,"error":"not_found"})"), r);
+    CHECK(g.state == GrantState::Refused);
+    CHECK(describe_grant_result(g).find("operator") != std::string::npos);
+}
+
 TEST(grant_running_series_survives_one_unanswered_rules_refresh) {
     Rig rig;
     rig.http.caps.push_back(ok(200, kCapsOn));

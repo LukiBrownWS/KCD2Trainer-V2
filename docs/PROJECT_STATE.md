@@ -19,6 +19,9 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   testowy `scripts/prepare_054_test_package.sh` (serwer 0.54.0 + `kt_freeroam.lua` + companion + eksport tabel gry,
   kontrola serwera bez klienta: OK); procedura testu przez `KcdMp_launcher.exe`, krok po kroku:
   `MP_REAL_TEST_REPORT.md`. Test w grze 0.54.0 — nieprzeprowadzony.
+  Zadanie 5 kolejki (2026-12-25, D18): nadawanie przedmiotów w MP bez zmian funkcjonalnych; na serwerze bez `kt_grant`
+  operatora trener podaje powód (przedmioty daje tylko serwer, dokumentacja 0.54.0) i kto może to zmienić; 473 testy
+  natywne. W grze z klientem 0.54.0: nie sprawdzone.
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

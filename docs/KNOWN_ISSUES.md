@@ -480,6 +480,18 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
   gracza; te funkcje w 0.54.0 mają tylko zgodność sygnatur z `KcdMp.d.lua` (`test_sdk_contract.lua`) i — przy
   zerze graczy — odpowiedź prawdziwego `GetPlayers` w teście pakietu (`prepare_054_test_package.sh`).
 
+## Dodawanie przedmiotów w MP — serwery bez `kt_grant` operatora (2026-12-25, D18)
+
+- **Niedostępne z udokumentowanego powodu:** na serwerze, na którym operator nie zainstalował i nie włączył `kt_grant`,
+  trener nie doda przedmiotu. Dokumentacja KCD:MP 0.54.0 (`KcdMp.d.lua`, „Items and inventory”; `KcdMp-client.d.lua`,
+  `GetInventory`) przypisuje nadawanie i odbieranie przedmiotów serwerowi (`GivePlayerItem`, `SetPlayerInventory`),
+  a serwer „prowadzi księgi” — przy `[audit] mode = "enforce"` przedmiot bez zapisu jest zabierany z gry gracza. Klient
+  nie ma wywołania, które dodaje przedmiot. To dotyczy każdego serwera poza własnym (lub zgodzonym przez operatora).
+- **Czego nie próbujemy:** zapisu do ekwipunku poza księgami serwera ani ominięcia `[audit]`/autoryzacji serwera
+  (granica zakresu specyfikacji). Trener pokazuje powód i kto może to zmienić (`grant_needs_operator_text()`).
+- **Nie sprawdzone w grze:** treść komunikatu w oknie trenera (test jednostkowy tak, klient 0.54.0 nie);
+  `MP_REAL_TEST_REPORT.md`, test I.
+
 ## Kolejka zadań Ralph — ograniczenia (2026-12-25, merge `2b63e48`)
 
 - **Runner wymaga Pythona z MSYS2** (`/ucrt64/bin/python`; `RALPH_PYTHON` w `scripts/ralph-loop.sh`). Python ze Sklepu

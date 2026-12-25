@@ -76,6 +76,7 @@ powodu z panelu (`no_player_at_address` = format `GetPlayerIP` prawdziwego gracz
 | F | Rozłączenie / restart serwera / ponowne wejście | nie | brak crasha, status wraca bez restartu gry |
 | G | 30 minut gry, kilka otwarć menu | nie | brak crasha z `KCD2Trainer-V2.dll` na stosie |
 | H | Funkcje „wymaga testu w grze” z `FEATURE_MATRIX.md` | jednostkowe / Lua | SP i MP osobno, zgodnie z opisem funkcji |
+| I | Dodawanie przedmiotów na serwerze **bez** `kt_grant` (D18): uruchom serwer bez `kt_vitals.lua` w trybie gry (albo z `grant.enabled = false`) | test jednostkowy `grant_on_a_server_without_the_companion_names_the_operator_as_the_only_way` | Przycisk „Add to Inventory” nieaktywny, powód zawiera port TCP i zdanie „Przedmioty można dodać tylko na serwerze, na którym operator zainstalował i włączył companion kt_vitals z modułem kt_grant…” (albo odmowa `grant_disabled`); nic nie trafia do ekwipunku |
 
 ## 5. Co robi pętla, a czego nie (granica zakresu)
 

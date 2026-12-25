@@ -388,3 +388,34 @@ z identycznymi klasami.
   `f5a083a` (poller, `kt_freeroam.lua`, skrypt pakietu) — **bez niezależnego przeglądu**, tak jak każda zmiana kodu
   po nim. Zgodnie ze specyfikacją: oznaczone jako nieprzejrzane, bez zastępowania Codexa własnym przeglądem
   (samodzielna recenzja implementatora to wada procesu, `CLAUDE.md`).
+
+## D18 — Dodawanie przedmiotów „na serwerach MP”: tylko przez companion operatora; powód i komunikat (2026-12-25, zadanie 5 kolejki)
+
+Zlecenie: „Dodawanie przedmiotów na serwerach MP”. Zakres wg specyfikacji (granica zakresu): udokumentowane,
+autoryzowane API KCD:MP oraz serwer, na którym `kt_grant` zainstalował i włączył operator (własny serwer użytkownika
+albo serwer, którego operator się na to zgodził).
+
+- **Co już działa i nie wymagało zmiany:** `kt_grant` 1.3.0 (`GivePlayerItem` po stronie serwera), usługa C++
+  `mp_item_grant.*`, okno Item Giver, program `KCD2Trainer-V2-ItemGiver.exe`, powiązanie po adresie IP bez `/kt_link`,
+  zwykły gracz bez rangi admina (`kt_settings.lua`: `who = "everyone"`, `allow_address_link = true`), potwierdzenie z
+  ekwipunku serwera, idempotentne ponowienia (D14). Serwer 0.54.0 (protokół 138) + gracz-atrapa: 0 → 3 (iteracja 1).
+- **Dlaczego nie da się inaczej (dowód z dokumentacji 0.54.0, `C:/Users/lukib/Downloads/kcdmp-054-docs/`, pobrane
+  2026-12-24, SHA256 w D15/D17):**
+  - `KcdMp.d.lua`, sekcja „Items and inventory” (ok. linii 2639–2650): „**The server keeps the books.** Every item a
+    player carries has to be explained by a record the server holds: what it gave (`GivePlayerItem`,
+    `SetPlayerInventory`, …) … under `[audit] mode = "enforce"` an item nothing explains is taken out of the player's
+    game”;
+  - `KcdMp-client.d.lua`, `GetInventory` (ok. linii 123–124): lista jest kopią do odczytu — „giving and taking items is
+    the server's (the game mode's `GivePlayerItem`, `SetPlayerInventory`)”; plik klienta jest bajt w bajt ten sam co w
+    0.52.x (D17) i nie zawiera funkcji dodającej przedmiot.
+  - Wniosek: gracz nie ma udokumentowanego wywołania, które dodaje przedmiot na serwerze. Jedyną autoryzowaną drogą
+    jest `GivePlayerItem` w trybie gry serwera, czyli companion włączony przez operatora. Na serwerze bez `kt_grant`
+    funkcja jest „niedostępna z udokumentowanego powodu”; trener nie szuka obejścia (ani zapisu poza księgami serwera,
+    ani sposobu na ominięcie `[audit]`), zgodnie z granicą zakresu specyfikacji.
+- **Zmiana w kodzie (jedyna):** trener mówi to wprost. `grant_needs_operator_text()` (`src/contracts/item_grant.*`)
+  jest dopisywane (1) do powodu niedostępności, gdy companion serwera nie odpowiada (`mp_item_grant.cpp`, obok
+  technicznej przyczyny „port TCP … zamknięty”), (2) do odmowy `no_grant_module` (companion bez modułu `kt_grant`).
+  Wcześniej użytkownik widział samo „companion nie odpowiada na porcie…”. Protokół i zachowanie nadawania bez zmian;
+  test `grant_on_a_server_without_the_companion_names_the_operator_as_the_only_way`.
+- **Nie sprawdzone:** nadanie prawdziwemu graczowi z klientem 0.54.0 w grze (nie wykonano; procedura:
+  `docs/MP_REAL_TEST_REPORT.md`, test 7).

@@ -122,7 +122,8 @@ std::string describe_grant_result(const GrantResult& g) {
                 return "Odmowa: " + companion_link_refusal_text(g.code) + " [" + g.code + "]";
             const std::string known = g.code == kAddressLinkReadOnly ? address_link_read_only_text() : refusal_text(g.code);
             const std::string text = !known.empty() ? known : g.message.empty() ? g.code : g.message;
-            return "Odmowa: " + text + (g.code.empty() ? "" : " [" + g.code + "]");
+            return "Odmowa: " + text + (g.code.empty() ? "" : " [" + g.code + "]") +
+                   (g.code == "no_grant_module" ? ". " + grant_needs_operator_text() : std::string());
         }
         case GrantState::NotDelivered:
             if (g.local) return "Nie dodano: " + g.message;
@@ -138,6 +139,12 @@ std::string describe_grant_result(const GrantResult& g) {
         }
     }
     return {};
+}
+
+std::string grant_needs_operator_text() {
+    return "Przedmioty można dodać tylko na serwerze, na którym operator zainstalował i włączył companion kt_vitals "
+           "z modułem kt_grant: udokumentowane API KCD:MP dodaje przedmioty wyłącznie po stronie serwera, a trener "
+           "nie omija tego ograniczenia";
 }
 
 std::string grant_parameters_text(const ItemGrantRequest& r) {
