@@ -33,6 +33,10 @@ TEST(live_kcdmp_status_endpoint_parses_when_requested) {
 #ifdef _WIN32
 #include "data/mp_poller.hpp"
 
+namespace {
+bool player_at_test_address() { return std::getenv("KT_LIVE_ADDRESS_LINK") || std::getenv("KT_LIVE_SHIPPED_POLICY"); }
+}  // namespace
+
 // Opt-in end-to-end: the real MultiplayerPoller + WinHttpClient against a real KcdMp.Server running
 // the kt_vitals companion. KT_LIVE_KCDMP_STATUS=host:port and KT_LIVE_KTVITALS_PORT=<port>.
 // With no player linked, the companion must refuse with not_linked and the poller must say so.
@@ -41,7 +45,7 @@ TEST(live_poller_end_to_end_when_requested) {
     const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
     if (!target || !*target || !vport || !*vport)
         SKIP("needs KT_LIVE_KCDMP_STATUS and KT_LIVE_KTVITALS_PORT (scripts/live_companion.sh)");
-    if (std::getenv("KT_LIVE_ADDRESS_LINK")) SKIP("this live run has a player at the test's own address");
+    if (player_at_test_address()) SKIP("this live run has a player at the test's own address");
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     kt::net::WinHttpClient http;
@@ -70,7 +74,7 @@ TEST(live_item_grant_service_against_a_real_companion_when_requested) {
     const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
     if (!target || !*target || !vport || !*vport)
         SKIP("needs KT_LIVE_KCDMP_STATUS and KT_LIVE_KTVITALS_PORT (scripts/live_companion.sh)");
-    if (std::getenv("KT_LIVE_ADDRESS_LINK")) SKIP("this live run has a player at the test's own address");
+    if (player_at_test_address()) SKIP("this live run has a player at the test's own address");
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     kt::net::WinHttpClient http;
@@ -200,5 +204,60 @@ TEST(live_address_linked_ordinary_player_grant_when_requested) {
     std::printf("  live address grant (no /kt_link, not admin): %s (records %d -> %d, character %s)\n",
                 kt::describe_grant_result(v.current).c_str(), v.current.before, v.current.after,
                 v.current.character.c_str());
+}
+#endif
+
+#ifdef _WIN32
+// C-01 (scripts/live_companion.sh ... shipped <items.json>): the operator's package as it ships - kt_settings.lua
+// unchanged but for port and bind - and the game's item catalogue, on a real server. The other live modes switch the
+// catalogue check and the category rules off. Real: the server, its GetItemInfo, the policy, the transport. Stand-ins
+// (live_gamemode.lua): the player, their inventory records and GivePlayerItem.
+TEST(live_shipped_policy_and_catalogue_when_requested) {
+    const char* target = std::getenv("KT_LIVE_KCDMP_STATUS");
+    const char* vport = std::getenv("KT_LIVE_KTVITALS_PORT");
+    if (!target || !*target || !vport || !*vport || !std::getenv("KT_LIVE_SHIPPED_POLICY"))
+        SKIP("needs KT_LIVE_SHIPPED_POLICY (scripts/live_companion.sh ... shipped <items.json>)");
+    kt::net::WinHttpClient http;
+    kt::ServerGrantAdapter companion(http, "01Z0ZABJPX", 5000);
+    companion.set_target("127.0.0.1", static_cast<std::uint16_t>(std::atoi(vport)));
+
+    const auto caps_reply = companion.fetch_capabilities();
+    CHECK(caps_reply.transport_ok);
+    std::string why;
+    const kt::GrantCapabilities caps = kt::parse_capabilities(caps_reply.status, caps_reply.body, why);
+    CHECK(caps.known && caps.enabled);
+    CHECK_EQ(caps.who, std::string("everyone"));
+    CHECK_EQ(caps.max_amount, 100);
+
+    const std::string run = std::to_string(static_cast<unsigned long long>(std::time(nullptr)));
+    int n = 0;
+    const auto ask = [&](const char* item, int amount) {
+        kt::ItemGrantRequest r;
+        r.request_id = "c0de" + run + std::to_string(1000 + ++n);
+        r.item_id = item;
+        r.amount = amount;
+        const kt::GrantResult g = kt::interpret_grant_reply(companion.send_grant(r), r);
+        std::printf("  live shipped: %s x%d -> %s %d->%d\n", item, amount, g.code.empty() ? "granted" : g.code.c_str(),
+                    g.before, g.after);
+        return g;
+    };
+    const char* jasper = "e0db7ff2-cde0-455f-9af8-ce4f39055196";
+    const auto granted = ask(jasper, 5);
+    CHECK(granted.state == kt::GrantState::Granted);
+    CHECK(granted.confirmed);
+    CHECK_EQ(granted.after - granted.before, 5);
+
+    const auto money = ask("5ef63059-322e-4e1b-abe8-926e100c770e", 1);  // Groschen, category Money
+    CHECK(money.state == kt::GrantState::Refused);
+    CHECK_EQ(money.code, std::string("category_denied"));
+    const auto unknown = ask("0b10c7fd-5a1b-4a0f-8f0c-5c9d1a9d6e01", 1);  // well-formed, not an item of the game
+    CHECK(unknown.state == kt::GrantState::Refused);
+    CHECK_EQ(unknown.code, std::string("unknown_item"));
+    const auto too_many = ask(jasper, 101);
+    CHECK(too_many.state == kt::GrantState::Refused);
+    CHECK_EQ(too_many.code, std::string("bad_amount"));
+
+    const auto after = ask(jasper, 1);  // the refusals above changed nothing
+    CHECK_EQ(after.before, granted.after);
 }
 #endif
