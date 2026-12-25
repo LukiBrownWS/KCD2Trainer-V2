@@ -22,6 +22,8 @@ NOTHING_TO_DO = 3
 TIMED_OUT = 124
 STATUS_PL = {"pending": "oczekuje", "running": "w toku", "done": "wykonane", "failed": "błąd",
              "cancelled": "anulowane"}
+DELETABLE = ("done", "failed")  # what `delete` may remove; never a running task
+YES = ("t", "tak", "y", "yes")
 
 
 def home():
@@ -256,6 +258,65 @@ def report_path(task_id):
     return home() / "reports" / f"{task_id}.md"
 
 
+def confirm(question, assume_yes):
+    """Asks the owner. Only an explicit yes counts; no answer at all (closed stdin) is a no."""
+    if assume_yes:
+        return True
+    print(f"{question} [t/N] ", end="", flush=True)
+    answer = sys.stdin.readline() if sys.stdin else ""
+    if not (sys.stdin and sys.stdin.isatty() and answer.endswith("\n")):
+        print()  # a terminal echoed the owner's Enter; a pipe or a closed input did not
+    return answer.strip().lower() in YES
+
+
+def one_line(task):
+    return f"{task['id']:>3}  {STATUS_PL[task['status']]:<10} {task['text'].splitlines()[0][:80]}"
+
+
+def refuse_unless_deletable(task):
+    """Only finished tasks leave the queue: a running one belongs to the runner, a pending one is cancelled."""
+    if task["status"] in DELETABLE:
+        return
+    hint = f"; oczekujące anuluje się: ralph cancel {task['id']}" if task["status"] == "pending" else ""
+    raise SystemExit(f"ralph: zadanie {task['id']} ma stan „{STATUS_PL[task['status']]}”; "
+                     f"usuwać można tylko wykonane i zakończone błędem{hint}")
+
+
+def kept_on_disk():
+    return f"Raporty ({home() / 'reports'}) i polecenia ({home() / 'tasks'}) zostają na dysku; historia Git bez zmian."
+
+
+def cmd_delete(args):
+    """Removes one finished task's entry from the queue. Nothing else is touched."""
+    task = find(load(), args.id)
+    refuse_unless_deletable(task)
+    print(one_line(task))
+    if not confirm(f"Usunąć zadanie {args.id} z kolejki?", args.yes):
+        raise SystemExit("ralph: przerwano; nic nie usunięto")
+    with queue() as data:  # not held while asking; whatever happened meanwhile is checked again here
+        task = find(data, args.id)
+        refuse_unless_deletable(task)
+        data["tasks"] = [t for t in data["tasks"] if t["id"] != args.id]
+    print(f"Usunięto zadanie {args.id} z kolejki. {kept_on_disk()}")
+
+
+def cmd_clear_failed(args):
+    """Removes every task that ended in an error - exactly the ones listed to the owner."""
+    failed = [t for t in load()["tasks"] if t["status"] == "failed"]
+    if not failed:
+        print("Brak zadań z błędem.")
+        return
+    for task in failed:
+        print(one_line(task))
+    if not confirm(f"Usunąć wszystkie zadania z błędem z kolejki (razem {len(failed)})?", args.yes):
+        raise SystemExit("ralph: przerwano; nic nie usunięto")
+    shown = {t["id"] for t in failed}
+    with queue() as data:  # a task that failed while the owner decided was never shown, so it stays
+        gone = {t["id"] for t in data["tasks"] if t["id"] in shown and t["status"] == "failed"}
+        data["tasks"] = [t for t in data["tasks"] if t["id"] not in gone]
+    print(f"Usunięto {len(gone)} z kolejki. {kept_on_disk()}")
+
+
 def cmd_next(args):
     """Claims the next task, writes its prompt and prints its id."""
     only_the_runner()
@@ -382,6 +443,14 @@ def main():
         command.set_defaults(run=run)
         if name == "finish":
             command.add_argument("--exit", type=int, default=0)
+    delete = commands.add_parser("delete", help="usuń wykonane lub zakończone błędem zadanie z kolejki "
+                                                "(po potwierdzeniu; raporty i Git zostają)")
+    delete.add_argument("id", type=int)
+    clear = commands.add_parser("clear-failed", help="usuń z kolejki wszystkie zadania z błędem "
+                                                     "(po potwierdzeniu; raporty i Git zostają)")
+    for command, run in ((delete, cmd_delete), (clear, cmd_clear_failed)):
+        command.add_argument("-y", "--yes", action="store_true", help="bez pytania o potwierdzenie")
+        command.set_defaults(run=run)
     guard = commands.add_parser("guard")
     guard.add_argument("--runner", action="store_true")
     guard.add_argument("--timeout", type=int, default=0)

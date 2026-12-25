@@ -880,3 +880,26 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   testy natywne: 473 (było 472), 0 błędów.
 - **Dokumenty:** D18, `FEATURE_MATRIX.md` (`mp.item_grant`), `KNOWN_ISSUES.md`, `PROJECT_STATE.md`,
   `MP_REAL_TEST_REPORT.md` (test I). Test w grze z prawdziwym klientem 0.54.0: nie wykonany.
+
+## 2026-12-25 — Zadanie 6 kolejki: bezpieczne usuwanie zadań z historii kolejki Ralph
+
+- **Polecenia (`scripts/ralph.py`):** `ralph delete <id> [-y]` i `ralph clear-failed [-y]`. Usuwają wyłącznie wpis w
+  `queue.json`, i tylko dla zadań `wykonane` / `błąd`; zadanie w toku nigdy (także z `--yes`), oczekujące i
+  anulowane są odrzucane (oczekujące: podpowiedź `ralph cancel`). Raporty (`reports/`), logi testów i polecenia
+  (`tasks/`) zostają na dysku, Git nie jest wywoływany, `next_id` się nie cofa (identyfikator nie wróci do obiegu).
+- **Potwierdzenie:** pytanie `[t/N]`; odpowiedź `t`/`tak`/`y`/`yes`, w innym razie (także brak wejścia) odmowa z kodem 1.
+- **Atomowość:** blokada kolejki nie jest trzymana podczas pytania; po potwierdzeniu stan sprawdzany jest ponownie pod
+  blokadą, a `clear-failed` usuwa tylko zadania, które pokazał właścicielowi. Zapis tym samym mechanizmem co reszta
+  kolejki (plik tymczasowy, `fsync`, `os.replace`).
+- **Testy (TDD, RED→GREEN):** 15 nowych w klasie `Delete` (`tests/ralph/test_ralph.py`): potwierdzenie i `--yes`,
+  odmowy (brak odpowiedzi, `n`, zadanie w toku/oczekujące/anulowane, nieznany id), nietknięte dane innych zadań i
+  pliki na dysku, `next_id`, równoległe usuwanie i dodawanie, ponowne sprawdzenie stanu po pytaniu (w procesie),
+  nieudany zapis zostawia `queue.json` bez zmian. Dwie mutacje kontrolne (usuwanie zadania w toku; `clear-failed` bez
+  zbioru pokazanego właścicielowi) łamały testy, po przywróceniu kodu testy przechodzą. Cały plik: 35 testów OK.
+- **Izolacja testów:** `Base.setUp` nie dziedziczy już zmiennych `RALPH_*` z powłoki. W sesji runnera
+  `RALPH_SPEC_ITERATIONS=0` przenikało do testu `test_tasks_come_before_spec_iterations_which_stay_capped` i go łamało
+  (padał także na HEAD bez zmian); poza sesją runnera test przechodził.
+- **Dokumentacja CLI:** nowy `docs/RALPH_CLI.md` (wszystkie polecenia, stany, gdzie leży stan kolejki, zasady
+  usuwania); opisy `--help` w `scripts/ralph.py`.
+- **Poza zakresem:** kod trenera, companiona i Game Mode bez zmian, więc build Release i testy natywne nie dotyczą tej
+  zmiany; nie były uruchamiane w tym zadaniu.

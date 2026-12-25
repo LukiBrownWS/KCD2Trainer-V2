@@ -1,4 +1,7 @@
 """Tests of the Ralph task queue (scripts/ralph.py) and of the runner loop that drains it."""
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -6,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 
@@ -36,7 +40,10 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.home = self.root / ".ralph"
-        self.env = dict(os.environ, RALPH_HOME=self.home.as_posix(), PYTHONIOENCODING="utf-8")
+        # No RALPH_* from the shell that runs the tests: inside a runner session they would leak in
+        # (RALPH_SPEC_ITERATIONS=0, RALPH_VERIFY, ...) and change what the loop under test does.
+        inherited = {k: v for k, v in os.environ.items() if not k.upper().startswith("RALPH_")}
+        self.env = dict(inherited, RALPH_HOME=self.home.as_posix(), PYTHONIOENCODING="utf-8")
 
     def tearDown(self):
         for _ in range(50):  # a killed runner lets go of its files a moment later
@@ -45,9 +52,10 @@ class Base(unittest.TestCase):
             except OSError:
                 time.sleep(0.2)
 
-    def cli(self, *args, check=True):
+    def cli(self, *args, check=True, answer=""):
+        """Runs the CLI; `answer` is what the owner types at a confirmation (nothing = end of input)."""
         p = subprocess.run([sys.executable, str(CLI), *args], cwd=self.root, env=self.env,
-                           capture_output=True, encoding="utf-8")
+                           capture_output=True, encoding="utf-8", input=answer)
         if check:
             self.assertEqual(p.returncode, 0, p.stderr)
         return p
@@ -121,6 +129,202 @@ class Queue(Base):
         (self.home / "queue.json").write_text("{broken", encoding="utf-8")
         self.assertNotEqual(self.cli("task", "a", check=False).returncode, 0)
         self.assertEqual((self.home / "queue.json").read_text(encoding="utf-8"), "{broken")
+
+
+def load_cli_module():
+    """scripts/ralph.py imported in-process, for the tests that need to act inside a confirmation."""
+    spec = importlib.util.spec_from_file_location("ralph_cli", CLI)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Delete(Base):
+    """ralph delete / ralph clear-failed: only finished tasks leave the queue; reports and Git stay."""
+
+    def seed(self, *states):
+        """Tasks t1, t2, ... in the given states, each with a report, a verify log and a prompt on disk."""
+        for i in range(len(states)):
+            self.cli("task", f"t{i + 1}")
+        data = self.queue()
+        for task, state in zip(data["tasks"], states):
+            task["status"] = state
+            report = self.home / "reports" / f"{task['id']}.md"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(f"STATUS: x\nraport {task['id']}\n", encoding="utf-8")
+            (self.home / "reports" / f"{task['id']}.verify.log").write_text("log\n", encoding="utf-8")
+            (self.home / "tasks").mkdir(exist_ok=True)
+            (self.home / "tasks" / f"{task['id']}.prompt.md").write_text("prompt\n", encoding="utf-8")
+            task["report"] = report.as_posix()
+        (self.home / "queue.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def raw(self):
+        return (self.home / "queue.json").read_bytes()
+
+    def files_on_disk(self):
+        return sorted(p.relative_to(self.home).as_posix() for p in self.home.rglob("*")
+                      if p.is_file() and p.parent.name in ("reports", "tasks"))
+
+    def test_a_confirmed_delete_removes_a_done_and_a_failed_task(self):
+        self.seed("done", "failed")
+        out = self.cli("delete", "1", answer="t\n").stdout
+        self.assertIn("Usunięto zadanie 1", out)
+        self.assertEqual(self.statuses(), {"t2": "failed"})
+        self.cli("delete", "2", answer="tak\n")
+        self.assertEqual(self.queue()["tasks"], [])
+        self.assertNotIn("t1", self.cli("tasks").stdout)
+
+    def test_yes_skips_the_confirmation(self):
+        self.seed("failed", "done")
+        self.cli("delete", "--yes", "1")
+        self.cli("delete", "-y", "2")
+        self.assertEqual(self.queue()["tasks"], [])
+
+    def test_without_a_clear_yes_nothing_is_deleted(self):
+        self.seed("failed")
+        before = self.raw()
+        for answer in ("", "\n", "n\n", "nie\n", "yes please\n", "tt\n"):
+            p = self.cli("delete", "1", check=False, answer=answer)
+            self.assertNotEqual(p.returncode, 0, answer)
+            self.assertIn("nic nie usunięto", p.stderr)
+            self.assertEqual(self.raw(), before, answer)
+
+    def test_a_task_in_progress_is_never_deleted_not_even_with_yes(self):
+        self.seed("running")
+        before = self.raw()
+        p = self.cli("delete", "1", "--yes", check=False, answer="t\n")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("w toku", p.stderr)
+        self.assertEqual(self.raw(), before)
+
+    def test_pending_and_cancelled_tasks_are_not_deletable(self):
+        self.seed("pending", "cancelled")
+        before = self.raw()
+        for task_id in ("1", "2"):
+            p = self.cli("delete", task_id, "--yes", check=False)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("usuwać można tylko", p.stderr)
+        self.assertIn("ralph cancel", self.cli("delete", "1", check=False).stderr)
+        self.assertEqual(self.raw(), before)
+
+    def test_an_unknown_id_fails_and_changes_nothing(self):
+        self.seed("failed")
+        before = self.raw()
+        p = self.cli("delete", "9", "--yes", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("nie ma zadania 9", p.stderr)
+        self.assertEqual(self.raw(), before)
+
+    def test_delete_touches_only_its_task_and_keeps_reports_and_the_id_counter(self):
+        self.seed("done", "failed", "done", "pending")
+        files = self.files_on_disk()
+        before = self.queue()
+        self.cli("delete", "2", "--yes")
+        after = self.queue()
+        self.assertEqual(after["tasks"], [t for t in before["tasks"] if t["id"] != 2])
+        self.assertEqual((after["next_id"], after["paused"]), (before["next_id"], before["paused"]))
+        self.assertEqual(self.files_on_disk(), files)  # reports, verify logs and prompts all still there
+        self.cli("task", "new")
+        self.assertEqual(self.queue()["tasks"][-1]["id"], 5)  # an id is never handed out twice
+        self.assertFalse((self.home / "queue.json.tmp").exists())
+
+    def test_clear_failed_removes_only_failed_tasks_after_confirmation(self):
+        self.seed("done", "failed", "running", "pending", "failed", "cancelled")
+        files = self.files_on_disk()
+        out = self.cli("clear-failed", answer="t\n").stdout
+        self.assertIn("Usunięto 2", out)
+        self.assertEqual(self.statuses(), {"t1": "done", "t3": "running", "t4": "pending", "t6": "cancelled"})
+        self.assertEqual(self.queue()["next_id"], 7)
+        self.assertEqual(self.files_on_disk(), files)
+
+    def test_clear_failed_lists_what_it_will_remove_and_declines_without_a_yes(self):
+        self.seed("failed", "done", "failed")
+        before = self.raw()
+        p = self.cli("clear-failed", check=False, answer="n\n")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("t1", p.stdout)
+        self.assertIn("t3", p.stdout)
+        self.assertNotIn("t2", p.stdout)
+        self.assertEqual(self.raw(), before)
+        self.assertEqual(self.cli("clear-failed", check=False).returncode, 1)  # end of input = no
+        self.assertEqual(self.raw(), before)
+        self.cli("clear-failed", "--yes")
+        self.assertEqual(self.statuses(), {"t2": "done"})
+
+    def test_clear_failed_with_nothing_failed_does_not_ask_or_write(self):
+        self.seed("done", "running")
+        before = self.raw()
+        out = self.cli("clear-failed").stdout
+        self.assertIn("Brak zadań z błędem", out)
+        self.assertEqual(self.raw(), before)
+
+    def test_help_lists_the_new_commands(self):
+        out = self.cli("--help").stdout
+        self.assertIn("delete", out)
+        self.assertIn("clear-failed", out)
+
+    def test_deletes_and_adds_in_parallel_lose_nothing(self):
+        self.seed(*["failed"] * 6)
+        procs = [subprocess.Popen([sys.executable, str(CLI), "delete", str(i), "--yes"], env=self.env,
+                                  stdout=subprocess.DEVNULL) for i in range(1, 7)]
+        procs += [subprocess.Popen([sys.executable, str(CLI), "task", f"n{i}"], env=self.env,
+                                   stdout=subprocess.DEVNULL) for i in range(10)]
+        self.assertEqual([p.wait() for p in procs], [0] * 16)
+        tasks = self.queue()["tasks"]
+        self.assertEqual(sorted(t["id"] for t in tasks), list(range(7, 17)))
+
+    def in_process(self):
+        cli = load_cli_module()
+        previous = os.environ.get("RALPH_HOME")
+        os.environ["RALPH_HOME"] = self.home.as_posix()
+        self.addCleanup(lambda: os.environ.pop("RALPH_HOME") if previous is None
+                        else os.environ.__setitem__("RALPH_HOME", previous))
+        return cli
+
+    def test_state_is_checked_again_after_the_confirmation_and_the_lock_is_not_held_meanwhile(self):
+        self.seed("failed", "failed")
+        cli = self.in_process()
+
+        def owner_types_yes_while_the_queue_moves_on(question, assume_yes):
+            with cli.queue() as data:  # would time out if the prompt held the queue lock
+                data["tasks"][0]["status"] = "running"
+                data["tasks"].append({**data["tasks"][1], "id": 3, "text": "late", "status": "failed"})
+            return True
+
+        cli.confirm = owner_types_yes_while_the_queue_moves_on
+        with self.assertRaises(SystemExit) as refused, contextlib.redirect_stdout(io.StringIO()):
+            cli.cmd_delete(types.SimpleNamespace(id=1, yes=False))
+        self.assertIn("w toku", str(refused.exception))
+        self.assertEqual(self.statuses(), {"t1": "running", "t2": "failed", "late": "failed"})
+
+    def test_clear_failed_removes_only_the_tasks_the_owner_was_shown(self):
+        self.seed("failed", "done")
+        cli = self.in_process()
+
+        def a_task_fails_while_the_owner_decides(question, assume_yes):
+            with cli.queue() as data:
+                data["tasks"].append({**data["tasks"][0], "id": 3, "text": "late", "status": "failed"})
+            return True
+
+        cli.confirm = a_task_fails_while_the_owner_decides
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.cmd_clear_failed(types.SimpleNamespace(yes=False))
+        self.assertEqual(self.statuses(), {"t2": "done", "late": "failed"})
+
+    def test_a_failed_write_leaves_the_queue_file_as_it_was(self):
+        self.seed("failed", "done")
+        before = self.raw()
+        cli = self.in_process()
+
+        def disk_full(source, target):
+            raise OSError("disk full")
+
+        cli.replace = disk_full
+        with self.assertRaises(OSError), contextlib.redirect_stdout(io.StringIO()):
+            cli.cmd_delete(types.SimpleNamespace(id=1, yes=True))
+        self.assertEqual(self.raw(), before)
+        self.cli("delete", "1", "--yes")  # the lock was released
+        self.assertEqual(self.statuses(), {"t2": "done"})
 
 
 @unittest.skipUnless(Path(BASH).exists(), "MSYS2 bash not found")
