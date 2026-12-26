@@ -31,6 +31,24 @@ namespace {
 constexpr const char* kPortedReason =
     "ported from KCD2Trainer-SP v1 (Lua-bridge based); native V2 implementation not yet built";
 
+// SP-1: the three sword features KCD2Trainer-SP (V1) itself never implemented - its own registry lists
+// them as K::Unavailable (src/trainer/features/registry.cpp:27-29), with only i18n labels and no Lua. The
+// game exposes no documented script call to force a block, chain combo attacks, or read the opponent's
+// next move for an advice overlay; doing so would mean hooking the combat/input state machine, not a
+// documented interface. Kept NotImplemented with the concrete reason (see docs/KNOWN_ISSUES.md, SP-1).
+const char* ported_reason(std::string_view id) {
+    if (id == "sword.auto_block")
+        return "no documented game script call forces a guard/parry; V1 lists it as Unavailable (never "
+               "built); would need a combat-state-machine hook, not a documented interface (KNOWN_ISSUES.md SP-1)";
+    if (id == "sword.auto_combo")
+        return "no documented game script call chains combo attacks; V1 lists it as Unavailable (never "
+               "built); would need an input/animation hook, not a documented interface (KNOWN_ISSUES.md SP-1)";
+    if (id == "sword.combat_advisor")
+        return "no documented game script call exposes the opponent's next attack for an advice overlay; V1 "
+               "lists it as Unavailable (never built); would need a combat-state hook (KNOWN_ISSUES.md SP-1)";
+    return kPortedReason;
+}
+
 // id, category, is_overlay (SP Kind::Overlay -> Profile::Both, except overlay.esp - Single Player only,
 // D7; everything else -> SinglePlayer).
 // Exactly the 88 entries src/trainer/features/registry.cpp (KCD2Trainer-SP) builds, re-counted at
@@ -198,7 +216,8 @@ FeatureRegistry build_default_registry() {
         constexpr std::string_view kDone[] = {"player.heal", "player.restore_needs", "player.cure", "player.wash", "player.max_all",
                                               "items.repair_all", "world.time_ratio", "world.freeze_time", "world.reveal_map",
                                               "world.teleport_marker", "world.teleport_forward", "world.save_game",
-                                              "world.fast_travel_anywhere", "overlay.esp", "overlay.crosshair"};
+                                              "world.fast_travel_anywhere", "overlay.esp", "overlay.crosshair",
+                                              "sword.max_weapon_skills"};  // SP-1: ActionKind::MaxWeaponSkills
         bool player_features = std::find(std::begin(kDone), std::end(kDone), id) != std::end(kDone);
         for (int i = 0; i < kPlayerToggles; ++i) player_features = player_features || id == player_toggle_id(static_cast<PlayerToggle>(i));
         // The ESP is Single Player only: in a KCD:MP session it would show other players (D7).
@@ -207,7 +226,7 @@ FeatureRegistry build_default_registry() {
                       player_features ? FeatureStatus::Tested : FeatureStatus::NotImplemented,
                       player_features ? "through the game's own Lua API on the main thread (Single Player); "
                                         "unit-tested, not yet confirmed in the game"
-                                      : kPortedReason});
+                                      : ported_reason(id)});
     }
     for (const New& n : kNew) {
         registry.add({n.id, n.category, n.profile,

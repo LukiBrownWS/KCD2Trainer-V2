@@ -22,7 +22,8 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     // + items.browser + mp.item_catalog (Stage 3)
     // + mp.item_grant (Stage 5) + mp.own_inventory_browser + mp.function_availability_diagnostics
     // + the Single Player switches, actions, ESP and crosshair
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(49));
+    // + SP-1: sword.combat_stamina, sword.exhaust_enemies (toggles), sword.max_weapon_skills (action)
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(52));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
@@ -72,6 +73,26 @@ TEST(stage_3_item_browser_is_tested_for_both_profiles) {
     CHECK(reg.find("overlay.esp")->profile == Profile::SinglePlayer);
     CHECK(reg.find("overlay.crosshair")->profile == Profile::Both);
     CHECK(reg.find("mp.item_catalog")->status == FeatureStatus::Tested);
+}
+
+TEST(sp1_sword_features_are_tested_or_unavailable_with_a_concrete_reason) {
+    FeatureRegistry reg = build_default_registry();
+    for (const char* id : {"sword.combat_stamina", "sword.exhaust_enemies", "sword.max_weapon_skills"}) {
+        const FeatureDescriptor* f = reg.find(id);
+        CHECK(f != nullptr);
+        CHECK(f->status == FeatureStatus::Tested);
+        CHECK(f->profile == Profile::SinglePlayer);
+        CHECK(f->category == Category::Sword);
+    }
+    // Never built in V1 either (its registry lists them Unavailable): no documented game call, so kept
+    // NotImplemented with a concrete, per-id reason - not the generic ported placeholder.
+    for (const char* id : {"sword.auto_block", "sword.auto_combo", "sword.combat_advisor"}) {
+        const FeatureDescriptor* f = reg.find(id);
+        CHECK(f != nullptr);
+        CHECK(f->status == FeatureStatus::NotImplemented);
+        CHECK(f->reason.find("Unavailable") != std::string::npos);
+        CHECK(f->reason.find("KNOWN_ISSUES.md SP-1") != std::string::npos);
+    }
 }
 
 TEST(stage_5_item_grant_is_a_tested_multiplayer_entry) {

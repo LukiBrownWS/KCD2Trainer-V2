@@ -91,3 +91,14 @@ odnosi sukces. Pełna lista prób i ich wyników: `KNOWN_ISSUES.md`.
 | Rodzaje obiektów | `entity_kind` w Lua | rozszerzone: drapieżniki, skrzynie, ciała, zioła, drzwi, zamki |
 | Odczyt | cała lista w jednej odpowiedzi | części, znacznik końca, krótsze porcje po uciętej odpowiedzi |
 | Wyłączenie funkcji | `disable` przywraca wartość raz | przywracanie ponawiane, do 20 prób |
+
+## Walka mieczem (SP-1, 2026-12-26)
+
+Port z V1 `lua/runtime/14_combat.lua` przez kanał skryptowy V2 (bez mostu Lua V1).
+
+| | V1 | V2 |
+|---|---|---|
+| `sword.combat_stamina` | toggle, `SetState('stamina', max)` w walce | `PlayerToggle::CombatStamina`, ta sama logika, `in_combat()` = `IsInCombatDanger()==1`, `ms`=`GetDerivedStat('mst')` |
+| `sword.exhaust_enemies` | toggle, `nearby_npcs(p,6)` + `DealDamage(stamina,0)` | `PlayerToggle::ExhaustEnemies`, `GetEntitiesInSphere(...,6)` + filtr `soul`/`actor`/bez psa/konia/gracza |
+| `sword.max_weapon_skills` | handler, `AdvanceToSkillLevel` 6 umiejętności do `RPG.SkillCap` | `ActionKind::MaxWeaponSkills`, ten sam zestaw i cap |
+| `sword.auto_block`/`auto_combo`/`combat_advisor` | `K::Unavailable` (nigdy nie zbudowane, tylko i18n) | NotImplemented z konkretnym powodem (brak API gry; `KNOWN_ISSUES.md` SP-1) |

@@ -3,6 +3,24 @@
 Zasada tego pliku: zapisujemy nie tylko błąd, ale też co już PRÓBOWALIŚMY i jaki był wynik — żeby nie
 powtarzać eksperymentu bez nowych dowodów. Patrz skill `input-capture-debugging` po pełny kontekst.
 
+## SP-1 (2026-12-26): `sword.auto_block`, `sword.auto_combo`, `sword.combat_advisor` — brak udokumentowanego API gry
+
+Status w rejestrze: **NotImplemented** z konkretnym powodem (nie `kPortedReason`). W macierzy: „nie realizowana (brak API gry)”.
+
+**Dlaczego nie zaimplementowane (nie domysł — ustalony fakt):**
+- W V1 (`../KCD2Trainer-SP/src/trainer/features/registry.cpp:27-29`) te trzy funkcje są `K::Unavailable` — **nigdy nie
+  zbudowane**, mają tylko etykiety i18n (`src/trainer/ui/i18n.cpp:38-40`), zero kodu Lua w `lua/runtime/14_combat.lua`.
+- Gra nie udostępnia udokumentowanego wywołania skryptowego (przez kanał `kt_out`/Lua silnika), które: wymusza blok/parowanie
+  (`auto_block`), łączy ataki w kombinację (`auto_combo`) albo odczytuje następny atak przeciwnika pod nakładkę-podpowiedź
+  (`combat_advisor`). Mechanizmy V2 (`player_features`, `sp_game_actions`) działają wyłącznie przez `soul:*`/`System.*`/globalne
+  tabele — a te nie mają takich funkcji.
+- Implementacja wymagałaby hooka maszyny stanów walki/wejścia/animacji w pamięci gry (AOB/RTTI), czyli **nieudokumentowanego
+  interfejsu** — poza mechanizmem „gra przez własny kanał skryptowy” tego zadania. Nie zgadujemy wywołań, których nie potwierdza
+  ani V1, ani tabele gry, ani dokumentacja (polecenie SP-1).
+
+**Co by to odblokowało (gdyby kiedyś):** warstwa natywna hooka walki (`Category::Combat`), nie most Lua. Dziś brak dowodu, że
+takie API/offsety istnieją i są stabilne w 0.54.0 — dlatego NotImplemented, nie Unavailable „na zawsze”.
+
 ## GŁÓWNY PROBLEM — ROZWIĄZANY, POTWIERDZONY W PRAWDZIWEJ GRZE (2026-12-22): kamera obracała się przy otwartym menu
 
 **REAL-GAME TEST PASSED — Single Player (2026-12-22).** Użytkownik potwierdził bezpośrednio: INSERT

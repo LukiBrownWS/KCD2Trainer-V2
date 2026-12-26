@@ -25,6 +25,8 @@ constexpr ToggleInfo kToggles[] = {
     {"crafting.easy_smithing", "Bezpieczne kucie", "Idealne uderzenia, przedmiot nie pęka, nie stygnie i nie traci jakości"},
     {"crafting.safe_sharpening", "Bezpieczne ostrzenie", "Zły kąt nie psuje ostrza"},
     {"crafting.sharpening_speed", "Szybkość ostrzenia", "Mnożnik postępu ostrzenia", 1, 10, 3, "%.1fx"},
+    {"sword.combat_stamina", "Wytrzymałość w walce", "W walce wytrzymałość jest stale pełna (poza walką bez zmian)"},
+    {"sword.exhaust_enemies", "Wyczerpuj przeciwników", "W walce przeciwnicy w pobliżu tracą wytrzymałość, co łamie ich gardę i ataki"},
 };
 static_assert(sizeof(kToggles) / sizeof(kToggles[0]) == kPlayerToggles);
 
@@ -64,6 +66,7 @@ constexpr Info kInfo[] = {
     {"remove_overeating", "Usuń przejedzenie", 1, 0},
     {"cure_plague", "Wylecz zarazę", 1, 0},
     {"cure_all", "Wylecz wszystko", 1, 0},
+    {"max_weapon_skills", "Umiejętności bojowe na maksimum", 1, 0},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) == kActionKinds);
 

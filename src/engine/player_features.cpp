@@ -6,7 +6,7 @@
 
 namespace kt {
 namespace {
-constexpr double kPeriods[] = {0.1, 0.1, 1.0, 1.0, 1.0, 2.0,  0.05, 0.05, 3.0, 0.05, 0.05,  1.0, 1.0, 1.0, 2.0,  2.0, 2.0, 2.0};
+constexpr double kPeriods[] = {0.1, 0.1, 1.0, 1.0, 1.0, 2.0,  0.05, 0.05, 3.0, 0.05, 0.05,  1.0, 1.0, 1.0, 2.0,  2.0, 2.0, 2.0,  0.1, 0.25};
 static_assert(sizeof(kPeriods) / sizeof(kPeriods[0]) == kPlayerToggles);
 // buff.xml: player_immortality_nonpersistent (is_persistent="false": never written into a save)
 constexpr const char* kGodBuff = "44e1ccc9-9252-48a9-922d-2ae4523c69a3";
@@ -33,6 +33,8 @@ const char* kHelpers =
     // false on the first pass after a pause (switched on, a save loaded): nothing to compare with yet
     "local function fresh(k, gap) local t = F[k .. '_t'] F[k .. '_t'] = now return t ~= nil and now >= t and now - t <= gap end\n"
     "local function text(v) return (string.gsub(string.format('%.4f', v), ',', '.')) end\n"
+    // soul:IsInCombatDanger() returns 1 in combat, 0 otherwise (0 is truthy in Lua, so test the number)
+    "local function in_combat() local ok, v = pcall(s.IsInCombatDanger, s) return ok and tonumber(v) == 1 end\n"
     "local function cvar(n, want)\n"
     "  local v = tonumber(System.GetCVar(n)) assert(v)\n"
     "  if F.cv[n] == nil then F.cv[n] = v end\n"
@@ -145,6 +147,20 @@ std::string on_body(PlayerToggle t, double value) {
         case PlayerToggle::SafeSharpening: return "cvar('wh_pl_SharpeningEffDecMult', 0)\n";
         case PlayerToggle::SharpeningSpeed:
             return "cvar('wh_pl_SharpeningEffIncMult', function(v) return v * " + num(value) + " end)\n";
+        // Sword combat (SP-1, ported from KCD2Trainer-SP lua/runtime/14_combat.lua). Only while in combat,
+        // so stamina-based training outside combat is left alone.
+        case PlayerToggle::CombatStamina:
+            return "if in_combat() and get('stamina') < ms then s:SetState('stamina', ms) assert(get('stamina') >= ms - 1) end\n";
+        case PlayerToggle::ExhaustEnemies:
+            return "if in_combat() then\n"
+                   "  for _, e in pairs(System.GetEntitiesInSphere(p:GetWorldPos(), 6) or {}) do\n"
+                   "    if type(e) == 'table' and e.soul and e.actor and not e.dog and not e.horse and tostring(e.id) ~= tostring(p.id) then\n"
+                   "      local ok, st = pcall(e.soul.GetState, e.soul, 'stamina')\n"
+                   "      st = ok and tonumber(st) or nil\n"
+                   "      if st and st > 0 then e.soul:DealDamage(st, 0, p.id) end\n"
+                   "    end\n"
+                   "  end\n"
+                   "end\n";
         default: return {};
     }
 }

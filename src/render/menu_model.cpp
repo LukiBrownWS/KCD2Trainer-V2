@@ -30,6 +30,8 @@ const std::vector<Page>& pages() {
         return std::vector<Page>{
             {"favourites", "", "Ulubione", "Prawy przycisk myszy na funkcji dodaje ją tutaj", {}, true},
             {"esp", "WIZUALNE", "ESP", "Postacie, zwierzęta, łupy i celownik na ekranie", options({"esp.", "cross.", "loot."}), true},
+            {"sword", "WALKA", "Walka mieczem", "Wytrzymałość w walce i umiejętności bojowe",
+             with(toggles({T::CombatStamina, T::ExhaustEnemies}), {A::MaxWeaponSkills}), true},
             {"damage", "WALKA", "Obrażenia", "Zadawane i otrzymywane",
              toggles({T::IgnoreHits, T::DamageTaken, T::NoFallDamage, T::DamageDealt, T::OneHitKills}), true},
             {"survival", "GRACZ", "Przetrwanie", "Zdrowie, potrzeby, dolegliwości i zioła",

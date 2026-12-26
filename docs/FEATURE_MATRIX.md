@@ -30,12 +30,12 @@ statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (ITEM-1).
 
 | Funkcja | Kategoria | Profil | Rejestr | SP w grze | KCD:MP w grze | Dane / interfejs | Status |
 |---|---|---|---|---|---|---|---|
-| `sword.combat_stamina` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `sword.exhaust_enemies` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `sword.max_weapon_skills` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `sword.auto_block` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `sword.auto_combo` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `sword.combat_advisor` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `sword.combat_stamina` | Sword | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`soul:IsInCombatDanger`/`SetState('stamina')`, port z V1 14_combat.lua) | wymaga testu w grze |
+| `sword.exhaust_enemies` | Sword | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`GetEntitiesInSphere` + `soul:DealDamage(stamina,0)`, port z V1) | wymaga testu w grze |
+| `sword.max_weapon_skills` | Sword | SP | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`soul:AdvanceToSkillLevel` do `RPG.SkillCap`, port z V1) | wymaga testu w grze |
+| `sword.auto_block` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | brak udokumentowanego wywołania gry; w V1 też Unavailable (nigdy nie zbudowane) | nie realizowana (brak API gry, KNOWN_ISSUES.md SP-1) |
+| `sword.auto_combo` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | brak udokumentowanego wywołania gry; w V1 też Unavailable (nigdy nie zbudowane) | nie realizowana (brak API gry, KNOWN_ISSUES.md SP-1) |
+| `sword.combat_advisor` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | brak udokumentowanego wywołania gry; w V1 też Unavailable (nigdy nie zbudowane) | nie realizowana (brak API gry, KNOWN_ISSUES.md SP-1) |
 | `ranged.steady_aim` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `ranged.infinite_ammo` | Ranged | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `overlay.crosshair` | Ranged | SP+MP | Tested | nie potwierdzone | nie potwierdzone (rysowanie własne) | rysowany lokalnie przez overlay (`src/render/overlay.cpp`), bez Lua i pamięci gry | wymaga testu w grze |
@@ -150,9 +150,9 @@ statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (ITEM-1).
 
 ## Zliczenie
 
-- do zbadania: 67
-- wymaga testu w grze: 46
+- do zbadania: 61
+- wymaga testu w grze: 49
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
-- nie realizowana (przewaga nad innymi graczami): 1
+- nie realizowana: 4
 - razem: 117

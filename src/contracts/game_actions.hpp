@@ -16,6 +16,7 @@ enum class PlayerToggle {
     IgnoreHits, DamageTaken, NoFallDamage, DamageDealt, OneHitKills,  // damage
     NeedsRate, SkillXp, ImmuneAilments, AbilitiesUnlocked,            // survival, progress
     EasySmithing, SafeSharpening, SharpeningSpeed,                    // crafting
+    CombatStamina, ExhaustEnemies,                                    // sword combat (SP-1)
     Count
 };
 constexpr int kPlayerToggles = static_cast<int>(PlayerToggle::Count);
@@ -49,6 +50,7 @@ enum class ActionKind {
     Fly,                // a = 1 / 0
     Wash, RepairAll,
     StopBleeding, HealInjuries, CurePoison, SoberUp, CureAlcoholism, RemoveOvereating, CurePlague, CureAll,
+    MaxWeaponSkills,    // every melee-weapon skill raised to the game's skill cap (SP-1)
     Count
 };
 constexpr int kActionKinds = static_cast<int>(ActionKind::Count);

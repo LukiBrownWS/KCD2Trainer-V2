@@ -2,11 +2,12 @@
 local dir = arg[1]
 local fails, n = 0, 0
 local function check(c, w) n = n + 1 if not c then fails = fails + 1 print("  FAIL " .. w) end end
-local cv, st, near, buffs, removed, xp
+local cv, st, near, buffs, removed, xp, combat
 local function guid_map() return setmetatable({}, { __index = function() return 0 end }) end
 local function actor(id, health, over)
   local a = { id = id, h = health, actor = {} }
-  a.soul = { GetState = function() return a.h end, DealDamage = function(_, stamina, dmg) a.h = math.max(0, a.h - dmg) a.dealt = (a.dealt or 0) + dmg end }
+  a.soul = { GetState = function(_, k) if k == 'stamina' then return a.stamina or a.h end return a.h end,
+    DealDamage = function(_, stamina, dmg) a.h = math.max(0, a.h - dmg) a.dealt = (a.dealt or 0) + dmg a.stam = (a.stam or 0) + stamina end }
   for k, v in pairs(over or {}) do a[k] = v end
   return a
 end
@@ -14,15 +15,18 @@ local function world()
   cv = { kt_out = "", wh_rpg_UnlockAll = 0, wh_pl_BlacksmithPerfectStroke = 0, wh_pl_BlacksmithWorkpieceCannotBreak = 0,
     wh_pl_BlacksmithDisableHeatLoss = 0, wh_pl_BlacksmithQualityLossMultiplier = 1, wh_pl_SharpeningEffDecMult = 1.5, wh_pl_SharpeningEffIncMult = 0.4 }
   st = { health = 80, stamina = 50, hunger = 60, exhaust = 70, alcoholism = 50 }
-  near, buffs, removed, KT2F, KT2Q = {}, guid_map(), guid_map(), nil, nil
+  near, buffs, removed, KT2F, KT2Q, combat = {}, guid_map(), guid_map(), nil, nil, false
   xp = { weapon_sword = { 5, 0.10 }, strength = { 7, 0.50 } }
+  RPG = { SkillCap = 30 }
   local function level(_, k) return xp[k] and xp[k][1] end
   local function progress(_, k) return xp[k] and xp[k][2] end
   local function add(_, k, v) xp[k][2] = xp[k][2] + v / 200 if xp[k][2] >= 1 then xp[k] = { xp[k][1] + 1, xp[k][2] - 1 } end end
   local soul = { GetState = function(_, k) return st[k] end, SetState = function(_, k, v) st[k] = v end, HealBleeding = function() end,
     GetDerivedStat = function() return 150 end,
     AddBuff = function(_, g) buffs[g] = buffs[g] + 1 end, RemoveAllBuffsByGuid = function(_, g) buffs[g] = 0 removed[g] = removed[g] + 1 end,
-    GetSkillLevel = level, GetStatLevel = level, GetSkillProgress = progress, GetStatProgress = progress, AddSkillXP = add, AddStatXP = add }
+    GetSkillLevel = level, GetStatLevel = level, GetSkillProgress = progress, GetStatProgress = progress, AddSkillXP = add, AddStatXP = add,
+    AdvanceToSkillLevel = function(_, k, v) xp[k] = { v, 0 } end, AdvanceToStatLevel = function(_, k, v) xp[k] = { v, 0 } end,
+    IsInCombatDanger = function() return combat and 1 or 0 end }
   player = { id = "me", soul = soul, player = {}, GetWorldPos = function() return { x = 0, y = 0, z = 0 } end,
     actor = { GetMaxHealth = function() return 100 end, WashDirtAndBlood = function() end, WashItems = function() end } }
   System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v elseif cv[k] then cv[k] = tonumber(v) end end,
@@ -112,4 +116,23 @@ refuse = false check(run("repair_all"):sub(1, 5) == "done;", "repair: " .. cv.kt
 local h = {} for _, i in pairs(items) do h[#h + 1] = i.class:sub(1, 1):lower() .. string.format("%.2f", i.health) end table.sort(h)
 check(table.concat(h, " ") == "a0.60 a0.60 b1.00 c0.10", "after the repair: " .. table.concat(h, " "))
 check(run("repair_all"):find("nic nie wymaga", 1, true), "second repair: " .. cv.kt_out)
+
+world() -- SP-1 sword: stamina is topped to the derived max only while in combat
+st.stamina = 50 combat = false run("sword.combat_stamina") check(st.stamina == 50, "stamina untouched out of combat: " .. st.stamina)
+combat = true check(run("sword.combat_stamina") == ok, "combat stamina reply: " .. cv.kt_out)
+check(st.stamina == 150, "stamina topped to the derived max in combat: " .. st.stamina)
+
+world() -- SP-1 sword: nearby enemies lose stamina only in combat; dogs, horses and the player are spared
+near = { actor("foe1", 100), actor("foe2", 80), actor("dog", 100, { dog = {} }), actor("me", 100), { id = "rock" }, actor("horse", 90, { horse = {} }) }
+combat = false run("sword.exhaust_enemies") check((near[1].stam or 0) == 0, "no drain out of combat")
+combat = true check(run("sword.exhaust_enemies") == ok, "exhaust reply: " .. cv.kt_out)
+check(near[1].stam == 100 and near[2].stam == 80, "enemy stamina drained: " .. tostring(near[1].stam) .. "/" .. tostring(near[2].stam))
+check((near[3].stam or 0) == 0 and (near[4].stam or 0) == 0 and (near[6].stam or 0) == 0, "dog, player and horse spared")
+
+world() -- SP-1 sword: every melee-weapon skill below the cap raised to it; a skill already at the cap stays
+xp = { fencing = { 2, 0 }, weapon_sword = { 5, 0 }, heavy_weapons = { 1, 0 }, weapon_large = { 0, 0 }, weapon_unarmed = { 3, 0 }, defense = { 30, 0 } }
+check(run("max_weapon_skills"):sub(1, 5) == "done;", "max weapon skills: " .. cv.kt_out)
+check(xp.fencing[1] == 30 and xp.weapon_sword[1] == 30 and xp.weapon_large[1] == 30 and xp.defense[1] == 30, "raised to cap")
+xp = {} check(run("max_weapon_skills"):sub(1, 5) == "fail;", "no combat skills known is a failure: " .. cv.kt_out)
+
 print(string.format("%d checks, %d failures", n, fails)) os.exit(fails == 0 and 0 or 1)

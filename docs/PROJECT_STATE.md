@@ -55,6 +55,17 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   `live_companion.sh` build-ralph we wszystkich trybach (address/code/shipped) na serwerze 0.54.0 z graczem wirtualnym. Build
   `build-ralph`: DLL/ItemGiver/testy przelinkowane; EXE loadera nie (PID 19408 go trzyma, źródła loadera bez zmian); smoke DLL
   `--no-smoke`. Codex niedostępny (limit do 2027-01-14) — tylko własny przegląd diffu. W grze z klientem 0.54.0: nie sprawdzone.
+  **Zadanie 30 kolejki (2026-12-26, SP-1: Sword): natywna implementacja funkcji walki mieczem.** `sword.combat_stamina` i
+  `sword.exhaust_enemies` jako nowe `PlayerToggle` (Lua gry: `IsInCombatDanger`, `SetState('stamina')`, `GetEntitiesInSphere` +
+  `DealDamage(stamina,0)`), `sword.max_weapon_skills` jako `ActionKind` (`AdvanceToSkillLevel` do `RPG.SkillCap`) — port z V1
+  `14_combat.lua` przez istniejący kanał skryptowy, status `Tested` („wymaga testu w grze”), SP-only (w KCD:MP wyłączone, D7).
+  Nowa strona menu „Walka mieczem”; przełączniki/akcja z menu, klawiszy, szybkiego paska, zapisu konfiguracji i ulubionych.
+  `sword.auto_block`/`auto_combo`/`combat_advisor` zostają **NotImplemented z konkretnym powodem** (w V1 też Unavailable, brak
+  udokumentowanego API gry — `KNOWN_ISSUES.md` SP-1). Rejestr: Tested 49→52. 537 testów natywnych (530 PASS, 0 FAIL, 7 SKIP
+  live), Lua 0 błędów (sp_features 60), `check_distribution: OK`. Build `build-ralph`: binarka testów i ItemGiver przelinkowane;
+  **DLL i EXE loadera NIE przelinkowane** — działająca gra (PID 24312) i loader (PID 19408) trzymają pliki build-ralph (link:
+  Permission denied, nie zabijano cudzych procesów); zmieniony kod jest w binarce testów (te same biblioteki) i przechodzi testy.
+  Smoke DLL `--no-smoke`. Codex niedostępny — tylko własny przegląd diffu. W grze z klientem 0.54.0: nie sprawdzone.
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

@@ -318,7 +318,11 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
         else if (id == "survival") draw_survival(s, c);
         else if (begin_columns("columns")) {
             next_column();
-            if (id == "damage") {
+            if (id == "sword") {
+                card(c, "Walka", {"sword.combat_stamina", "sword.exhaust_enemies"});
+                next_column();
+                card(c, "Umiejętności", {"sword.max_weapon_skills"});
+            } else if (id == "damage") {
                 card(c, "Otrzymywane", {"damage.ignore_hits", "damage.taken", "player.no_fall_damage"});
                 next_column();
                 card(c, "Zadawane", {"damage.multiplier", "damage.one_hit_kill"});

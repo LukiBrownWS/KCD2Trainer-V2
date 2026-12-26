@@ -236,6 +236,27 @@ std::string body(const GameAction& a) {
             all.insert(all.end(), kAlcoholismBuffs.begin(), kAlcoholismBuffs.end());
             return cure(all, "for part = 1, 6 do pcall(s.HealBleeding, s, 1, part) end\ns:SetState('alcoholism', 0)\n");
         }
+        // Sword combat (SP-1, ported from KCD2Trainer-SP lua/runtime/14_combat.lua): every melee-weapon
+        // skill raised to the game's own skill cap (RPG.SkillCap, 30 if the game does not expose it).
+        case ActionKind::MaxWeaponSkills:
+            return "local cap = 30\n"
+                   "pcall(function() local c = tonumber(RPG and RPG.SkillCap) if c and c > 0 then cap = c end end)\n"
+                   "local names = { 'fencing', 'weapon_sword', 'heavy_weapons', 'weapon_large', 'weapon_unarmed', 'defense' }\n"
+                   "local raised, failed, known = 0, 0, 0\n"
+                   "for _, n in ipairs(names) do\n"
+                   "  local ok, before = pcall(s.GetSkillLevel, s, n)\n"
+                   "  before = ok and tonumber(before) or nil\n"
+                   "  if before then\n"
+                   "    known = known + 1\n"
+                   "    if before < cap then\n"
+                   "      pcall(s.AdvanceToSkillLevel, s, n, cap)\n"
+                   "      if (tonumber(s:GetSkillLevel(n)) or 0) >= cap then raised = raised + 1 else failed = failed + 1 end\n"
+                   "    end\n"
+                   "  end\n"
+                   "end\n"
+                   "if known == 0 then fail('gra nie zna umiejętności bojowych')\n"
+                   "elseif failed > 0 then fail('podniesiono: ' .. raised .. ', bez zmiany: ' .. failed)\n"
+                   "else done('umiejętności bojowe na ' .. cap .. ' (podniesiono ' .. raised .. ')') end\n";
         case ActionKind::Fly:
         case ActionKind::Count: break;
     }

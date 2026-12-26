@@ -1,4 +1,41 @@
 
+## 2026-12-26 — SP-1: Sword (gałąź `ralph/kcd2trainer-v2-054`)
+
+Natywna implementacja V2 funkcji walki mieczem, port mechanizmu z V1 (`../KCD2Trainer-SP/lua/runtime/14_combat.lua`),
+bez kopiowania mostu Lua — przez istniejący kanał skryptowy V2 (wzorzec `player_features.*`, `sp_game_actions.*`).
+
+- **`sword.combat_stamina`** (toggle): nowy `PlayerToggle::CombatStamina`. W `player_features.cpp` helper `in_combat()`
+  (`soul:IsInCombatDanger() == 1`) i treść: w walce wytrzymałość uzupełniana do `ms` (`GetDerivedStat('mst')`); poza walką
+  bez zmian. Okres 0.1 s.
+- **`sword.exhaust_enemies`** (toggle): nowy `PlayerToggle::ExhaustEnemies`. W walce przeciwnicy w promieniu 6 m
+  (`System.GetEntitiesInSphere`, filtr `soul`/`actor`, bez psów, koni i samego gracza) tracą całą wytrzymałość przez
+  `soul:DealDamage(stamina, 0, p.id)`. Okres 0.25 s.
+- **`sword.max_weapon_skills`** (akcja jednorazowa): nowy `ActionKind::MaxWeaponSkills` w `sp_game_actions.cpp`. Umiejętności
+  `fencing, weapon_sword, heavy_weapons, weapon_large, weapon_unarmed, defense` podniesione do `RPG.SkillCap` (30 gdy gra go
+  nie podaje) przez `soul:AdvanceToSkillLevel`; brak znanych umiejętności = `fail`.
+- **`sword.auto_block`, `sword.auto_combo`, `sword.combat_advisor`**: **NotImplemented z konkretnym powodem.** W V1 też
+  `K::Unavailable` (nigdy nie zbudowane, tylko etykiety i18n). Gra nie udostępnia udokumentowanego wywołania skryptowego do
+  wymuszenia bloku/parowania, łańcucha kombinacji ani odczytu następnego ataku przeciwnika — wymagałyby hooka maszyny stanów
+  walki/wejścia, nie udokumentowanego interfejsu. Powód per-id w rejestrze i `KNOWN_ISSUES.md` (SP-1).
+- **Podłączenie:** nowa strona menu „Walka mieczem” (grupa WALKA, `menu_model.cpp` + `main_window.cpp`), `find_action` w
+  `hotkeys.cpp` (akcja bez wartości) — przełączniki i akcja działają z menu, klawiszami, szybkim paskiem, zapisem konfiguracji
+  (`apply_game_toggles` mirroruje stan do profilu) i ulubionymi automatycznie. W KCD:MP wyłączone (D7, mechanizm `player_features`).
+- **Wyłączenie/wczytanie/brak postaci/brak celu:** wyłączenie przełącznika nie zostawia trwałego stanu (brak `restore_body`);
+  błąd skryptu wyłącza przełącznik z powodem przy nim i w logu (istniejący mechanizm `kPlayerFeatureMaxErrors`); brak postaci →
+  `no_player`; akcja bez znanych umiejętności → `fail`.
+- **Testy:** natywne — `test_feature_registry` (Tested 49→52, nowy test SP-1); Lua na wygenerowanych skryptach —
+  `test_sp_features.lua` (+przypadki: combat_stamina w/poza walką, exhaust_enemies z pominięciem psa/konia/gracza,
+  max_weapon_skills do capu i przypadek braku umiejętności; mock rozszerzony o `IsInCombatDanger`, `AdvanceToSkillLevel`, `RPG`).
+- **Wyniki:** `check_layers`/`check_targets`/`check_distribution: OK`. Natywne: 537 testów, 530 PASS, 0 FAIL, 7 SKIP (live).
+  Lua: wszystkie suity 0 błędów (sp_features 60, player_features 9, kt_vitals 124, kt_grant 123, companion_integration 186,
+  sdk_contract 27 sygnatur = 211, sp_grant 14, esp 57). Build w `build-ralph`: binarka testów i ItemGiver przelinkowane; **DLL
+  loadera NIE przelinkowany** — działająca gra (KingdomCome PID 24312) i loader (PID 19408) trzymają `build-ralph/KCD2Trainer-V2.dll`
+  i `.exe` (link: `Permission denied`); nie zabijano cudzych procesów. Cały zmieniony kod jest też w binarce testów (te same
+  biblioteki `kt_v2_render`/`kt_app`/…) i kompiluje się oraz przechodzi testy — zawiódł tylko zapis pliku DLL. Smoke DLL: `--no-smoke`
+  (działała gra). Codex niedostępny (limit do 2027-01-14) — tylko własny przegląd diffu. W grze z klientem 0.54.0: nie sprawdzone.
+- **Uwaga:** `tests/native/test.hpp` i `tests/native/test_harness.cpp` miały w drzewie roboczym niezależne, nie moje zmiany
+  (utwardzenie harnessu: test rzucający wyjątek = FAIL, nie abort). Nie commitowane w tej zmianie SP-1, nie zrewertowane.
+
 ## 2026-12-25 — Audyt: C-02, C-03, A-02, A-03, A-04, A-05, C-01 (gałąź `work/audit-followup`)
 
 - **C-02:** wynik testów natywnych rozdzielony na PASS/FAIL/SKIP, `--require`, kody wyjścia (D19). Dawne „473 przeszły” to
