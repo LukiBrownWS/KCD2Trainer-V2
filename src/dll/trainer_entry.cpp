@@ -17,6 +17,7 @@
 #include "engine/sp_data_source.hpp"
 #include "data/mp_data_source.hpp"
 #include "data/link_code.hpp"
+#include "data/link_store.hpp"
 #include "data/mp_item_grant.hpp"
 #include "data/mp_poller.hpp"
 #include "data/mp_session.hpp"
@@ -318,7 +319,11 @@ void start_mp_services(const SessionInfo& session) {
               (config.companion_port ? std::to_string(config.companion_port) : std::string("not set")) +
               "; the client's script system is NOT used in KCD:MP sessions (its Lua guard limits every "
               "client script and the server owns health/stamina)");
-    std::string code = random_link_code();
+    // ITEM-1: reuse the code remembered for this server (…\KCD2Trainer-V2\links) so a trainer restart
+    // within the companion's link TTL keeps the same link - a fresh code would be refused linked_elsewhere
+    // while the old one is still active. A missing or corrupt file yields a new code. The code is never logged.
+    std::string code = remembered_link_code(session.endpoint ? session.endpoint->host : std::string(),
+                                            session.endpoint ? session.endpoint->port : std::uint16_t{0});
     if (code.empty()) log::warn("mp: BCryptGenRandom failed - no link code, the companion cannot be linked");
     g_http = new net::WinHttpClient();
     g_mp_poller = new MultiplayerPoller(*g_http, session, config, code, [](const std::string& line) { log::info(line); });

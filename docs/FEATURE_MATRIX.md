@@ -22,6 +22,12 @@ błędną nazwę hosta, zerwane połączenie, odpowiedź innej usługi, companio
 z adresu serwera `-KcdMp_connect`) oraz port. To zmiana diagnostyki i odporności (rzadsze odpytywanie milczącego companiona,
 samoczynne połączenie po jego restarcie), nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (COMP-1).
 
+**Trwały kod powiązania (ITEM-1, 2026-12-26):** trener i Item Giver zapamiętują kod `X-KT-Link` per serwer w
+`%LOCALAPPDATA%\KCD2Trainer-V2\links` (`src/data/link_store.*`) i używają go ponownie po restarcie przed TTL companiona, więc
+`mp.item_grant` nie dostaje już `linked_elsewhere` po ponownym uruchomieniu (dopełnienie A-01). Kod nigdy w logu; uszkodzony plik
+= nowy kod; companion bez zmian (nie przełącza aktywnego powiązania na obcy kod). To zmiana trwałości/odporności, nie rejestru:
+statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (ITEM-1).
+
 | Funkcja | Kategoria | Profil | Rejestr | SP w grze | KCD:MP w grze | Dane / interfejs | Status |
 |---|---|---|---|---|---|---|---|
 | `sword.combat_stamina` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |

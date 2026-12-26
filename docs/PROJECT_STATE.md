@@ -45,6 +45,16 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   przelinkowany** (działający trener użytkownika, PID 19408, trzyma `build-ralph/KCD2Trainer-V2.exe`; nie zabijano go, źródła
   loadera COMP-1 nie zmienia) — DLL, ItemGiver i binarka testów przebudowane z kodem COMP-1; smoke DLL i `live_companion.sh`
   pominięte (działały gra i launcher; live wymaga własnego serwera 0.54.0). W grze z klientem 0.54.0: nie sprawdzone.
+  **Zadanie 29 kolejki (2026-12-26, ITEM-1): trwały kod powiązania przy restarcie przed TTL.** Nowy moduł `src/data/link_store.*`
+  (warstwa E) zapamiętuje kod `X-KT-Link` per serwer w `%LOCALAPPDATA%\KCD2Trainer-V2\links\<hash FNV>.code` i używa go ponownie
+  w trenerze (`trainer_entry.cpp`, klucz = `session.endpoint` serwera gry) i Item Giverze (`item_giver_main.cpp`, klucz =
+  `--server`), więc restart przed TTL companiona nie dostaje już `linked_elsewhere` (dopełnienie A-01, które naprawiło tylko kod
+  *wygasły*). Uszkodzony plik albo plik innego serwera = nowy kod; kod nigdy w logu. Companion bez zmian (nadal nie przełącza
+  aktywnego powiązania na obcy kod). 535 testów natywnych (528 PASS, 0 FAIL, 7 SKIP live), testy Lua 0 błędów (nowy przypadek
+  akceptacji: 2. start z tym samym kodem przed TTL → 200, obcy kod → 403), `check_layers`/`check_targets`/`check_distribution: OK`,
+  `live_companion.sh` build-ralph we wszystkich trybach (address/code/shipped) na serwerze 0.54.0 z graczem wirtualnym. Build
+  `build-ralph`: DLL/ItemGiver/testy przelinkowane; EXE loadera nie (PID 19408 go trzyma, źródła loadera bez zmian); smoke DLL
+  `--no-smoke`. Codex niedostępny (limit do 2027-01-14) — tylko własny przegląd diffu. W grze z klientem 0.54.0: nie sprawdzone.
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

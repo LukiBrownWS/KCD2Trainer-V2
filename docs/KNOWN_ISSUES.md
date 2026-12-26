@@ -553,3 +553,18 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **Niepotwierdzone w grze:** powyższe kody zmierzono na pętli zwrotnej (gniazda) i na WinHTTP, nie w realnej sesji z każdym
   z błędów. Sesja 2026-12-25 potwierdziła tylko 12002 na zdalnym serwerze. Odpowiedź 200 companiona z wartościami prawdziwego
   gracza nadal niepotwierdzona (potrzebny własny serwer 0.54.0 + klient).
+
+## Trwały kod powiązania — rzadki wyścig jednoczesnych zimnych startów (2026-12-26, ITEM-1)
+
+- **Świadomy kompromis, nie błąd dla scenariusza docelowego.** `src/data/link_store.*` zapamiętuje kod `X-KT-Link` per serwer
+  w `%LOCALAPPDATA%\KCD2Trainer-V2\links`, żeby restart Item Givera/trenera **przed** TTL companiona użył tego samego kodu
+  (companion wtedy odpowiada 200, a nie `linked_elsewhere`). Scenariusz docelowy jest sekwencyjny: narzędzie startuje, czyta
+  istniejący plik, używa zapisanego kodu.
+- **Skrajność:** jeśli **dwa** procesy (np. trener i Item Giver) startują na zimno **jednocześnie** przy pustym magazynie dla
+  danego serwera, każdy wylosuje inny kod i zapisze go atomowo (`write_file_atomic` → `MoveFileEx`). Który wygra zapis, ten
+  będzie zgodny z dyskiem; drugi proces trzyma w pamięci własny, inny kod na swoją sesję i może dostać `linked_elsewhere`, dopóki
+  go nie zrestartuje (wtedy odczyta już zapisany kod). Companion zachowuje się poprawnie (nie przełącza aktywnego powiązania na
+  obcy kod — zasada ITEM-1). Nie dotyczy typowego użycia (restart = start sekwencyjny, drugi proces czyta plik pierwszego).
+- **Niezależny przegląd Codex:** niedostępny (limit użycia do 2027-01-14, D17) — zmiana przejrzana tylko własnym przeglądem
+  diffu (poprawność parsowania/zapisu, bezpieczna nazwa pliku z hasha FNV bez path traversal, zgodność klucza serwera
+  trener↔Item Giver, brak kodu w logu, granice warstw A–E). Oznaczona jako nieprzejrzana przez Codex.

@@ -9,6 +9,7 @@ std::wstring app_dir();       // ...\KCD2Trainer-V2
 std::wstring logs_dir();      // ...\KCD2Trainer-V2\logs
 std::wstring profiles_dir();  // ...\KCD2Trainer-V2\profiles
 std::wstring cache_dir();     // ...\KCD2Trainer-V2\cache
+std::wstring links_dir();     // ...\KCD2Trainer-V2\links (remembered per-server companion link codes)
 std::wstring settings_file(); // ...\KCD2Trainer-V2\settings.json
 void ensure_dirs();
 

@@ -1027,3 +1027,39 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
 - **Nie sprawdzone:** test w prawdziwej grze z klientem 0.54.0 (odpowiedź 200 companiona z wartościami gracza nadal
   niepotwierdzona); kody poza 12002 zmierzone na pętli zwrotnej/WinHTTP, nie w realnej sesji z każdym błędem. Niezależny przegląd
   Codex: niedostępny (limit do 2027-01-14, D17); zmiana przejrzana tylko własnym przeglądem diffu.
+
+## 2026-12-26 — Zadanie 29 kolejki: ITEM-1, trwały kod powiązania (restart Item Givera/trenera przed TTL)
+
+- **Problem:** A-01 (f1ab4a2) naprawił tylko *wygasłe* powiązanie. Restart Item Givera lub trenera **przed** upływem TTL
+  companiona generował nowy kod `X-KT-Link` za każdym razem, więc companion — mając wciąż aktywne powiązanie gracza ze starym
+  kodem — odrzucał nowy kod jako `linked_elsewhere` (403). Rozwiązanie po stronie klienta: zapamiętywać kod lokalnie i używać go
+  ponownie, zamiast zmieniać logikę companiona (ta celowo nie przełącza aktywnego powiązania na obcy kod — zachowana).
+- **Nowy moduł `src/data/link_store.*` (warstwa E, kt_mp):** zapamiętuje kod per serwer w
+  `%LOCALAPPDATA%\KCD2Trainer-V2\links\<hash>.code`. Nazwa pliku = FNV-1a 64-bit klucza serwera jako 16 znaków hex + `.code`
+  (bezpieczna dla dowolnego hosta: IPv6, nazwy; brak path traversal). Zawartość: linia nagłówka `KT-LINK v1`, klucz serwera
+  (`host:port`, małe litery), kod. `parse_link_record` zwraca kod tylko gdy nagłówek i klucz serwera się zgadzają, a kod jest
+  prawidłowy (`is_valid_link_code`) — **uszkodzony plik albo plik innego serwera (kolizja hasha) = nowy kod**. Kod nigdy nie trafia
+  do logu. `remembered_link_code(host, port)` czyta/tworzy plik (pusty host → kod jednorazowy, niezapisany); `remember_link_code`
+  zapisuje jawny kod (opcja `--link-code` Item Givera), by późniejszy restart bez niej go użył.
+- **Integracja:** `src/dll/trainer_entry.cpp` (`start_mp_services`) — kod z `remembered_link_code(session.endpoint host:port)`
+  zamiast `random_link_code()`; `src/tools/item_giver_main.cpp` — pusty `--link-code` → `remembered_link_code(--server host:port)`,
+  jawny kod → zapamiętany. Klucz serwera to adres **serwera gry** w obu narzędziach, więc trener i Item Giver na tym samym
+  komputerze dla tego samego serwera dzielą jeden kod. `src/core/paths.*` — nowy `links_dir()` (dodany do `ensure_dirs`).
+- **Testy (TDD, RED→GREEN):** nowy `tests/native/test_link_store.cpp` (klucz, bezpieczna/stabilna nazwa pliku, round-trip,
+  odrzucenie pliku innego serwera, uszkodzenie = brak kodu, trwałość i ponowne użycie, osobno per serwer, uszkodzony plik → nowy
+  kod i ponowny zapis, jawny kod); nowy przypadek Lua w `tests/lua/test_kt_vitals.lua` — kryterium akceptacji: **drugi start z tym
+  samym kodem przed TTL → 200, obcy kod → 403, ta sama prośba nie nadaje dwa razy** (ta ostatnia własność ma już pokrycie w
+  `mp_item_grant` idempotentnym `request_id`).
+- **Wyniki:** testy natywne 535: **528 PASS, 0 FAIL, 7 SKIP** (live, wymagają `KT_LIVE_*`); testy Lua 0 błędów
+  (`test_kt_vitals` 124, `test_kt_grant` 123, `test_kt_freeroam` 22, `test_companion_integration` 186, `test_sdk_contract` 211 +
+  27 sygnatur 0.54.0, SP 130); `check_layers`/`check_targets`/`check_distribution`: **OK**.
+  `live_companion.sh` build-ralph na prawdziwym `KcdMp.Server 0.54.0` z graczem wirtualnym we **wszystkich trybach**: `address`
+  (0 → 3, KtTester, powiązanie po adresie, nie admin), `code` (4 testy live PASS), `shipped` (GUID x5 0→5, nieznany GUID
+  `unknown_item`, kategoria `category_denied`, ilość 101 `bad_amount`, kolejne +1 5→6). Mój testowy serwer ubity (brak stray).
+- **Build:** `build-ralph`. Przelinkowano DLL, ItemGiver i binarkę testów. **EXE loadera nie przelinkowany** (ta sama sytuacja co
+  COMP-1): `build-ralph/KCD2Trainer-V2.exe` trzyma działający trener użytkownika (PID 19408) — „Permission denied”; procesu nie
+  zabijano, a źródła loadera ITEM-1 nie zmienia (zmiana tylko `kt_core`/`kt_mp`, do których loader linkuje). Smoke DLL pominięty
+  `--no-smoke` (działały `KCD2Trainer-V2.exe` i `KcdMp_launcher.exe`; nic nie wstrzykiwano, nic nie zamykano).
+- **Nie sprawdzone:** test w prawdziwej grze z klientem 0.54.0 (gracz wirtualny to regresja, nie dowód w grze). Rzadka wyścigowa
+  skrajność (dwa jednoczesne zimne starty przy pustym magazynie — każdy losuje inny kod) opisana w `KNOWN_ISSUES.md`. Niezależny
+  przegląd Codex: niedostępny (limit do 2027-01-14, D17); zmiana przejrzana tylko własnym przeglądem diffu.

@@ -348,6 +348,21 @@ do -- first trainer wins: a second code from the same address cannot take the pl
   check(kv.handle(req(CODE), "10.0.0.5", 2) == 200, "the first link is untouched")
 end
 
+-- ITEM-1: the Item Giver (or trainer) restarts BEFORE the TTL and now reuses the SAME code it saved in
+-- %LOCALAPPDATA% (link_store). The companion still holds that code's active link, so the second run is
+-- served (200), while any foreign code is refused (403). This is the acceptance criterion for ITEM-1.
+do
+  local api = auto_mock()
+  api.players[4] = { name = "Henry", uid = "u-h", ip = "10.0.0.5", in_world = true, health = 50, stamina = 20 }
+  local kv = M.new(api, { link_ttl_minutes = 12 * 60 })
+  check(kv.handle(req(CODE), "10.0.0.5", 0) == 200, "ITEM-1: first run links with the saved code")
+  local status, body = kv.handle(req(CODE), "10.0.0.5", 60000)  -- a restart reusing the same code, within TTL
+  check(status == 200 and body:find('"health":50', 1, true), "ITEM-1: the reused code is served again (200) before the TTL")
+  status, body = kv.handle(req(CODE2), "10.0.0.5", 60001)
+  check(status == 403 and body:find("linked_elsewhere", 1, true), "ITEM-1: a foreign code is still refused (403)")
+  check(kv.handle(req(CODE), "10.0.0.5", 60002) == 200, "ITEM-1: the reused link is untouched by the foreign code")
+end
+
 -- A-01: the Item Giver restarted (new code) after the first link's time ran out. The old link is no
 -- longer active, so it must not block the new code as linked_elsewhere; while active it still wins.
 do

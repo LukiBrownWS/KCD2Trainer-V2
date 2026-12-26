@@ -23,6 +23,7 @@
 #include <windows.h>
 
 #include "data/link_code.hpp"
+#include "data/link_store.hpp"
 #include "data/mp_item_grant.hpp"
 #include "data/mp_poller.hpp"
 #include "data/mp_session.hpp"
@@ -260,9 +261,12 @@ int main(int argc, char** argv) {
     Args args;
     if (!parse_args(argc, argv, args)) return 1;
 
-    // Generate link code if not provided
+    // Link code: reuse the one remembered for this server (…\KCD2Trainer-V2\links) so a second run of
+    // the Item Giver within the companion's link TTL keeps the same link instead of being refused
+    // linked_elsewhere (ITEM-1). A missing or corrupt file yields a fresh code. An explicit --link-code
+    // wins and is then remembered too, so a later run without it reuses it. The code is never logged.
     if (args.link_code.empty()) {
-        args.link_code = kt::random_link_code();
+        args.link_code = kt::remembered_link_code(args.server_host, args.server_port);
         if (args.link_code.empty()) {
             std::fputs("Błąd: nie udało się wygenerować kodu połączenia\n", stderr);
             return 1;
@@ -270,6 +274,8 @@ int main(int argc, char** argv) {
     } else if (!kt::is_valid_link_code(args.link_code)) {
         std::fprintf(stderr, "Błąd: nieprawidłowy kod połączenia: %s\n", args.link_code.c_str());
         return 1;
+    } else {
+        kt::remember_link_code(args.server_host, args.server_port, args.link_code);
     }
 
     // Load items from game files

@@ -25,10 +25,12 @@ std::wstring app_dir() {
 std::wstring logs_dir() { return app_dir() + L"\\logs"; }
 std::wstring profiles_dir() { return app_dir() + L"\\profiles"; }
 std::wstring cache_dir() { return app_dir() + L"\\cache"; }
+std::wstring links_dir() { return app_dir() + L"\\links"; }
 std::wstring settings_file() { return app_dir() + L"\\settings.json"; }
 
 void ensure_dirs() {
-    for (const auto& d : {app_dir(), logs_dir(), profiles_dir(), cache_dir()}) CreateDirectoryW(d.c_str(), nullptr);
+    for (const auto& d : {app_dir(), logs_dir(), profiles_dir(), cache_dir(), links_dir()})
+        CreateDirectoryW(d.c_str(), nullptr);
 }
 
 std::wstring module_dir(void* module) {
