@@ -100,9 +100,9 @@ TEST(remembered_link_code_makes_a_fresh_code_when_the_file_is_corrupt) {
     const std::string first = kt::remembered_link_code("example.com", 7777);
     CHECK(is_valid_link_code(first));
     // Corrupt the stored file.
-    const std::wstring path = kt::paths::app_dir() + L"\\links\\" +
-                              std::wstring(link_store_filename("example.com:7777").begin(),
-                                           link_store_filename("example.com:7777").end());
+    // One string, so begin() and end() belong to the same object (two temporaries made a random-length range).
+    const std::string name = link_store_filename("example.com:7777");
+    const std::wstring path = kt::paths::app_dir() + L"\\links\\" + std::wstring(name.begin(), name.end());
     CHECK(kt::paths::write_file_atomic(path, "corrupt not a record"));
     const std::string after = kt::remembered_link_code("example.com", 7777);
     CHECK(is_valid_link_code(after));                 // a usable code despite the corruption

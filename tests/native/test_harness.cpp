@@ -1,4 +1,5 @@
 // The harness itself: a test that checked nothing must never be reported, counted or exit as passed.
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -6,6 +7,7 @@
 
 namespace {
 void passes() { CHECK(true); }
+void throws_length_error() { throw std::length_error("basic_string::_M_create"); }
 void fails_twice() {
     CHECK(1 == 2);
     CHECK_EQ(1, 2);
@@ -55,6 +57,16 @@ TEST(harness_required_test_must_run_and_pass) {
     CHECK_EQ(skipped.skip, 0);
     CHECK_EQ(skipped.exit_code(), 1);
     CHECK_EQ(run({{"a", &passes}}, {"renamed_or_missing"}).exit_code(), 1);
+}
+
+TEST(harness_a_test_that_throws_is_a_failure_and_the_suite_goes_on) {
+    // A test whose body throws must be reported as a failure that names the test, not abort the whole
+    // binary and hide every test after it. The passing test that follows still runs.
+    const auto r = run({{"a", &passes}, {"t", &throws_length_error}, {"b", &passes}});
+    CHECK_EQ(r.pass, 2);
+    CHECK_EQ(r.fail, 1);
+    CHECK_EQ(r.skip, 0);
+    CHECK_EQ(r.exit_code(), 1);
 }
 
 TEST(harness_nested_run_does_not_leak_into_the_outer_test) {

@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -64,12 +65,23 @@ inline Report run_cases(const std::vector<Case>& cases, const std::vector<std::s
     for (const auto& c : cases) {
         state() = State{};
         state().out = out;
-        c.fn();
+        std::string threw;
+        try {
+            c.fn();
+        } catch (const std::exception& e) {
+            threw = e.what();
+        } catch (...) {
+            threw = "unknown exception";
+        }
         const bool is_required = std::find(required.begin(), required.end(), c.name) != required.end();
         missing.erase(std::remove(missing.begin(), missing.end(), std::string(c.name)), missing.end());
         const char* tag = "[PASS]";
         std::string note;
-        if (state().failures > 0) {
+        if (!threw.empty()) {  // a test that throws out of its body never counts as passed
+            tag = "[FAIL]";
+            note = " - threw: " + threw;
+            ++r.fail;
+        } else if (state().failures > 0) {
             tag = "[FAIL]";
             ++r.fail;
         } else if (state().skipped) {
@@ -86,7 +98,10 @@ inline Report run_cases(const std::vector<Case>& cases, const std::vector<std::s
         } else {
             ++r.pass;
         }
-        if (out) std::fprintf(out, "%s %s%s\n", tag, c.name, note.c_str());
+        if (out) {
+            std::fprintf(out, "%s %s%s\n", tag, c.name, note.c_str());
+            std::fflush(out);  // so a later crash cannot leave this line buffered and mislead where it was
+        }
     }
     for (const auto& name : missing) {
         ++r.fail;
