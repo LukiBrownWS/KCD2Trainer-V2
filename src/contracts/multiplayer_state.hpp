@@ -65,11 +65,15 @@ struct MultiplayerState {
 
     ProbeState vitals_state = ProbeState::Pending;
     std::string vitals_reason;  // why, whenever vitals_state != Ok
+    // The code of the cause (contracts/companion_diagnosis: timeout, refused, bad_host, ...) when the companion
+    // gave no usable answer; empty when it answered (even with a refusal) or was never asked.
+    std::string vitals_cause;
     VitalsReply vitals;         // values meaningful only when vitals_state == Ok
     std::string link_code;  // sent as X-KT-Link so the companion recognises this trainer; never shown
 
     ProbeState inventory_state = ProbeState::Pending;
     std::string inventory_reason;                   // why, whenever inventory_state != Ok
+    std::string inventory_cause;                    // as vitals_cause, for the inventory request
     std::shared_ptr<const OwnInventory> inventory;  // set only when inventory_state == Ok
 };
 

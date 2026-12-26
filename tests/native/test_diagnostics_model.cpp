@@ -18,10 +18,11 @@ using namespace kt::render;
 
 namespace {
 
-// The six blocks UI-1 removes from the main interface.
+// The six blocks UI-1 removes from the main interface. The first two are the two halves of a silent companion's
+// reason, reworded by COMP-1 to name the cause (contracts/companion_diagnosis); the other four are unchanged.
 const char* const kRemoved[] = {
-    "companion nie odpowiada na porcie TCP",
-    "na tym serwerze nie działa kt_vitals",
+    "companion nie odpowiada – upłynął czas łączenia",
+    "kt_vitals na nim nie działa",
     "Przedmioty można dodać tylko na serwerze",
     "to sesja KCD:MP – postać i świat prowadzi serwer",
     "w sesji KCD:MP ESP jest wyłączone",
@@ -29,8 +30,15 @@ const char* const kRemoved[] = {
 };
 const char* const kMpReason = "to sesja KCD:MP – postać i świat prowadzi serwer, a nie klient gry";  // trainer_entry.cpp
 
-std::string silent(const std::string& error = "WinHttpSendRequest failed (12002)") {
-    return companion_silent_text(27880, net::HttpResponse{false, 0, "", error, true});
+// A silent companion reached at the server's own address, as the poller now words it (COMP-1): a connect timeout
+// (12002, nothing sent), whatever each probe's technical detail. The detail varies between probes; the cause does
+// not, so the probes' reasons share one key (reason_key) and merge into a single diagnostics line.
+std::string silent(const std::string& detail = "WinHttpSendRequest failed (12002)") {
+    CompanionTarget t;
+    t.host = "203.0.113.7";
+    t.host_source = CompanionHostSource::ServerAddress;
+    t.port = 27880;
+    return describe_companion_failure(t, net::HttpResponse{false, 0, "", detail, true, 12002}).reason;
 }
 
 bool contains(const std::string& s, const std::string& needle) { return s.find(needle) != std::string::npos; }

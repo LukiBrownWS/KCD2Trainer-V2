@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "contracts/companion_config.hpp"
+#include "contracts/companion_diagnosis.hpp"
 #include "data/mp_inventory.hpp"
 #include "data/mp_session.hpp"
 #include "data/mp_status.hpp"
@@ -25,13 +26,25 @@ namespace kt {
 // Where the server operator's companion is, or why there is none to ask.
 struct CompanionTarget {
     std::string host;
+    CompanionHostSource host_source = CompanionHostSource::ServerAddress;  // where `host` came from
     std::uint16_t port = 0;
     std::string unavailable;  // empty = usable
+    CompanionWhere where() const { return {host, host_source, port}; }
 };
 CompanionTarget resolve_companion(const SessionInfo& session, const MpConfig& config, const std::string& link_code);
 
-// Why nothing can be asked of the companion, for the player: what is missing and where.
-std::string companion_silent_text(std::uint16_t port, const net::HttpResponse& resp);
+// True when the reply is the companion's own: a complete HTTP answer whose body is companion JSON ("v"), whatever
+// its status. A transport failure, or an answer of another service on that port, is not.
+bool answered_by_companion(const net::HttpResponse& resp);
+
+// Why the companion gave no usable answer: its cause (own code) and the description for the player and the log,
+// naming the host that was asked, where it came from (settings or the server's address) and the port. For a
+// reply that is not answered_by_companion(), including a transport failure.
+struct CompanionFailure {
+    CompanionCause cause = CompanionCause::TransportError;
+    std::string reason;
+};
+CompanionFailure describe_companion_failure(const CompanionTarget& target, const net::HttpResponse& resp);
 
 class MultiplayerPoller {
 public:
@@ -54,7 +67,8 @@ private:
     void poll_status();
     void poll_vitals(double now_seconds);
     void poll_inventory(double now_seconds);
-    void publish_change(const char* channel, ProbeState state, const std::string& reason, std::string& last);
+    void publish_change(const char* channel, ProbeState state, const std::string& cause, const std::string& reason,
+                        std::string& last);
 
     net::IHttpClient& http_;
     const SessionInfo session_;
@@ -66,6 +80,8 @@ private:
     double next_vitals_ = 0.0;
     double next_inventory_ = 0.0;
     double next_client_probe_ = 0.0;
+    int vitals_silence_ = 0;     // questions in a row the companion did not answer; worker thread only
+    int inventory_silence_ = 0;  // the same for the inventory request
     std::function<SessionInfo()> client_probe_;
     std::atomic<bool> inventory_wanted_{false};
     std::string last_status_log_, last_vitals_log_, last_inventory_log_;

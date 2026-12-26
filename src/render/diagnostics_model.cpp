@@ -2,14 +2,11 @@
 
 #include <algorithm>
 
+#include "contracts/companion_diagnosis.hpp"
 #include "render/mp_panel_model.hpp"
 
 namespace kt::render {
 namespace {
-
-// What data/mp_poller.cpp (companion_silent_text) starts a silent companion's reason with. The same companion
-// is found silent by the vitals, the inventory and the grant probes, each time with its own technical detail.
-constexpr const char* kSilentCompanion = "companion nie odpowiada na porcie TCP ";
 
 constexpr const char* kGrantArea = "Dodawanie przedmiotów";
 
@@ -48,20 +45,10 @@ std::string without_operator_hint(const std::string& reason, bool& had_hint) {
 
 }  // namespace
 
-std::string reason_key(const std::string& reason) {
-    if (reason.compare(0, std::char_traits<char>::length(kSilentCompanion), kSilentCompanion) != 0) return reason;
-    if (reason.empty() || reason.back() != ')') return reason;
-    int depth = 0;
-    for (std::size_t i = reason.size(); i-- > 0;) {
-        if (reason[i] == ')') ++depth;
-        else if (reason[i] == '(' && --depth == 0) {
-            std::string key = reason.substr(0, i);
-            while (!key.empty() && key.back() == ' ') key.pop_back();
-            return key.empty() ? reason : key;
-        }
-    }
-    return reason;
-}
+// A silent companion found by several probes (vitals, inventory, grant) carries the same cause, host and port,
+// differing only in each probe's technical detail. The contract layer strips that detail (contracts/
+// companion_diagnosis) so the same silence merges into one line; any other reason is left untouched.
+std::string reason_key(const std::string& reason) { return companion_reason_core(reason); }
 
 std::vector<DiagnosticLine> build_diagnostics(const MenuInputs& menu, const MultiplayerState& mp, const GrantServiceView& grant) {
     std::vector<Entry> entries;

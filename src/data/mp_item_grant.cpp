@@ -405,7 +405,7 @@ void MultiplayerItemGrantService::tick(double now) {
         if (!caps_requested_) {  // else: the address changed meanwhile - the next tick asks again
             caps_ = c;
             silent_ = !resp.transport_ok;
-            caps_error_ = silent_ ? companion_silent_text(target_.port, resp) + ". " + grant_needs_operator_text() : why;
+            caps_error_ = silent_ ? describe_companion_failure(target_, resp).reason + ". " + grant_needs_operator_text() : why;
             next_caps_ = now + (c.known ? 30.0 : 10.0);
             // Clicked before this was known. A series that already got answers goes on through its own retries.
             if (silent_ && active_ && current_.attempts == 0 && batch_.done == 0 && quota_waits_ == 0) {

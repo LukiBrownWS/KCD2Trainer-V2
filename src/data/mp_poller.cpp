@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "contracts/companion_backoff.hpp"
 #include "contracts/companion_link.hpp"
 
 namespace kt {
@@ -26,6 +27,7 @@ CompanionTarget resolve_companion(const SessionInfo& session, const MpConfig& co
     t.host = !config.companion_host.empty() ? config.companion_host
              : session.endpoint             ? session.endpoint->host
                                             : std::string();
+    t.host_source = config.companion_host.empty() ? CompanionHostSource::ServerAddress : CompanionHostSource::Setting;
     if (session.mode != GameMode::Multiplayer) t.unavailable = "to nie jest sesja KCD:MP";
     else if (t.port == 0) t.unavailable = "port companiona nie jest ustawiony – podaj go w zakładce Multiplayer";
     else if (link_code.empty()) t.unavailable = "brak kodu połączenia (błąd systemowego generatora losowego)";
@@ -35,9 +37,22 @@ CompanionTarget resolve_companion(const SessionInfo& session, const MpConfig& co
     return t;
 }
 
-std::string companion_silent_text(std::uint16_t port, const net::HttpResponse& resp) {
-    return "companion nie odpowiada na porcie TCP " + std::to_string(port) +
-           (resp.not_sent ? " – na tym serwerze nie działa kt_vitals albo port jest zamknięty (" : " (") + resp.error + ")";
+bool answered_by_companion(const net::HttpResponse& resp) {
+    return resp.transport_ok && looks_like_companion_reply(resp.body);
+}
+
+CompanionFailure describe_companion_failure(const CompanionTarget& target, const net::HttpResponse& resp) {
+    CompanionFailure f;
+    std::string detail;
+    if (!resp.transport_ok) {
+        f.cause = classify_companion_transport({resp.error_code, resp.error, resp.not_sent});
+        detail = resp.error;
+    } else {
+        f.cause = CompanionCause::OtherService;  // it answered, but not in the companion's words
+        detail = "HTTP " + std::to_string(resp.status);
+    }
+    f.reason = companion_cause_text(f.cause, target.where(), detail);
+    return f;
 }
 
 MultiplayerPoller::MultiplayerPoller(net::IHttpClient& http, SessionInfo session, MpConfig config,
@@ -62,9 +77,11 @@ void MultiplayerPoller::set_companion(const MpConfig& config) {
     target_ = resolve_companion(session_, config, state_.link_code);
     state_.vitals_state = target_.unavailable.empty() ? ProbeState::Pending : ProbeState::NotConfigured;
     state_.vitals_reason = target_.unavailable.empty() ? "jeszcze nie odczytano" : target_.unavailable;
+    state_.vitals_cause.clear();
     state_.vitals = VitalsReply{};
     state_.inventory_state = state_.vitals_state;
     state_.inventory_reason = state_.vitals_reason;
+    state_.inventory_cause.clear();
     state_.inventory.reset();
     inventory_mirrors_vitals_ = true;
     ++target_generation_;
@@ -75,9 +92,10 @@ MultiplayerState MultiplayerPoller::snapshot() const {
     return state_;
 }
 
-void MultiplayerPoller::publish_change(const char* channel, ProbeState state, const std::string& reason,
-                                       std::string& last) {
+void MultiplayerPoller::publish_change(const char* channel, ProbeState state, const std::string& cause,
+                                       const std::string& reason, std::string& last) {
     const std::string line = std::string("mp: ") + channel + " " + state_name(state) +
+                             (cause.empty() ? std::string() : " [" + cause + "]") +
                              (reason.empty() ? std::string() : " - " + reason);
     if (line == last) return;
     last = line;
@@ -119,7 +137,10 @@ void MultiplayerPoller::tick(double now) {
         retargeted = scheduled_generation_ != target_generation_;
         scheduled_generation_ = target_generation_;
     }
-    if (retargeted) next_vitals_ = next_inventory_ = now;  // a new address does not wait out the old one's back-off
+    if (retargeted) {  // a new address (or "Zapisz i połącz") does not wait out the old one's back-off
+        next_vitals_ = next_inventory_ = now;
+        vitals_silence_ = inventory_silence_ = 0;
+    }
     if (vitals_configured && now >= next_vitals_) poll_vitals(now);
     if (now >= next_inventory_ && inventory_wanted_.exchange(false)) poll_inventory(now);
 }
@@ -158,7 +179,7 @@ void MultiplayerPoller::poll_status() {
         state_.server = server;
         state_.self_listed = self_listed;
     }
-    publish_change("session", st, reason, last_status_log_);
+    publish_change("session", st, "", reason, last_status_log_);
 }
 
 void MultiplayerPoller::poll_vitals(double now) {
@@ -175,12 +196,18 @@ void MultiplayerPoller::poll_vitals(double now) {
         http_.get(target.host, target.port, kVitalsPath, {{"X-KT-Link", code}}, config_.timeout_ms);
     ProbeState st = ProbeState::Failed;
     std::string reason;
+    std::string cause;
     VitalsReply v;
     double next = now + config_.vitals_interval_seconds;
-    if (!resp.transport_ok) {
-        reason = companion_silent_text(target.port, resp);
-        next = now + std::max(config_.vitals_interval_seconds, config_.failure_backoff_seconds);
+    if (!answered_by_companion(resp)) {
+        // The companion gave no usable answer: name the cause (own code) and ask less and less often until it does.
+        const CompanionFailure f = describe_companion_failure(target, resp);
+        reason = f.reason;
+        cause = companion_cause_code(f.cause);
+        next = now + companion_silence_delay(config_.failure_backoff_seconds, config_.failure_backoff_max_seconds,
+                                             ++vitals_silence_);
     } else {
+        vitals_silence_ = 0;  // the companion is there (even a refusal counts): back to the usual rhythm
         v = parse_vitals_reply(resp.status, resp.body);
         switch (v.outcome) {
             case VitalsOutcome::Ok: st = ProbeState::Ok; break;
@@ -206,10 +233,12 @@ void MultiplayerPoller::poll_vitals(double now) {
         if (generation != target_generation_) return;  // re-configured meanwhile
         state_.vitals_state = st;
         state_.vitals_reason = reason;
+        state_.vitals_cause = cause;
         state_.vitals = v;
         if (st != ProbeState::Ok) {  // same link, same reason; and never a stale list
             state_.inventory_state = st;
             state_.inventory_reason = reason;
+            state_.inventory_cause = cause;
             state_.inventory.reset();
             inventory_mirrors_vitals_ = true;
         } else if (inventory_mirrors_vitals_) {  // linked (again): ask at once
@@ -217,9 +246,10 @@ void MultiplayerPoller::poll_vitals(double now) {
             next_inventory_ = now;
             state_.inventory_state = ProbeState::Pending;
             state_.inventory_reason = "jeszcze nie odczytano";
+            state_.inventory_cause.clear();
         }
     }
-    publish_change("vitals", st, reason, last_vitals_log_);
+    publish_change("vitals", st, cause, reason, last_vitals_log_);
 }
 
 // Asked only while the vitals probe says "linked and in the world": without that it could only repeat
@@ -239,11 +269,17 @@ void MultiplayerPoller::poll_inventory(double now) {
         http_.get(target.host, target.port, kInventoryPath, {{"X-KT-Link", code}}, config_.timeout_ms);
     ProbeState st = ProbeState::Failed;
     std::string reason;
+    std::string cause;
     std::shared_ptr<const OwnInventory> inventory;
     double next = now + config_.inventory_interval_seconds;
-    if (!resp.transport_ok) {
-        reason = companion_silent_text(target.port, resp);
+    if (!answered_by_companion(resp)) {
+        const CompanionFailure f = describe_companion_failure(target, resp);
+        reason = f.reason;
+        cause = companion_cause_code(f.cause);
+        next = now + companion_silence_delay(config_.failure_backoff_seconds, config_.failure_backoff_max_seconds,
+                                             ++inventory_silence_);
     } else {
+        inventory_silence_ = 0;
         InventoryReply r = parse_inventory_reply(resp.status, resp.body);
         switch (r.outcome) {
             case InventoryOutcome::Ok:
@@ -270,9 +306,10 @@ void MultiplayerPoller::poll_inventory(double now) {
         inventory_mirrors_vitals_ = false;
         state_.inventory_state = st;
         state_.inventory_reason = reason;
+        state_.inventory_cause = cause;
         state_.inventory = std::move(inventory);
     }
-    publish_change("inventory", st, reason, last_inventory_log_);
+    publish_change("inventory", st, cause, reason, last_inventory_log_);
 }
 
 }  // namespace kt

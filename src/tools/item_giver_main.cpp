@@ -46,6 +46,16 @@ struct Args {
     std::string link_code;
 };
 
+// Why the companion gave no answer, worded for the player (COMP-1): the cause, the host asked - here always the
+// server address passed as a command-line argument - and the port.
+std::string companion_silent_reason(const Args& args, const kt::net::HttpResponse& resp) {
+    kt::CompanionTarget t;
+    t.host = args.server_host;
+    t.host_source = kt::CompanionHostSource::Argument;
+    t.port = args.companion_port;
+    return kt::describe_companion_failure(t, resp).reason;
+}
+
 std::wstring to_wide(const char* s) {
     if (!s || !*s) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
@@ -308,7 +318,7 @@ int main(int argc, char** argv) {
         if (resp.transport_ok) {
             caps = kt::parse_capabilities(resp.status, resp.body, caps_error);
         } else {
-            caps_error = kt::companion_silent_text(args.companion_port, resp);
+            caps_error = companion_silent_reason(args, resp);
         }
         print_capabilities(caps, caps_error);
     }
@@ -448,7 +458,7 @@ int main(int argc, char** argv) {
             if (resp.transport_ok)
                 caps = kt::parse_capabilities(resp.status, resp.body, caps_error);
             else
-                caps_error = kt::companion_silent_text(args.companion_port, resp);
+                caps_error = companion_silent_reason(args, resp);
             print_capabilities(caps, caps_error);
         } else if (cmd == "link") {
             std::printf("Kod połączenia: %s\n", args.link_code.c_str());

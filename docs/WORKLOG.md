@@ -989,3 +989,41 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   `check_targets: OK`, `check_distribution: OK`.
 - **Nie sprawdzone:** wygląd stron w prawdziwej grze (SP i KCD:MP); `live_companion.sh` (bez zmian w protokole i logice nadawania).
   Niezależny przegląd Codex: niedostępny (limit do 2027-01-14, D17); zmiana przejrzana tylko własnym przeglądem diffu.
+
+## 2026-12-25 — Zadanie 28 kolejki: COMP-1, diagnostyka i odporność połączenia z companionem (12002)
+
+- **Punkt wyjścia:** w drzewie była niezacommitowana, przerwana w połowie poprzednia iteracja COMP-1 (nowe
+  `contracts/companion_diagnosis.*`, `contracts/companion_backoff.*`, `tests/native/loopback_http.hpp`,
+  `test_companion_diagnosis.cpp`; zmienione nagłówki/konfiguracja i testy). `data/mp_poller.cpp` wołało jeszcze usunięte
+  `companion_silent_text` i stary 4-argumentowy `publish_change` — **kod się nie kompilował** (udokumentowany RED). Dokończyłem
+  iterację, nie zaczynając od nowa (praca zbadana przed nadpisaniem, zgodnie z `project-continuity`).
+- **Przyczyny braku odpowiedzi (osiem, każda z własnym kodem i opisem):** `timeout` (12002, nic nie wysłano), `no_reply`
+  (12002, połączono bez odpowiedzi), `refused` (12029), `bad_host` (12007/12005), `connection_lost` (12030/12031),
+  `other_service` (12152 albo poprawny HTTP bez treści companiona), `no_grant_module`, `transport_error`. Opis podaje host,
+  skąd pochodzi (ustawienie / adres serwera `-KcdMp_connect` / argument standalone) i port; nigdy kodu połączenia ani komendy
+  czatu. `contracts/companion_diagnosis` klasyfikuje po numerze błędu z `error_code` (fallback: numer w tekście),
+  `looks_like_companion_reply` rozpoznaje treść companiona po `{"v":…}`, `companion_reason_core` ścina szczegół techniczny.
+- **Odporność:** `contracts/companion_backoff` — milczący companion odpytywany 5 s, podwajane, maks. 60 s; pierwsza odpowiedź
+  dowolnego rodzaju (nawet odmowa) zeruje narastanie i wraca do zwykłego rytmu; „Zapisz i połącz” (`set_companion`) pyta od razu
+  i zeruje liczniki. Po restarcie companiona trener łączy się sam, bez restartu gry. Port, protokół i kontrakt HTTP bez zmian.
+- **Zmienione pliki:** `net/http_client.hpp` + `net/winhttp_client.cpp` (`HttpResponse::error_code`, helper `fail`);
+  `contracts/companion_config.hpp` (`failure_backoff_max_seconds`); `contracts/multiplayer_state.hpp` (`vitals_cause`,
+  `inventory_cause`); `data/mp_poller.*` (`answered_by_companion`, `describe_companion_failure`, `CompanionTarget::host_source`,
+  liczniki ciszy, kod przyczyny w logu `mp: vitals unavailable [refused] - …`); `data/mp_item_grant.cpp` i
+  `tools/item_giver_main.cpp` (nowa diagnostyka zamiast `companion_silent_text`, standalone używa `CompanionHostSource::Argument`);
+  `render/diagnostics_model.cpp` (`reason_key` → `companion_reason_core`, usunięty stały prefiks); `CMakeLists.txt`.
+- **Testy (TDD, RED→GREEN):** nowe `test_companion_diagnosis.cpp`; rozszerzone `test_mp_poller.cpp` (coraz rzadsze odpytywanie
+  do limitu, pierwsza odpowiedź kończy ciszę, samoczynne połączenie po restarcie companiona, „Zapisz i połącz” od razu i od nowa,
+  każda przyczyna ma kod i opis z hostem/portem, host z ustawienia, log raz, cisza ekwipunku osobno przy działających vitals);
+  `test_winhttp_client.cpp` na **realnym transporcie** (gniazda pętli zwrotnej, `loopback_http.hpp`): 12029, 12002, 12007, 12030,
+  czyste zamknięcie i nie-HTTP oba 12152, dotarcie do serwera wznowionego na tym samym porcie; zmigrowany `test_diagnostics_model.cpp`.
+- **Wyniki:** 526 testów natywnych: 519 PASS, 0 FAIL, 7 SKIP (testy live — wymagają własnego serwera 0.54.0, `KT_LIVE_*`);
+  testy Lua 0 błędów (`test_kt_vitals` 120, `test_sdk_contract` 211 + 27 sygnatur, `test_companion_integration` 186, SP 130);
+  `check_layers: OK`, `check_targets: OK`, `check_distribution: OK`.
+- **Build:** `build-ralph`. Przelinkowano DLL, ItemGiver i binarkę testów z kodem COMP-1. **EXE loadera nie przelinkowany:**
+  `build-ralph/KCD2Trainer-V2.exe` trzyma działający trener użytkownika (PID 19408) — „Permission denied”; procesu nie zabijano
+  (zasada: tylko własne procesy), a źródła loadera COMP-1 nie zmienia. Smoke DLL i `live_companion.sh` pominięte (działały
+  `KCD2Trainer-V2.exe` i `KcdMp_launcher.exe`; nic nie wstrzykiwano, nic nie zamykano).
+- **Nie sprawdzone:** test w prawdziwej grze z klientem 0.54.0 (odpowiedź 200 companiona z wartościami gracza nadal
+  niepotwierdzona); kody poza 12002 zmierzone na pętli zwrotnej/WinHTTP, nie w realnej sesji z każdym błędem. Niezależny przegląd
+  Codex: niedostępny (limit do 2027-01-14, D17); zmiana przejrzana tylko własnym przeglądem diffu.

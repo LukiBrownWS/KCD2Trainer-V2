@@ -31,7 +31,7 @@ add_library(kt_core STATIC
   src/config/settings.cpp src/config/options.cpp
   src/features/registry.cpp
   src/contracts/game_actions.cpp src/contracts/companion_config.cpp src/contracts/item_grant.cpp
-  src/contracts/companion_link.cpp
+  src/contracts/companion_link.cpp src/contracts/companion_diagnosis.cpp src/contracts/companion_backoff.cpp
   src/catalog/item_xml.cpp src/catalog/item_model.cpp src/catalog/item_database.cpp src/catalog/item_search.cpp
   src/catalog/item_details.cpp src/catalog/item_templates.cpp src/catalog/item_catalog.cpp)
 target_include_directories(kt_core PUBLIC src)

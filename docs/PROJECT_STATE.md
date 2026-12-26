@@ -33,6 +33,18 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   ostrzeżenia o przedmiocie z zadania zostają. Przycisk dodawania przedmiotu jest wyszarzony, gdy serwer go wyłączył lub wymaga admina.
   500 testów natywnych (493 PASS, 7 SKIP), build `build-ralph`, smoke DLL pominięty (działała gra i launcher). Wygląd w grze: nie
   sprawdzony (`MP_REAL_TEST_REPORT.md`, kroki 7a, 7b).
+  **Zadanie 28 kolejki (2026-12-25, COMP-1): diagnostyka i odporność połączenia z companionem.** Nowe `contracts/companion_diagnosis`
+  (osiem przyczyn z własnym kodem i opisem: `timeout`, `no_reply`, `refused`, `bad_host`, `connection_lost`, `other_service`,
+  `no_grant_module`, `transport_error`) i `contracts/companion_backoff` (narastające odpytywanie: 5 s, podwajane, maks. 60 s).
+  `net/winhttp_client` zapisuje teraz numer błędu WinHTTP (`HttpResponse::error_code`), a `data/mp_poller` i `data/mp_item_grant`
+  klasyfikują brak odpowiedzi, podają użyty host (z ustawienia czy z adresu serwera `-KcdMp_connect`) i port, rzadziej odpytują
+  milczącego companiona i same łączą się po jego restarcie bez restartu gry; „Zapisz i połącz” pyta od razu. Port, protokół i
+  kontrakt HTTP bez zmian. `render/diagnostics_model.reason_key` deleguje do `companion_reason_core` (jedna linia na przyczynę
+  mimo różnych szczegółów technicznych). 526 testów natywnych (519 PASS, 0 FAIL, 7 SKIP — testy live), testy Lua 0 błędów,
+  kontrakt SDK 27 sygnatur, `check_layers`/`check_targets`/`check_distribution: OK`. Build w `build-ralph`: EXE loadera **nie
+  przelinkowany** (działający trener użytkownika, PID 19408, trzyma `build-ralph/KCD2Trainer-V2.exe`; nie zabijano go, źródła
+  loadera COMP-1 nie zmienia) — DLL, ItemGiver i binarka testów przebudowane z kodem COMP-1; smoke DLL i `live_companion.sh`
+  pominięte (działały gra i launcher; live wymaga własnego serwera 0.54.0). W grze z klientem 0.54.0: nie sprawdzone.
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

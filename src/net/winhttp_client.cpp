@@ -16,8 +16,12 @@ std::wstring widen(const std::string& s) {
     return w;
 }
 
-std::string win_error(const char* what) {
-    return std::string(what) + " failed (" + std::to_string(GetLastError()) + ")";
+// Records which WinHTTP call failed and its error number, so a caller can classify the failure without parsing
+// the text. Reads the last error first: nothing may touch it before.
+void fail(HttpResponse& r, const char* what) {
+    const DWORD code = GetLastError();
+    r.error = std::string(what) + " failed (" + std::to_string(code) + ")";
+    r.error_code = static_cast<int>(code);
 }
 
 struct Handle {
@@ -66,14 +70,14 @@ HttpResponse WinHttpClient::send(const wchar_t* method, const std::string& host,
     WinHttpSetTimeouts(static_cast<HINTERNET>(session_), timeout_ms, timeout_ms, timeout_ms, timeout_ms);
     Handle connect{WinHttpConnect(static_cast<HINTERNET>(session_), widen(host).c_str(), port, 0)};
     if (!connect.h) {
-        r.error = win_error("WinHttpConnect");
+        fail(r, "WinHttpConnect");
         return r;
     }
     std::atomic<bool> sending{false};  // outlives the request handle below
     Handle request{WinHttpOpenRequest(connect.h, method, widen(path).c_str(), nullptr, WINHTTP_NO_REFERER,
                                       WINHTTP_DEFAULT_ACCEPT_TYPES, 0)};
     if (!request.h) {
-        r.error = win_error("WinHttpOpenRequest");
+        fail(r, "WinHttpOpenRequest");
         return r;
     }
     WinHttpSetTimeouts(request.h, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
@@ -81,7 +85,7 @@ HttpResponse WinHttpClient::send(const wchar_t* method, const std::string& host,
     // the vitals request's X-KT-Link header) at another host. A 3xx is reported as-is.
     DWORD disable = WINHTTP_DISABLE_REDIRECTS;
     if (!WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable))) {
-        r.error = win_error("WinHttpSetOption(DISABLE_REDIRECTS)");  // fail closed
+        fail(r, "WinHttpSetOption(DISABLE_REDIRECTS)");  // fail closed
         return r;
     }
     std::wstring head;
@@ -98,25 +102,25 @@ HttpResponse WinHttpClient::send(const wchar_t* method, const std::string& host,
     if (!WinHttpSendRequest(request.h, head.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : head.c_str(),
                             head.empty() ? 0 : static_cast<DWORD>(-1L), data, data_len, data_len,
                             reinterpret_cast<DWORD_PTR>(&sending))) {
-        r.error = win_error("WinHttpSendRequest");
+        fail(r, "WinHttpSendRequest");
         r.not_sent = watched && !sending.load();
         return r;
     }
     if (!WinHttpReceiveResponse(request.h, nullptr)) {
-        r.error = win_error("WinHttpReceiveResponse");
+        fail(r, "WinHttpReceiveResponse");
         return r;
     }
     DWORD status = 0, size = sizeof(status);
     if (!WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX)) {
-        r.error = win_error("WinHttpQueryHeaders");
+        fail(r, "WinHttpQueryHeaders");
         return r;
     }
     std::string reply;
     for (;;) {
         DWORD available = 0;
         if (!WinHttpQueryDataAvailable(request.h, &available)) {
-            r.error = win_error("WinHttpQueryDataAvailable");
+            fail(r, "WinHttpQueryDataAvailable");
             return r;
         }
         if (available == 0) break;
@@ -127,7 +131,7 @@ HttpResponse WinHttpClient::send(const wchar_t* method, const std::string& host,
         std::string chunk(available, '\0');
         DWORD read = 0;
         if (!WinHttpReadData(request.h, chunk.data(), available, &read)) {
-            r.error = win_error("WinHttpReadData");
+            fail(r, "WinHttpReadData");
             return r;
         }
         reply.append(chunk.data(), read);

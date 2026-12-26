@@ -22,6 +22,7 @@ struct HttpResponse {
     std::string body;
     std::string error;  // non-empty whenever !transport_ok
     bool not_sent = false;  // certain that not one byte of the request left (no connection was made)
+    int error_code = 0;     // the WinHTTP/Win32 error number behind `error` (0 = none recorded, e.g. a fake client)
 };
 
 class IHttpClient {

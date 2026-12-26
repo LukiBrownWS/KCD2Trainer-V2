@@ -16,6 +16,12 @@ powód każdej niedostępnej funkcji — raz, ze wszystkimi miejscami, których 
 zostają przy miejscu użycia. Liczby statusów w „Zliczeniu” się nie zmieniły (zmiana dotyczy wyglądu, nie rejestru); status nadal
 nie jest wyższy niż „wymaga testu w grze” — wygląd stron nie był oglądany w grze.
 
+**Diagnostyka braku odpowiedzi companiona (COMP-1, 2026-12-25):** gdy funkcje `mp.own_character_info`, `mp.own_inventory` lub
+`mp.item_grant` nie dostają odpowiedzi, powód na stronie Status rozróżnia teraz przyczynę — timeout (12002), odmowę (12029),
+błędną nazwę hosta, zerwane połączenie, odpowiedź innej usługi, companion bez `kt_grant` — i podaje użyty host (z ustawienia czy
+z adresu serwera `-KcdMp_connect`) oraz port. To zmiana diagnostyki i odporności (rzadsze odpytywanie milczącego companiona,
+samoczynne połączenie po jego restarcie), nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (COMP-1).
+
 | Funkcja | Kategoria | Profil | Rejestr | SP w grze | KCD:MP w grze | Dane / interfejs | Status |
 |---|---|---|---|---|---|---|---|
 | `sword.combat_stamina` | Sword | SP | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |

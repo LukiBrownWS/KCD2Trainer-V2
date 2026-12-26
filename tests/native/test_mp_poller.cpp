@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -28,7 +29,10 @@ public:
     kt::net::HttpResponse get(const std::string& host, std::uint16_t port, const std::string& path,
                               const std::vector<kt::net::HttpHeader>& headers, int) override {
         requests.push_back({host, port, path, headers});
-        auto& q = path == "/" ? status_replies : vitals_replies;
+        // the inventory route has its own queue when a test fills it; otherwise it shares the vitals one
+        auto& q = path == "/" ? status_replies
+                  : (path == "/kt/v1/inventory" && !inventory_replies.empty()) ? inventory_replies
+                                                                              : vitals_replies;
         if (q.empty()) return kt::net::HttpResponse{false, 0, "", "no reply queued"};
         auto r = q.front();
         if (q.size() > 1) q.pop_front();
@@ -37,6 +41,7 @@ public:
     std::vector<Request> requests;
     std::deque<kt::net::HttpResponse> status_replies;
     std::deque<kt::net::HttpResponse> vitals_replies;
+    std::deque<kt::net::HttpResponse> inventory_replies;
 };
 
 kt::net::HttpResponse ok(const std::string& body) { return {true, 200, body, ""}; }
@@ -414,4 +419,226 @@ TEST(mp_poller_companion_address_can_change_while_running) {
     const std::size_t before = http.requests.size();
     poller.tick(100.0);
     CHECK(http.requests.size() > before);
+}
+
+// ---- COMP-1: why the companion is silent, and how often it is asked while it is --------------------------------
+
+namespace {
+
+// Transport failures as WinHTTP reports them (net::HttpResponse: ok, status, body, error, not_sent, error_code).
+const kt::net::HttpResponse kConnectTimeout{false, 0, "", "WinHttpSendRequest failed (12002)", true, 12002};
+const kt::net::HttpResponse kNoAnswer{false, 0, "", "WinHttpReceiveResponse failed (12002)", false, 12002};
+const kt::net::HttpResponse kRefused{false, 0, "", "WinHttpSendRequest failed (12029)", true, 12029};
+const kt::net::HttpResponse kBadHost{false, 0, "", "WinHttpConnect failed (12007)", true, 12007};
+const kt::net::HttpResponse kLostMidway{false, 0, "", "WinHttpReceiveResponse failed (12030)", false, 12030};
+const kt::net::HttpResponse kNotHttp{false, 0, "", "WinHttpReceiveResponse failed (12152)", false, 12152};
+
+std::size_t companion_requests(const FakeHttp& http, const char* path = "/kt/v1/vitals") {
+    return static_cast<std::size_t>(std::count_if(http.requests.begin(), http.requests.end(),
+                                                  [path](const auto& r) { return r.path == path; }));
+}
+
+// The times (stepping by half a second) at which the poller asked the companion.
+std::vector<double> asked_at(FakeHttp& http, MultiplayerPoller& poller, double from, double to) {
+    std::vector<double> times;
+    for (double t = from; t <= to; t += 0.5) {
+        const std::size_t before = companion_requests(http);
+        poller.tick(t);
+        if (companion_requests(http) > before) times.push_back(t);
+    }
+    return times;
+}
+
+struct CauseCase {
+    kt::net::HttpResponse reply;
+    const char* code;
+    const char* words;
+};
+
+}  // namespace
+
+TEST(mp_poller_silent_companion_is_asked_less_and_less_often_up_to_a_cap) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    http.vitals_replies.push_back(kConnectTimeout);  // the last queued answer repeats: the companion stays silent
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+    // base 5 s, doubling, at most 60 s: 5, 10, 20, 40, 60, 60, ...
+    const std::vector<double> expected{0, 5, 15, 35, 75, 135, 195, 255};
+    CHECK(asked_at(http, poller, 0.0, 260.0) == expected);
+}
+
+TEST(mp_poller_the_first_answer_ends_the_silence_and_the_usual_rhythm_returns) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    http.vitals_replies.push_back(kRefused);
+    http.vitals_replies.push_back(kRefused);
+    http.vitals_replies.push_back(kRefused);
+    http.vitals_replies.push_back(ok(kVitals));  // the companion is back (then repeats)
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+    const std::vector<double> times = asked_at(http, poller, 0.0, 40.0);
+    // silent at 0, 5, 15; it answers at 35, and from then on every second
+    CHECK(times.size() > 6);
+    CHECK_EQ(times[0], 0.0);
+    CHECK_EQ(times[1], 5.0);
+    CHECK_EQ(times[2], 15.0);
+    CHECK_EQ(times[3], 35.0);
+    CHECK_EQ(times[4], 36.0);
+    CHECK_EQ(times[5], 37.0);
+    CHECK(poller.snapshot().vitals_state == ProbeState::Ok);
+    CHECK(poller.snapshot().vitals_cause.empty());
+}
+
+// A companion that was restarted comes back by itself: silent for a while (growing back-off), then answering.
+TEST(mp_poller_reconnects_by_itself_after_the_companion_restarts) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    http.vitals_replies.push_back(ok(kVitals));
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+    poller.tick(0.0);
+    CHECK(poller.snapshot().vitals_state == ProbeState::Ok);
+    http.vitals_replies.clear();
+    http.vitals_replies.push_back(kRefused);  // the server is restarting
+    for (double t = 1.0; t <= 70.0; t += 1.0) poller.tick(t);
+    CHECK(poller.snapshot().vitals_state == ProbeState::Failed);
+    CHECK_EQ(poller.snapshot().vitals.health, 0.0);  // no stale numbers while it is away
+    http.vitals_replies.clear();
+    http.vitals_replies.push_back(ok(kVitals));  // listening again, at some moment in the back-off
+    for (double t = 71.0; t <= 140.0; t += 1.0) poller.tick(t);  // at most one back-off (60 s) later
+    CHECK(poller.snapshot().vitals_state == ProbeState::Ok);
+    CHECK_EQ(poller.snapshot().vitals.health, 80.0);
+}
+
+TEST(mp_poller_save_and_connect_asks_at_once_and_starts_the_back_off_over) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    http.vitals_replies.push_back(kConnectTimeout);
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+    asked_at(http, poller, 0.0, 100.0);  // silent for long: the next question is far away
+    const std::size_t before = companion_requests(http);
+    poller.set_companion(config_with_companion());  // "Zapisz i połącz"
+    poller.tick(100.5);
+    CHECK_EQ(companion_requests(http), before + 1);  // at once, not after the old 40-60 s wait
+    // and the rhythm starts again from the beginning: 5 s, then 10 s
+    const std::vector<double> next = asked_at(http, poller, 101.0, 125.0);
+    CHECK_EQ(next.size(), static_cast<std::size_t>(2));
+    if (next.size() == 2) {
+        CHECK_EQ(next[0], 105.5);
+        CHECK_EQ(next[1], 115.5);
+    }
+}
+
+TEST(mp_poller_every_cause_has_its_own_code_and_a_description_with_host_and_port) {
+    const CauseCase cases[] = {
+        {kConnectTimeout, "timeout", "upłynął czas łączenia"},
+        {kNoAnswer, "no_reply", "nie padła odpowiedź"},
+        {kRefused, "refused", "odmówił połączenia"},
+        {kBadHost, "bad_host", "nie da się ustalić adresu"},
+        {kLostMidway, "connection_lost", "zerwał połączenie"},
+        {kNotHttp, "other_service", "inna usługa"},
+        {{true, 200, "<html><body>Welcome to nginx</body></html>", ""}, "other_service", "inna usługa"},
+        {{true, 404, "<h1>404 Not Found</h1>", ""}, "other_service", "inna usługa"},
+        {{true, 403, "Forbidden", ""}, "other_service", "inna usługa"},  // a 403 that is not the companion's refusal
+        {{true, 200, R"({"name":"srv","players":2})", ""}, "other_service", "inna usługa"},  // KCD:MP's own status JSON
+        {{false, 0, "", "WinHttpSendRequest failed (12175)", true, 12175}, "transport_error", "błąd połączenia"},
+    };
+    std::set<std::string> codes;
+    for (const CauseCase& c : cases) {
+        FakeHttp http;
+        http.status_replies.push_back(ok(kStatus));
+        http.vitals_replies.push_back(c.reply);
+        MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+        poller.tick(0.0);
+        const auto s = poller.snapshot();
+        CHECK(s.vitals_state == ProbeState::Failed);
+        CHECK_EQ(s.vitals_cause, std::string(c.code));
+        CHECK(s.vitals_reason.find(c.words) != std::string::npos);
+        CHECK(s.vitals_reason.find("203.0.113.7") != std::string::npos);     // the host that was asked
+        CHECK(s.vitals_reason.find("-KcdMp_connect") != std::string::npos);  // ... and where it came from
+        CHECK(s.vitals_reason.find("27880") != std::string::npos);           // ... and the port
+        CHECK(s.vitals_reason.find("01Z0ZABJPX") == std::string::npos);      // the link code is never in a reason
+        CHECK_EQ(s.inventory_cause, s.vitals_cause);
+        CHECK_EQ(s.inventory_reason, s.vitals_reason);
+        codes.insert(s.vitals_cause);
+    }
+    // timeout, no_reply, refused, bad_host, connection_lost, other_service, transport_error
+    CHECK_EQ(codes.size(), static_cast<std::size_t>(7));
+}
+
+TEST(mp_poller_the_reason_says_when_the_host_comes_from_the_settings) {
+    FakeHttp http;
+    http.vitals_replies.push_back(kRefused);
+    MpConfig c = config_with_companion();
+    c.companion_host = "198.51.100.2";
+    c.companion_port = 28111;
+    MultiplayerPoller poller(http, mp_session(), c, "01Z0ZABJPX");
+    poller.tick(0.0);
+    const auto s = poller.snapshot();
+    CHECK(s.vitals_reason.find("198.51.100.2") != std::string::npos);
+    CHECK(s.vitals_reason.find("28111") != std::string::npos);
+    CHECK(s.vitals_reason.find("ustawienie") != std::string::npos);
+    CHECK(s.vitals_reason.find("-KcdMp_connect") == std::string::npos);
+    CHECK(s.vitals_reason.find("203.0.113.7") == std::string::npos);  // the server's address was not the one asked
+}
+
+TEST(mp_poller_target_remembers_where_its_host_came_from) {
+    MpConfig c = config_with_companion();
+    CHECK(kt::resolve_companion(mp_session(), c, "x").host_source == kt::CompanionHostSource::ServerAddress);
+    c.companion_host = "companion.example";
+    CHECK(kt::resolve_companion(mp_session(), c, "x").host_source == kt::CompanionHostSource::Setting);
+}
+
+TEST(mp_poller_a_companion_that_answers_has_no_cause) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    http.vitals_replies.push_back({true, 403, R"({"v":1,"error":"ambiguous_address"})", ""});  // there, but refuses
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+    poller.tick(0.0);
+    const auto s = poller.snapshot();
+    CHECK(s.vitals_state == ProbeState::Failed);
+    CHECK(s.vitals_cause.empty());  // the companion answered: this is a refusal, not silence
+    CHECK(s.vitals_reason.find("kilku graczy") != std::string::npos);
+    CHECK_EQ(companion_requests(http), static_cast<std::size_t>(1));
+    poller.tick(1.0);  // and it is asked at the usual rhythm
+    CHECK_EQ(companion_requests(http), static_cast<std::size_t>(2));
+}
+
+TEST(mp_poller_logs_the_cause_code_once_and_never_the_link_code) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    http.vitals_replies.push_back(kRefused);
+    std::vector<std::string> lines;
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX",
+                             [&](const std::string& l) { lines.push_back(l); });
+    for (int i = 0; i < 200; ++i) poller.tick(static_cast<double>(i));
+    std::size_t vitals_lines = 0;
+    for (const auto& l : lines) {
+        CHECK(l.find("01Z0ZABJPX") == std::string::npos);
+        if (l.find("mp: vitals") == 0) {
+            ++vitals_lines;
+            CHECK(l.find("[refused]") != std::string::npos);
+            CHECK(l.find("27880") != std::string::npos);
+        }
+    }
+    CHECK_EQ(vitals_lines, static_cast<std::size_t>(1));  // the same silence is one line, however long it lasts
+    http.vitals_replies.clear();
+    http.vitals_replies.push_back(ok(kVitals));
+    for (int i = 200; i < 300; ++i) poller.tick(static_cast<double>(i));
+    CHECK(!lines.empty() && lines.back().find("mp: vitals ok") == 0);  // and the recovery is one more
+}
+
+TEST(mp_poller_inventory_silence_has_its_own_cause_and_the_vitals_stay_ok) {
+    FakeHttp http;
+    http.status_replies.push_back(ok(kStatus));
+    http.vitals_replies.push_back(ok(kVitals));
+    http.inventory_replies.push_back(kConnectTimeout);
+    MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
+    poller.tick(0.0);
+    poller.want_inventory();
+    poller.tick(1.0);
+    const auto s = poller.snapshot();
+    CHECK(s.vitals_state == ProbeState::Ok);
+    CHECK(s.vitals_cause.empty());
+    CHECK(s.inventory_state == ProbeState::Failed);
+    CHECK_EQ(s.inventory_cause, std::string("timeout"));
+    CHECK(s.inventory_reason.find("27880") != std::string::npos);
 }

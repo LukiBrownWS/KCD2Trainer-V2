@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 
+#include "loopback_http.hpp"
 #include "net/winhttp_client.hpp"
 #include "test.hpp"
 
@@ -159,5 +160,90 @@ TEST(winhttp_client_connection_refused) {
     const auto r = client.get("127.0.0.1", 1, "/", {}, 1000);  // nothing listens on TCP 1
     CHECK(!r.transport_ok);
     CHECK(!r.error.empty());
+}
+
+// COMP-1: the transport reports the WinHTTP error number itself (not only inside the text), so the poller can
+// tell a timeout from a refusal, a bad host name, a dropped connection and another service.
+TEST(winhttp_client_reports_the_error_number_of_a_refused_connection) {
+    const std::uint16_t port = kt_test::free_closed_port();
+    kt::net::WinHttpClient client;
+    const auto r = client.get("127.0.0.1", port, "/kt/v1/vitals", {}, 5000);
+    CHECK(!r.transport_ok);
+    CHECK(r.not_sent);
+    CHECK_EQ(r.error_code, 12029);  // ERROR_WINHTTP_CANNOT_CONNECT: the machine answered "nothing listens here"
+    CHECK(r.error.find("(12029)") != std::string::npos);
+}
+
+TEST(winhttp_client_reports_the_error_number_of_a_connection_that_never_answers) {
+    kt_test::LoopbackServer server([](const std::string&) { return kt_test::LoopbackAction::silent(); });
+    kt::net::WinHttpClient client;
+    const auto r = client.get("127.0.0.1", server.port(), "/kt/v1/vitals", {}, 500);
+    CHECK(!r.transport_ok);
+    CHECK(!r.not_sent);  // the request left: only the answer is missing
+    CHECK_EQ(r.error_code, 12002);  // ERROR_WINHTTP_TIMEOUT
+}
+
+TEST(winhttp_client_reports_the_error_number_of_an_unknown_host_name) {
+    kt::net::WinHttpClient client;
+    // RFC 6761: the .invalid top-level domain never resolves
+    const auto r = client.get("kt-no-such-companion.invalid", 27880, "/kt/v1/vitals", {}, 5000);
+    CHECK(!r.transport_ok);
+    CHECK(r.not_sent);
+    CHECK_EQ(r.error_code, 12007);  // ERROR_WINHTTP_NAME_NOT_RESOLVED
+}
+
+TEST(winhttp_client_reports_the_error_number_of_a_reset_connection) {
+    kt_test::LoopbackServer server([](const std::string&) { return kt_test::LoopbackAction::reset(); });
+    kt::net::WinHttpClient client;
+    const auto r = client.get("127.0.0.1", server.port(), "/kt/v1/vitals", {}, 3000);
+    CHECK(!r.transport_ok);
+    CHECK(!r.not_sent);
+    CHECK_EQ(r.error_code, 12030);  // ERROR_WINHTTP_CONNECTION_ERROR
+}
+
+// Measured 2026-12-25 (WinHTTP, Windows 11): a peer that closes cleanly (FIN) without a byte and a peer that sends
+// bytes that are not HTTP both end as 12152, with the same callbacks - WinHTTP cannot tell them apart. Only a
+// reset (RST) is 12030. The diagnosis therefore words 12152 for both (contracts/companion_diagnosis.cpp).
+TEST(winhttp_client_reports_the_error_number_of_a_connection_closed_without_an_answer) {
+    kt_test::LoopbackServer server([](const std::string&) { return kt_test::LoopbackAction::close(); });
+    kt::net::WinHttpClient client;
+    const auto r = client.get("127.0.0.1", server.port(), "/kt/v1/vitals", {}, 3000);
+    CHECK(!r.transport_ok);
+    CHECK(!r.not_sent);
+    CHECK_EQ(r.error_code, 12152);  // ERROR_WINHTTP_INVALID_SERVER_RESPONSE, same as for a reply that is not HTTP
+}
+
+TEST(winhttp_client_reports_the_error_number_of_a_reply_that_is_not_http) {
+    kt_test::LoopbackServer server([](const std::string&) {
+        return kt_test::LoopbackAction::garbage("SSH-2.0-OpenSSH_9.6\r\nthis is not http\r\n\r\n");
+    });
+    kt::net::WinHttpClient client;
+    const auto r = client.get("127.0.0.1", server.port(), "/kt/v1/vitals", {}, 3000);
+    CHECK(!r.transport_ok);
+    CHECK_EQ(r.error_code, 12152);  // ERROR_WINHTTP_INVALID_SERVER_RESPONSE
+}
+
+// A companion that was restarted listens on the same port again: the next request must simply work, whether
+// or not WinHTTP still holds a connection to the old process.
+TEST(winhttp_client_reaches_a_restarted_server_on_the_same_port) {
+    const std::string body = R"({"v":1,"linked":true})";
+    auto handler = [&](const std::string&) { return kt_test::LoopbackAction::json(200, body); };
+    kt::net::WinHttpClient client;
+    std::uint16_t port;
+    {
+        kt_test::LoopbackServer first(handler);
+        port = first.port();
+        const auto r = client.get("127.0.0.1", port, "/kt/v1/vitals", {}, 3000);
+        CHECK(r.transport_ok);
+    }
+    const auto down = client.get("127.0.0.1", port, "/kt/v1/vitals", {}, 5000);
+    CHECK(!down.transport_ok);
+    kt_test::LoopbackServer second(handler, port);
+    CHECK(second.listening());
+    const auto r = client.get("127.0.0.1", port, "/kt/v1/vitals", {}, 3000);
+    CHECK(r.transport_ok);
+    CHECK_EQ(r.status, 200);
+    const auto again = client.post("127.0.0.1", port, "/kt/v1/grant", {}, "{}", 3000);
+    CHECK(again.transport_ok);
 }
 #endif

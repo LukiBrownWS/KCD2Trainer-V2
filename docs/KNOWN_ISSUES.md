@@ -525,3 +525,31 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **Przycisk dodawania wyszarzony wcześniej niż dotąd.** Przy `grant_disabled` albo „tylko administrator” (gracz nie jest adminem)
   przycisk jest nieaktywny od razu, a nie dopiero po odmowie. Zasady serwera odświeżają się co 30 s, więc awans na admina zadziała
   po najwyżej tyle.
+
+## Companion 12002 — ustalenie z sesji z klientem 0.54.0 (2026-12-25, COMP-1)
+
+- **Co się stało w sesji 2026-12-25 (`trainer.log`, `client.log`):** gra była podłączona do **zdalnego, publicznego**
+  serwera KCD:MP. Adres serwera był rozwiązany poprawnie z `-KcdMp_connect`, ale połączenie TCP na porcie companiona (27880)
+  nie dostało żadnej odpowiedzi — WinHTTP zwracał **12002 (timeout łączenia)**. Lokalnie nic nie nasłuchiwało na 27880.
+  Trener działał poprawnie; po prostu nie było z czym rozmawiać.
+- **Jak odróżnić przyczyny (zmierzone na WinHTTP, Windows 11, 2026-12-25):**
+  - **12002 = timeout** — pakiety SYN giną (zapora/DROP, brak przekierowania portu, albo zdalny serwer bez companiona). `not_sent = true`.
+  - **12029 = odmowa** — maszyna jest osiągalna i aktywnie odrzuca połączenie na zamkniętym porcie (RST na SYN). To nie to samo
+    co timeout: port zamkniętej, ale **działającej** maszyny daje odmowę, nie timeout.
+  - **12007/12005 = błędna nazwa hosta** — nazwa nie rozwiązuje się na adres.
+  - **12030/12031 = zerwane połączenie** w trakcie (RST po nawiązaniu).
+  - **12152 = inna usługa albo czyste zamknięcie bez odpowiedzi** — WinHTTP nie rozróżnia „peer zamknął FIN bez bajtu” od
+    „peer wysłał nie-HTTP”; oba kończą się 12152. Dlatego diagnostyka opisuje 12152 jako „inna usługa” dla obu
+    (`contracts/companion_diagnosis.cpp`, komentarz w `tests/native/test_winhttp_client.cpp`).
+  - **odpowiedź nie-companiona** (poprawny HTTP, ale treść bez `{"v":…}`, np. status JSON KCD:MP albo strona nginx) =
+    „inna usługa”, nie „companion milczy”.
+  - **companion bez kt_grant** = companion odpowiada, ale nie ma modułu nadawania — osobny kod `no_grant_module`.
+- **Dlaczego to nie błąd trenera (nie naprawiać „ciszy” kodem):** gdy gra jest na **cudzym** serwerze bez companiona operatora,
+  nie ma pod co się podłączyć — to oczekiwane 12002, nie usterka. Trener nie omija cudzej autoryzacji (granica zakresu spec).
+  Funkcja działa tylko z **własnym** serwerem operatora z `kt_vitals`/`kt_grant` (D9/D14/D18).
+- **Rytm po ciszy:** milczący companion jest odpytywany coraz rzadziej (5 s, podwajane, maks. 60 s;
+  `contracts/companion_backoff`), a pierwsza odpowiedź dowolnego rodzaju (nawet odmowa) wraca do zwykłego rytmu.
+  „Zapisz i połącz” pyta natychmiast i zeruje narastanie. Port, protokół i kontrakt HTTP bez zmian.
+- **Niepotwierdzone w grze:** powyższe kody zmierzono na pętli zwrotnej (gniazda) i na WinHTTP, nie w realnej sesji z każdym
+  z błędów. Sesja 2026-12-25 potwierdziła tylko 12002 na zdalnym serwerze. Odpowiedź 200 companiona z wartościami prawdziwego
+  gracza nadal niepotwierdzona (potrzebny własny serwer 0.54.0 + klient).
