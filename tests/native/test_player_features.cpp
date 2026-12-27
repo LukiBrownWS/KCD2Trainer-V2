@@ -160,6 +160,17 @@ TEST(player_features_dump_chunk_when_requested) {
         act.kind = static_cast<ActionKind>(k);
         dump(action_id(act.kind), build_sp_action_chunk(act));
     }
+    // SPFIX-1: set_stat and raise_all need a name and a target level, so dump them with concrete values;
+    // the Lua test runs them against a mock whose effective level is held below the base.
+    GameAction set_stat;
+    set_stat.kind = ActionKind::SetStat;
+    set_stat.text = "strength";
+    set_stat.a = 30;
+    dump("set_stat", build_sp_action_chunk(set_stat));
+    GameAction raise_all;
+    raise_all.kind = ActionKind::RaiseAll;
+    raise_all.a = 30;
+    dump("raise_all", build_sp_action_chunk(raise_all));
     const std::vector<RepairableItem> items = {{"AAAAAAAA-0000-4000-8000-000000000001", 4}, {"bbbbbbbb-0000-4000-8000-000000000002", 1}};
     dump("repair_table", build_sp_repair_table_chunk(items.data(), items.size(), true));
 }

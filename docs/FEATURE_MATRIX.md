@@ -157,7 +157,7 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `player.needs_rate` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `progress.skill_xp` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.immune_ailments` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
-| `progress.unlock_abilities` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
+| `progress.unlock_abilities` | Player | Gra | Tested | cvar odrzucony w grze 2026-12-27 | wyłączona (D7: bez Lua klienta) | komenda konsoli `wh_rpg_unlockAll 1` (System.ExecuteCommand) | wymaga testu w grze (SPFIX-1: teraz przez komendę konsoli) |
 | `crafting.easy_smithing` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `crafting.safe_sharpening` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `crafting.sharpening_speed` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |

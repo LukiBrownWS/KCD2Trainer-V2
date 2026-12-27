@@ -75,20 +75,35 @@ run("progress.skill_xp", 3) check(math.abs(xp.weapon_sword[2] - 0.20) < 1e-6, "a
 player.soul.GetSkillLevel, player.soul.GetStatLevel = nil, nil
 check(run("progress.skill_xp", 4) == "ok;|progress.skill_xp|", "missing API is an error")
 
-world() -- console variables: set, kept, put back
-for _, id in ipairs({ "progress.unlock_abilities", "crafting.easy_smithing", "crafting.safe_sharpening", "crafting.sharpening_speed" }) do
+world() -- console variables (crafting): set, kept, put back
+for _, id in ipairs({ "crafting.easy_smithing", "crafting.safe_sharpening", "crafting.sharpening_speed" }) do
   check(run(id, 1) == ok, id .. ": " .. cv.kt_out)
 end
-check(cv.wh_rpg_UnlockAll == 1 and cv.wh_pl_BlacksmithPerfectStroke == 1 and cv.wh_pl_BlacksmithQualityLossMultiplier == 0, "set")
+check(cv.wh_pl_BlacksmithPerfectStroke == 1 and cv.wh_pl_BlacksmithQualityLossMultiplier == 0, "set")
 check(cv.wh_pl_SharpeningEffDecMult == 0 and math.abs(cv.wh_pl_SharpeningEffIncMult - 1.2) < 1e-6, "sharpening x3")
 run("crafting.sharpening_speed", 3) check(math.abs(cv.wh_pl_SharpeningEffIncMult - 1.2) < 1e-6, "not multiplied again")
-for _, id in ipairs({ "progress.unlock_abilities", "crafting.easy_smithing", "crafting.safe_sharpening", "crafting.sharpening_speed" }) do
+for _, id in ipairs({ "crafting.easy_smithing", "crafting.safe_sharpening", "crafting.sharpening_speed" }) do
   check(run(id .. ".off", 5) == ok, id .. " off: " .. cv.kt_out)
 end
-check(cv.wh_rpg_UnlockAll == 0 and cv.wh_pl_BlacksmithQualityLossMultiplier == 1 and cv.wh_pl_SharpeningEffDecMult == 1.5
+check(cv.wh_pl_BlacksmithQualityLossMultiplier == 1 and cv.wh_pl_SharpeningEffDecMult == 1.5
   and math.abs(cv.wh_pl_SharpeningEffIncMult - 0.4) < 1e-6, "originals are back")
 System.SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end
-check(run("progress.unlock_abilities", 9) == "ok;|progress.unlock_abilities|", "a protected variable is an error")
+check(run("crafting.easy_smithing", 9) == "ok;|crafting.easy_smithing|", "a protected variable is an error")
+
+world() -- SPFIX-1: unlock abilities is a console COMMAND (wh_rpg_unlockAll 1), not a cvar; GetCVar returns
+        -- nil for it, so the toggle must issue the command through System.ExecuteCommand and not error out.
+local cmd
+System.ExecuteCommand = function(c) cmd = c end
+cv.wh_rpg_UnlockAll = nil
+check(run("progress.unlock_abilities", 1) == ok, "unlock abilities does not error: " .. cv.kt_out)
+check(cmd == "wh_rpg_unlockAll 1", "the game's own console command is issued: " .. tostring(cmd))
+check(run("progress.unlock_abilities.off", 5) == ok, "switching off is a local no-op: " .. cv.kt_out)
+System.ExecuteCommand = nil  -- no console at all: an honest, reported error, not a silent pretend-success
+check(run("progress.unlock_abilities", 6) == "ok;|progress.unlock_abilities|", "no console is a reported error: " .. cv.kt_out)
+-- when wh_rpg_UnlockAll IS a readable, writable cvar, the toggle sets and verifies it
+cv.wh_rpg_UnlockAll = 0
+System.ExecuteCommand = function() error("should use the cvar path") end
+check(run("progress.unlock_abilities", 7) == ok and cv.wh_rpg_UnlockAll == 1, "a readable cvar is set: " .. cv.kt_out)
 
 world() -- effects
 local fall = "4bc0b081-a57e-4e6e-8297-6d9db58b39b2"
@@ -209,5 +224,64 @@ check(math.abs(applied - 75) < 1e-6, "fov 60 * 1.25 = 75: " .. tostring(applied)
 System.GetViewCameraFov = function() return 999 end -- the base is captured once, not re-read
 run("visuals.fov") check(math.abs(applied - 75) < 1e-6, "base not re-read: " .. tostring(applied))
 run("visuals.fov.off") check(math.abs(applied - 60) < 1e-6, "fov restored to the base: " .. tostring(applied))
+
+-- SPFIX-1: set an attribute with a state penalty. GetStatLevel is the EFFECTIVE level, held below the base
+-- that AdvanceToStatLevel sets; GetStatLevelRelative reads the base. A penalty is not a failure; a base that
+-- truly does not move is; without the base-reading function the honest result is Sent, never a false Failed.
+do
+  local base
+  local function soul(opts)
+    opts = opts or {}
+    local s = {
+      GetState = function() return 100 end,
+      GetStatLevel = function(_, k) local b = base[k] return b and math.max(0, b - 1.0037) or nil end,
+      GetSkillLevel = function(_, k) local b = base[k] return b and math.max(0, b - 1.0037) or nil end,
+      GetStatLevelRelative = function(_, k) return base[k] end,
+      GetSkillLevelRelative = function(_, k) return base[k] end,
+      AdvanceToStatLevel = opts.stuck and function() end or function(_, k, v) base[k] = v end,
+      AdvanceToSkillLevel = function(_, k, v) base[k] = v end,
+    }
+    if opts.no_rel then s.GetStatLevelRelative = nil s.GetSkillLevelRelative = nil end
+    return s
+  end
+  local function mk(opts)
+    base = { strength = (opts and opts.start) or 20 }
+    player = { id = "me", soul = soul(opts), actor = { GetMaxHealth = function() return 100 end } }
+    System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
+    cv = { kt_out = "" }
+  end
+  mk()  -- base 20, target 30, effective held ~1 below the base
+  local r = run("set_stat")
+  check(r:sub(1, 5) == "done;", "set_stat with a state penalty is not a failure: " .. r)
+  check(base.strength == 30, "the base reached the target: " .. tostring(base.strength))
+  check(r:find("strength", 1, true) and r:find("\xE2\x86\x92", 1, true), "the result names the attribute and the change: " .. r)
+  mk({ start = 5, stuck = true })  -- the base truly does not move
+  r = run("set_stat")
+  check(r:sub(1, 5) == "fail;" and r:find("strength", 1, true), "a level that truly does not change is a failure: " .. r)
+  check(r:find("by\xC5\x82o", 1, true) and r:find("jest", 1, true), "the failure shows before and after: " .. r)
+  mk({ no_rel = true })  -- the game has no GetStatLevelRelative
+  r = run("set_stat")
+  check(r:sub(1, 5) == "sent;", "without a base reading the result is Sent, not Failed: " .. r)
+end
+
+-- SPFIX-1: one attribute held below the target must not fail the whole raise-all.
+do
+  local base = {}
+  local stuck = "strength"
+  local function rel(_, k) return base[k] or 10 end
+  player = { id = "me", soul = {
+    GetState = function() return 100 end,
+    GetStatLevel = function(_, k) return math.max(0, (base[k] or 10) - 1.0037) end,
+    GetSkillLevel = function(_, k) return math.max(0, (base[k] or 10) - 1.0037) end,
+    GetStatLevelRelative = rel, GetSkillLevelRelative = rel,
+    AdvanceToStatLevel = function(_, k, v) if k ~= stuck then base[k] = v end end,
+    AdvanceToSkillLevel = function(_, k, v) base[k] = v end,
+  }, actor = { GetMaxHealth = function() return 100 end } }
+  System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
+  cv = { kt_out = "" }
+  local r = run("raise_all")
+  check(r:sub(1, 5) ~= "fail;", "one stuck attribute does not fail the whole raise-all: " .. r)
+  check(r:sub(1, 5) == "sent;" and r:find("bez zmiany", 1, true), "it reports the one left behind without failing: " .. r)
+end
 
 print(string.format("%d checks, %d failures", n, fails)) os.exit(fails == 0 and 0 or 1)

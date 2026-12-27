@@ -108,3 +108,32 @@ powodu ze strony Status → Diagnostyka (`no_player_at_address` = format `GetPla
 
 Poprzednia procedura (0.52.0/128, gałąź `ralph/kcd2trainer-v2`, `git show dd1fb00:docs/MP_REAL_TEST_REPORT.md`) została
 zastąpiona; testy 0.52.0 pozostają w repozytorium jako regresja.
+
+## 7. SPFIX-1 — trzy poprawki do sprawdzenia w grze (Single Player, build-054)
+
+Dotyczy zadania 74 (naprawa usterek z sesji 2026-12-27 04:00–04:49). To test w **grze podstawowej** (Single Player),
+nie w KCD:MP: uruchom `KingdomCome.exe`, wczytaj zapis, wstrzyknij trenera (`build-054/KCD2Trainer-V2.exe`), INSERT.
+Dowody: `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` i okno „Historia operacji”.
+
+1. **Przedmioty z modów serwera (Przedmioty → dodawanie).**
+   - Oczekiwane w katalogu: poza sesją KCD:MP lista domyślnie pokazuje tylko klasy z `Tables.pak`; po wybraniu
+     „Więcej filtrów” → „Źródło: mody” pojawiają się klasy z `servermods`.
+   - Dodaj przedmiot z Tables.pak (np. grosze/jedzenie) → w logu `grant(sp): granted … after>before`, w ekwipunku rośnie.
+   - Przełącz „Źródło: mody”, zaznacz kilka klas tylko-modowych, „Dodaj zaznaczone” → każda od razu
+     `grant(sp): refused [unknown_mod_item] … – pochodzi z moda serwera (…)`, **bez** ~3 s pauzy i bez „granted”.
+     Seria np. 50 takich pozycji kończy się w kilka sekund, nie w kilka minut.
+2. **Poziomy atrybutów (Postęp/Gracz → Ustaw atrybut; „Podnieś wszystko”).**
+   - „Ustaw atrybut: Siła 30” i „Zwinność 30”: oczekiwane `action(sp): set_stat - done: strength: … → 30`
+     (nazwa atrybutu i przed→po w logu). Jeśli postać ma karę do poziomu i gra nie udostępnia odczytu bazy —
+     wynik `sent` z informacją, że gra przyjęła polecenie, a poziom efektywny jest obniżony. **Nie** powinno być
+     `failed: poziom się nie zmienił`, gdy atrybut faktycznie podniesiono.
+   - „Podnieś wszystko do 30”: oczekiwane `done: podniesiono: N` albo `sent: podniesiono: N, bez zmiany: M` —
+     **nie** `failed` z powodu jednego atrybutu z karą.
+   - Kontrola: po wyjściu z ekranu postaci atrybuty w grze są na 30 (lub tyle, na ile pozwala stan postaci).
+3. **Odblokuj wszystkie zdolności (Postęp → przełącznik).**
+   - Włącz przełącznik. Oczekiwane: **brak** `player: progress.unlock_abilities wyłączono: gra nie przyjęła zmiany`
+     (dawniej 4/4). Sprawdź w drzewku zdolności/perków, czy punkty/zdolności są odblokowane po wydaniu komendy
+     `wh_rpg_unlockAll 1`. Jeśli mimo to nic się nie odblokowuje, zanotuj — wtedy funkcja idzie do Unavailable z tym
+     dowodem (`KNOWN_ISSUES.md` SPFIX-1), bez dalszych prób omijania.
+
+Żaden z tych wyników nie był jeszcze potwierdzony w grze 0.54.0 (NEEDS HUMAN TEST).

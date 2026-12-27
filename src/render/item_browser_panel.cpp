@@ -37,6 +37,10 @@ void ItemBrowserPanel::draw(SettingsStore* settings, OperationHistory* history, 
                             const std::function<void()>& own_inventory) {
     icon_texture_ = icon_texture;
     icons_ = repo_.icons();
+    // Outside a KCD:MP session the game can only create base-game classes, so hide the mod-only ones by
+    // default (SPFIX-1). The Single Player grant service reports local == true; the "Źródło: mody" filter
+    // still reveals them. In a KCD:MP session the server decides, so nothing is hidden.
+    if (IItemGrantService* s = grant_.load()) model_.query().known_classes_only = s->view().local;
     model_.refresh();
     status_ = repo_.status();  // one locked copy per frame
     if (!ImGui::BeginTabBar("inventory_tabs")) return;

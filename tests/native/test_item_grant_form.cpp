@@ -36,6 +36,27 @@ TEST(grant_form_builds_a_request_from_the_selected_record) {
              std::string("Jasper"));
 }
 
+// SPFIX-1: the request carries whether the base game knows the class and the record's origin, so the
+// Single Player grant can refuse a mod-only class at once, naming the mod.
+TEST(grant_form_marks_whether_the_base_game_knows_the_class) {
+    LocalizationTable en, pl;
+    const ItemDatabase d = build_item_database(
+        {{"item.xml", R"(<ItemClasses><Food Id="a1b2c3d4-0000-4000-8000-000000000001" Name="apple"/></ItemClasses>)", "Tables.pak", "", false},
+         {"item__srv.xml",
+          R"(<ItemClasses><Food Id="b2c3d4e5-0000-4000-8000-000000000002" Name="mod_only"/>
+             <Food Id="a1b2c3d4-0000-4000-8000-000000000001" Name="apple_patched"/></ItemClasses>)",
+          "server mod ashes", "", true}},
+        ItemTypeTables{}, &en, &pl);
+    GrantForm f;
+    // a plain base-game class: known, origin Tables.pak
+    const kt::ItemGrantRequest base = make_grant_request(*d.find("a1b2c3d4-0000-4000-8000-000000000001"), f, Language::English);
+    CHECK(base.base_game_known);  // a mod only overrode a base id -> the base game still has it
+    // a class that exists only in the server mod: not known to the base game, origin names the mod
+    const kt::ItemGrantRequest mod = make_grant_request(*d.find("b2c3d4e5-0000-4000-8000-000000000002"), f, Language::English);
+    CHECK(!mod.base_game_known);
+    CHECK(mod.origin.find("ashes") != std::string::npos);
+}
+
 TEST(grant_form_batch_keeps_order_and_reports_missing_ids) {
     const ItemDatabase d = db();
     GrantForm f;

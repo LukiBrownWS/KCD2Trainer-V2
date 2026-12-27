@@ -25,6 +25,10 @@ struct ItemQuery {
     bool quest_only = false;
     bool hide_quest = false;         // quest_only wins
     ItemSourceFilter source = ItemSourceFilter::All;
+    // Outside a KCD:MP session the game can only create classes from its own Tables.pak, so by default the
+    // browser hides classes that exist only in a server mod (SPFIX-1). An explicit source == ServerMods
+    // still reveals them (the "server mods" filter stays usable).
+    bool known_classes_only = false;
     ItemSort sort = ItemSort::Name;
     Language language = Language::English;  // for sorting by name
 };

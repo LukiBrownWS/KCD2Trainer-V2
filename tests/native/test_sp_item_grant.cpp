@@ -152,7 +152,8 @@ TEST(sp_grant_no_false_success) {
         CHECK(rig.svc.submit(jasper()).empty());
         rig.run(6);
         CHECK(rig.svc.view().current.state == GrantState::GrantedUnconfirmed);
-        CHECK(describe_grant_result(rig.svc.view().current).find("Added") == std::string::npos);
+        // the program writes Polish; an unconfirmed grant must never claim "Dodano"
+        CHECK(describe_grant_result(rig.svc.view().current).find("Dodano") == std::string::npos);
         CHECK_EQ(rig.game.creates, 1);
     }
     Rig refused;
@@ -167,6 +168,56 @@ TEST(sp_grant_no_false_success) {
     dies.run(6);
     CHECK(dies.svc.view().current.state == GrantState::Unknown);
     CHECK_EQ(dies.game.creates, 1);
+}
+
+// SPFIX-1: a class that lives only in a KCD:MP server mod cannot be created by the base game. With no
+// increment it is refused on the first count, naming the mod - not waited out for the confirm window and
+// ended in a bare "NIE potwierdzono" as it was in the real game of 2026-12-27.
+TEST(sp_grant_refuses_a_mod_only_class_at_once_naming_the_mod) {
+    Rig rig;
+    rig.game.give = 0;  // the base game creates nothing for a class it does not know
+    ItemGrantRequest r = jasper(1);
+    r.base_game_known = false;
+    r.origin = "server mod ashes";
+    CHECK(rig.svc.submit(r).empty());
+    rig.run(1);  // one second, far below kSpGrantConfirmSeconds
+    const auto v = rig.svc.view();
+    CHECK(v.current.state == GrantState::Refused);
+    CHECK_EQ(v.current.code, std::string("unknown_mod_item"));
+    const std::string t = describe_grant_result(v.current);
+    CHECK(t.find("moda serwera") != std::string::npos);
+    CHECK(t.find("ashes") != std::string::npos);
+    CHECK(t.find("Dodano") == std::string::npos);
+    CHECK(!v.busy);
+}
+
+// A player who actually has the mod installed in the base game still gets the real increment -> Granted.
+TEST(sp_grant_a_mod_class_present_in_the_game_still_confirms) {
+    Rig rig;
+    rig.game.give = 1;  // the class is in fact installed here: the count grows
+    ItemGrantRequest r = jasper(1);
+    r.base_game_known = false;
+    r.origin = "server mod ashes";
+    CHECK(rig.svc.submit(r).empty());
+    rig.run(1);
+    CHECK(rig.svc.view().current.state == GrantState::Granted);
+}
+
+// A whole series of mod-only items is refused quickly, not one 3-second wait per item (300 s for 100).
+TEST(sp_grant_series_of_mod_items_does_not_wait_out_each_confirm_window) {
+    Rig rig;
+    rig.game.give = 0;
+    std::vector<ItemGrantRequest> batch;
+    for (int i = 0; i < 100; ++i) {
+        ItemGrantRequest r = jasper(1);
+        r.base_game_known = false;
+        r.origin = "server mod ashes";
+        batch.push_back(r);
+    }
+    CHECK(rig.svc.submit_batch(batch).empty());
+    rig.run(40);  // 100 * kSpGrantConfirmSeconds would be 300 s
+    CHECK_EQ(rig.svc.view().batch.refused, 100);
+    CHECK(!rig.svc.view().busy);
 }
 
 TEST(sp_grant_refuses_without_channel_or_player) {

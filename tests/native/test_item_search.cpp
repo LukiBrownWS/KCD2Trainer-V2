@@ -139,3 +139,26 @@ TEST(item_search_large_dataset_is_fast) {
     CHECK_EQ(hits.size(), static_cast<std::size_t>(11));  // food_9999 and food_99990..99999
     CHECK(ms < 500.0);
 }
+
+// SPFIX-1: outside a KCD:MP session the browser hides classes that exist only in a server mod (the base
+// game cannot create them), but the "server mods" source filter still reveals them.
+TEST(item_search_known_classes_only_hides_mod_only_items_but_the_mod_filter_reveals_them) {
+    LocalizationTable en, pl;
+    const ItemDatabase d = build_item_database(
+        {{"item.xml", R"(<ItemClasses><Food Id="aaaaaaaa-0000-4000-8000-000000000001" Name="base_food"/></ItemClasses>)",
+          "Tables.pak", "", false},
+         {"item__srv.xml", R"(<ItemClasses><Food Id="bbbbbbbb-0000-4000-8000-000000000002" Name="mod_only_food"/></ItemClasses>)",
+          "server mod ashes", "", true}},
+        ItemTypeTables{}, &en, &pl);
+    ItemSearchIndex idx(d);
+    ItemQuery q;
+    CHECK_EQ(idx.run(q).size(), static_cast<std::size_t>(2));  // default: both are shown
+    q.known_classes_only = true;
+    const auto known = idx.run(q);
+    CHECK_EQ(known.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(d.records()[known[0]].id, std::string("aaaaaaaa-0000-4000-8000-000000000001"));
+    q.source = ItemSourceFilter::ServerMods;  // the mod filter still reveals the mod-only class
+    const auto mods = idx.run(q);
+    CHECK_EQ(mods.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(d.records()[mods[0]].id, std::string("bbbbbbbb-0000-4000-8000-000000000002"));
+}

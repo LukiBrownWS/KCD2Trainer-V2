@@ -5,7 +5,7 @@ namespace kt::items {
 bool ItemBrowserModel::same(const ItemQuery& a, const ItemQuery& b) {
     return a.text == b.text && a.families == b.families && a.category == b.category && a.include_dev == b.include_dev &&
            a.include_npc_tools == b.include_npc_tools && a.quest_only == b.quest_only && a.hide_quest == b.hide_quest && a.source == b.source &&
-           a.sort == b.sort && a.language == b.language;
+           a.known_classes_only == b.known_classes_only && a.sort == b.sort && a.language == b.language;
 }
 
 void ItemBrowserModel::refresh() {

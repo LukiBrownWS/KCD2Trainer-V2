@@ -1,4 +1,43 @@
 
+## 2026-12-27 — SPFIX-1: trzy usterki potwierdzone w prawdziwej grze (gałąź `ralph/kcd2trainer-v2-054`, zadanie 74)
+
+Cel: naprawa trzech funkcji, które w sesji gry podstawowej 2026-12-27 04:00–04:49 (build f88f1b5, `trainer.log`, `history.json`)
+nie dały oczekiwanego wyniku. Dowody w logu: `grant(sp): granted (unconfirmed) … before=0 after=0` seriami co ~3 s (przedmioty
+z modów serwera), `action(sp): set_stat - failed: poziom się nie zmienił (29.8421)` i `raise_all - failed: podniesiono: 6, bez
+zmiany: 1`, oraz `player: progress.unlock_abilities wyłączono: gra nie przyjęła zmiany` (4×).
+
+- **Problem 1 — przedmioty z modów serwera (SP).** `ItemGrantRequest` dostał `base_game_known` i `origin`
+  (`src/contracts/item_grant.hpp`); `make_grant_request` wylicza je z rekordu (`src/render/item_grant_form.cpp`,
+  nowy helper `item_known_to_base_game` w `src/catalog/item_model.*` = `!from_mod` albo `"Tables.pak"` w `overrides`).
+  `src/engine/sp_item_grant.cpp`: gdy liczba sztuk się nie zmieniła, a klasa jest spoza Tables.pak — natychmiastowa
+  odmowa `unknown_mod_item` z nazwą moda, bez czekania na okno potwierdzenia (było: 3 s i „NIE potwierdzono”). Klasa
+  z Tables.pak i klasa moda faktycznie zainstalowanego w grze podstawowej działają jak dotąd; w sesji KCD:MP decyduje serwer.
+  Katalog poza sesją KCD:MP domyślnie ukrywa klasy tylko-modowe (`ItemQuery::known_classes_only`,
+  `src/catalog/item_search.cpp`, ustawiane z `view().local` w `src/render/item_browser_panel.cpp`); filtr „Źródło: mody” nadal je pokazuje.
+- **Problem 2 — poziomy atrybutów (SP).** `src/engine/sp_game_actions.cpp`: `set_level`, `RaiseAll`, `MaxWeaponSkills`,
+  `MaxMarksmanship` czytają poziom **bazowy** przez `GetStatLevelRelative`/`GetSkillLevelRelative` (pcall; brak funkcji = nil),
+  bo `GetStatLevel` zwraca poziom **efektywny** obniżony stanem postaci (dwa atrybuty czytały 28.9963). Gdy baza osiąga cel →
+  `done`; gdy baza czytelna i nadal poniżej → `fail` z wartością przed/po; gdy bazy nie da się odczytać → `sent` („gra przyjęła
+  polecenie, poziom efektywny bywa obniżony”), nigdy fałszywe `fail`. Jeden atrybut bez zmiany nie robi porażki z całego
+  `raise_all` (teraz `sent`). Wynik i log podają nazwę atrybutu i wartość przed→po (`finish()` loguje tekst także dla done/sent).
+- **Problem 3 — unlock_abilities (SP).** `src/engine/player_features.cpp`: `wh_rpg_UnlockAll` to komenda konsoli, nie cvar
+  (skrypt gry `Quests/Debug/Haste/rpg.xml` uruchamia `wh_rpg_unlockAll 1`). `System.GetCVar` zwraca dla niej nil, więc dawny
+  `cvar()` asertował i wyłączał przełącznik co przebieg. Teraz: gdy to czytelny cvar — ustaw i zweryfikuj (odrzucenie zapisu /
+  inny odczyt = błąd); inaczej wydaj komendę przez `System.ExecuteCommand('wh_rpg_unlockAll 1')` (bez odczytu zwrotnego, więc
+  bez błędu). Przywracanie puste (odblokowania nie da się cofnąć). Opis w `src/contracts/game_actions.cpp` zaktualizowany.
+- **Testy (TDD).** `tests/native/test_sp_item_grant.cpp`: natychmiastowa odmowa z nazwą moda, seria 100 pozycji-modów bez
+  czekania 300 s, klasa moda obecna w grze mimo to potwierdzona; poprawiona asercja „Added”→„Dodano” (program pisze po polsku).
+  `tests/native/test_item_grant_form.cpp`: `base_game_known`/`origin`. `tests/native/test_item_search.cpp`: `known_classes_only`
+  ukrywa klasy tylko-modowe, filtr modów je pokazuje. `tests/native/test_player_features.cpp`: zrzut `set_stat`/`raise_all` z
+  parametrami. `tests/lua/test_sp_features.lua`: set_stat z karą → done, baza bez zmian → fail, brak funkcji bazowej → sent;
+  raise_all z jednym nieruchomym atrybutem → nie fail; unlock_abilities przez ExecuteCommand, brak konsoli = błąd, czytelny cvar = zapis.
+- **Wynik.** `./scripts/test.sh --build-dir build-054`: 575 testów natywnych (568 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów,
+  kontrakt SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED** (gra i launcher nie działały).
+  Codex niedostępny (limit do 2027-01-14) — zmiana nieprzejrzana przez Codex, tylko własny przegląd diffu.
+- **NEEDS HUMAN TEST (klient 0.54.0):** (1) seria „dodaj wszystkie” nie zawiesza się na przedmiotach z modów (odmowa od razu);
+  (2) „Ustaw atrybut: Siła/Zwinność 30” nie kończy się „poziom się nie zmienił”, a `raise_all` nie failuje przez jeden atrybut;
+  (3) „Odblokuj wszystkie zdolności” faktycznie odblokowuje (komenda konsoli). Procedura: `docs/MP_REAL_TEST_REPORT.md`.
+
 ## 2026-12-27 — INDEP-2: naprawa regresji SP→MP i izolacja modułów (gałąź `ralph/kcd2trainer-v2-054`, zadanie 63)
 
 Cel: naprawa czterech problemów z audytu INDEP-1 (zadanie 62, werdykt FAIL). Decyzja i uzasadnienie: `docs/DECISIONS.md` D23.

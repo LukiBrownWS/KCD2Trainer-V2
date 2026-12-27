@@ -21,7 +21,7 @@ constexpr ToggleInfo kToggles[] = {
     {"player.needs_rate", "Tempo głodu i zmęczenia", "0 = nie rosną, 1 = jak w grze", 0, 1, 0.5, "%.2fx"},
     {"progress.skill_xp", "Doświadczenie umiejętności i atrybutów", "Dokłada resztę do każdego zdobytego doświadczenia", 1, 20, 2, "%.1fx"},
     {"player.immune_ailments", "Odporność na dolegliwości", "Usuwa krwawienie, urazy, zatrucie, przejedzenie i zarazę, gdy się pojawią"},
-    {"progress.unlock_abilities", "Odblokuj wszystkie zdolności", "Własny przełącznik gry (wh_rpg_UnlockAll)"},
+    {"progress.unlock_abilities", "Odblokuj wszystkie zdolności", "Komenda konsoli gry (wh_rpg_unlockAll 1) – gra nie potwierdza wyniku"},
     {"crafting.easy_smithing", "Bezpieczne kucie", "Idealne uderzenia, przedmiot nie pęka, nie stygnie i nie traci jakości"},
     {"crafting.safe_sharpening", "Bezpieczne ostrzenie", "Zły kąt nie psuje ostrza"},
     {"crafting.sharpening_speed", "Szybkość ostrzenia", "Mnożnik postępu ostrzenia", 1, 10, 3, "%.1fx"},

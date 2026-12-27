@@ -3,6 +3,32 @@
 Zasada tego pliku: zapisujemy nie tylko błąd, ale też co już PRÓBOWALIŚMY i jaki był wynik — żeby nie
 powtarzać eksperymentu bez nowych dowodów. Patrz skill `input-capture-debugging` po pełny kontekst.
 
+## SPFIX-1 (2026-12-27): trzy usterki z prawdziwej gry — naprawione w kodzie, wymagają ponownego testu
+
+Źródło: sesja gry podstawowej 2026-12-27 04:00–04:49 (`trainer.log`, `history.json`).
+
+- **Przedmioty z modów serwera w SP.** Gra podstawowa `inventory:CreateItem` tworzy tylko klasy z własnego
+  `Tables.pak`; klasa istniejąca wyłącznie w `%LOCALAPPDATA%\KcdMp\servermods` nie powstaje i liczba sztuk się
+  nie zmienia. Wcześniej każda taka pozycja czekała pełne okno potwierdzenia (~3 s) i kończyła się „NIE
+  potwierdzono”. Naprawa: `ItemGrantRequest.base_game_known` + natychmiastowa odmowa `unknown_mod_item` z nazwą
+  moda (`sp_item_grant.cpp`); katalog poza KCD:MP domyślnie je ukrywa (`known_classes_only`), filtr „Źródło: mody”
+  nadal pokazuje. **Ograniczenie trwałe:** przedmioty tylko-modowe da się dodać wyłącznie w sesji KCD:MP na serwerze,
+  który je ma (przez `kt_grant`) — nie w grze podstawowej.
+- **Poziomy atrybutów: efektywny vs bazowy.** `soul:GetStatLevel` zwraca poziom **efektywny**, który stan postaci
+  (debuffy, obciążenie) obniża poniżej poziomu **bazowego** ustawianego przez `AdvanceToStatLevel` — w grze dwa
+  atrybuty czytały identyczne 28.9963, więc porównanie `efektywny >= cel` dawało fałszywe „poziom się nie zmienił”.
+  Naprawa czyta bazę przez `GetStatLevelRelative`/`GetSkillLevelRelative` (jeśli gra je udostępnia; pcall, nil =
+  brak). **Niepewność (wymaga gry):** semantyka `GetStatLevelRelative` nie jest potwierdzona w grze — jeśli jej nie
+  ma albo zwraca co innego niż poziom bazowy, wynik to `sent` (gra przyjęła polecenie, efektywny bywa obniżony), nie
+  `done`. To celowe: nigdy fałszywe `fail`, ale też nie fałszywe „potwierdzone”.
+- **unlock_abilities to komenda konsoli, nie cvar.** `wh_rpg_UnlockAll` jest komendą (`wh_rpg_unlockAll 1` w skrypcie
+  gry `Quests/Debug/Haste/rpg.xml`), a nie zmienną — `System.GetCVar` zwraca dla niej nil, więc stary `cvar()` co
+  przebieg asertował i wyłączał przełącznik z „gra nie przyjęła zmiany” (4/4 w grze). Naprawa wydaje komendę przez
+  `System.ExecuteCommand`. **Niepewność (wymaga gry):** `System.ExecuteCommand` nie daje odczytu zwrotnego, więc
+  trener nie potwierdza odblokowania — status pozostaje „wymaga testu w grze”, nie „RealGameVerified”. Gdyby okazało
+  się, że w kliencie 0.54.0 ani cvar, ani komenda nie działają, funkcję należy oznaczyć Unavailable z tym dowodem
+  (dotąd brak takiego dowodu — komenda to droga, której używa sama gra).
+
 ## UNIFY-1 (2026-12-27): wygląd menu po usunięciu zakładki „Multiplayer" — nie sprawdzony w grze
 
 Usunięto zakładkę „Multiplayer"; status serwera i ustawienia companiona są teraz na stronie Status

@@ -64,4 +64,9 @@ struct ItemRecord {
     const std::string& description(Language lang) const;
 };
 
+// Whether the base game's own Tables.pak defines this class, so the game can create it in a non-KCD:MP
+// session. True for a plain base record, and for a server-mod record that only overrides an id the base
+// game already has; false for a class that exists only in a server mod (the base game never created it).
+bool item_known_to_base_game(const ItemRecord& r);
+
 }  // namespace kt::items

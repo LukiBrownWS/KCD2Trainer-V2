@@ -135,6 +135,19 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   (+2), `test_player_features` (+2). 570 testów (563 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27,
   `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, build `build-054`. Codex niedostępny (limit do
   2027-01-14). **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
+  **Zadanie 74 kolejki (2026-12-27, SPFIX-1): trzy usterki potwierdzone w prawdziwej grze (build f88f1b5).** (1) Przedmioty
+  z modów serwera w SP — natychmiastowa odmowa `unknown_mod_item` z nazwą moda, bez 3 s czekania; katalog poza KCD:MP domyślnie
+  ukrywa klasy tylko-modowe (`known_classes_only`), filtr modów zostaje (`ItemGrantRequest.base_game_known`/`origin`,
+  `item_known_to_base_game`, `sp_item_grant.cpp`, `item_search.cpp`, `item_browser_panel.cpp`). (2) Poziomy atrybutów —
+  `set_level`/`RaiseAll`/`MaxWeaponSkills`/`MaxMarksmanship` czytają poziom bazowy przez `GetStatLevelRelative`/
+  `GetSkillLevelRelative` (bo `GetStatLevel` zwraca efektywny, obniżony stanem — w grze 28.9963); baza≥cel→done, baza<cel→fail
+  z przed/po, brak funkcji→sent (nie fałszywe fail); jeden atrybut bez zmiany nie failuje `raise_all`; wynik i log podają nazwę
+  i przed→po. (3) `progress.unlock_abilities` — `wh_rpg_UnlockAll` to komenda konsoli, nie cvar; teraz przez
+  `System.ExecuteCommand('wh_rpg_unlockAll 1')`, bez asercji wyłączającej przełącznik. 575 testów (568 PASS, 0 FAIL, 7 SKIP live),
+  Lua 0 błędów, kontrakt SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, build `build-054`.
+  Codex niedostępny (limit do 2027-01-14) — nieprzejrzane przez Codex. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN
+  TEST — procedura w `MP_REAL_TEST_REPORT.md`, sekcja SPFIX-1).** Trwałe ograniczenie: przedmioty tylko-modowe działają jedynie
+  w sesji KCD:MP (`KNOWN_ISSUES.md` SPFIX-1).
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

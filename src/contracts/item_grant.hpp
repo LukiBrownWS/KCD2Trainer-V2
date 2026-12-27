@@ -27,6 +27,12 @@ struct ItemGrantRequest {
     int max_quality = 1;                // the local record's MaxQuality (Single Player quality bands)
     bool quest = false;                 // the local record's IsQuestItem
     std::optional<double> unit_weight;  // the local record's Weight - display cross-check only
+    // Single Player only: whether the base game's Tables.pak defines this class. A class that exists only
+    // in a KCD:MP server mod cannot be created by the game outside that server's session, so the SP grant
+    // refuses it at once (naming the mod) instead of waiting out the confirm window (SPFIX-1). Defaults true:
+    // a request whose origin is unknown is still attempted.
+    bool base_game_known = true;
+    std::string origin;  // the record's origin label ("Tables.pak" or "server mod <modid>"), for the message
 };
 
 // Granted: the server's records grew by the amount. GrantedUnconfirmed: the server ordered the give

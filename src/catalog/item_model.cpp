@@ -130,4 +130,11 @@ const std::string& ItemRecord::description(Language lang) const {
     return first.empty() ? (lang == Language::Polish ? desc_en : desc_pl) : first;
 }
 
+bool item_known_to_base_game(const ItemRecord& r) {
+    if (!r.from_mod) return true;
+    for (const auto& o : r.overrides)
+        if (o == "Tables.pak") return true;
+    return false;
+}
+
 }  // namespace kt::items

@@ -323,6 +323,16 @@ void ScriptItemGrantService::on_main_tick(double now) {
         current_.after = after;
     }
     if (counted && after - before == r.amount) return finish(GrantState::Granted, "granted", "", now);
+    // A class that exists only in a KCD:MP server mod: the base game never created it, so no increment at
+    // all means it is not installed here. Refuse at once, naming the mod, instead of waiting out the confirm
+    // window and ending in a bare "NIE potwierdzono" (SPFIX-1). A player who does have the mod still reaches
+    // the Granted branch above on the real increment; in a KCD:MP session the server decides, not this code.
+    if (counted && after == before && !r.base_game_known)
+        return finish(GrantState::Refused, "unknown_mod_item",
+                      "gra nie zna tej klasy – pochodzi z moda serwera" +
+                          (r.origin.empty() ? std::string() : " (" + r.origin + ")") +
+                          "; w grze podstawowej dodać można tylko przedmioty z Tables.pak",
+                      now);
     if (now - started < kSpGrantConfirmSeconds) return;
     if (!counted) return finish(GrantState::Unknown, "count_failed", "nie udało się odczytać ekwipunku po dodaniu", now);
     if (after == before && flag != "ok")

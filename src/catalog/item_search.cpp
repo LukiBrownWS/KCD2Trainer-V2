@@ -104,6 +104,9 @@ std::vector<std::uint32_t> ItemSearchIndex::run(const ItemQuery& q) const {
         if (q.quest_only ? !r.quest : q.hide_quest && r.quest) continue;
         if (q.source == ItemSourceFilter::BaseGame && r.from_mod) continue;
         if (q.source == ItemSourceFilter::ServerMods && !r.from_mod) continue;
+        // Default outside KCD:MP: only classes the base game can create, unless the player explicitly asked
+        // for the server-mod source.
+        if (q.known_classes_only && q.source != ItemSourceFilter::ServerMods && !item_known_to_base_game(r)) continue;
         bool ok = true;
         for (const auto& w : words)
             if (haystack_[i].find(w) == std::string::npos) {

@@ -12,6 +12,8 @@ ItemGrantRequest make_grant_request(const ItemRecord& r, const GrantForm& f, Lan
     q.unit_weight = r.weight;
     q.max_quality = r.max_quality.value_or(1);
     q.quest = r.quest;
+    q.base_game_known = item_known_to_base_game(r);
+    q.origin = r.origin;
     return q;
 }
 
