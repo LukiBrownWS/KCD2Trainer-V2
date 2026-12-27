@@ -726,6 +726,9 @@ bool Dx12Renderer::ensure_imgui_context_and_win32_backend(HWND hwnd, std::string
         // positions are ever wanted.
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
+        // ESP-1: error recovery stays on (default) so a mis-stacked frame is rewound instead of crashing,
+        // but its assert is turned off - a recoverable UI error must never halt the game we are injected in.
+        io.ConfigErrorRecoveryEnableAssert = false;
         kt::render::add_ui_font(io);  // Stage 3: Polish/Czech item names need Latin Extended-A glyphs
         kt::render::apply_theme();
         imgui_context_initialized_ = true;

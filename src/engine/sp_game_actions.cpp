@@ -97,7 +97,11 @@ std::string set_level(bool stat, const std::string& name, double level) {
            "local function eff() local ok, v = pcall(s." + get + ", s, nm) return ok and tonumber(v) or nil end\n"
            "local before = eff()\n"
            "if before == nil then return fail('gra nie zna: ' .. nm) end\n"
-           "if want > before then s:" + set + "(nm, want) end\n"
+           // The game only ever raises a level; a target below the current read is refused (not a false
+           // "done: 25 -> 25"). A target equal to the current read is already achieved - nothing to do.
+           "if want < before then return fail('gra pozwala tylko podnosić poziom (teraz ' .. num(before) .. ')') end\n"
+           "if want == before then return done(nm .. ': poziom ' .. num(before) .. ' już osiągnięty') end\n"
+           "s:" + set + "(nm, want)\n"
            "local now = eff() or before\n"
            "if now >= want then done(nm .. ': ' .. num(before) .. ' → ' .. num(now))\n"
            "else sent(nm .. ': ' .. num(before) .. ' → ' .. num(now) .. ' (cel ' .. want .. '); poziom efektywny bywa obniżony stanem postaci') end\n";

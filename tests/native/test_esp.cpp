@@ -115,6 +115,67 @@ TEST(esp_scanner_runs_no_lua_in_a_multiplayer_session) {
     CHECK(!s.unavailable_reason().empty() && !s.frame().valid);
 }
 
+TEST(esp_scanner_keeps_the_last_frame_through_a_single_bad_reply) {
+    // ESP-1: one unparseable frame must not switch the whole feature off - it keeps the last good frame and
+    // goes on refreshing.
+    Fake g;
+    EspScanner s(g, [] { return true; });
+    s.set_unavailable("");
+    s.set_request({50, 0, "p", false});
+    double now = 1;
+    g.reply = std::string(kHead) + "11|p;1;2;3;;A|.";
+    s.on_main_tick(now += 0.02);
+    CHECK(s.frame().valid && s.frame().entities && s.frame().entities->size() == 1);
+    g.reply = "garbage, not an esp reply";
+    s.on_main_tick(now += 0.02);
+    CHECK(s.frame().valid);  // not dropped by a single bad frame
+    g.reply = std::string(kHead) + "11|p;4;5;6;;B|.";
+    s.on_main_tick(now += 0.02);
+    CHECK(s.frame().valid && s.frame().entities && s.frame().entities->size() == 1);  // still refreshing
+}
+
+TEST(esp_scanner_recovers_on_its_own_after_the_error_backoff) {
+    // ESP-1: a run of errors backs the scanner off and drops the frame, but it recovers by itself once the
+    // game answers again - no manual toggle.
+    Fake g;
+    std::vector<std::string> logs;
+    EspScanner s(g, [] { return true; }, [&](const std::string& l) { logs.push_back(l); });
+    s.set_unavailable("");
+    s.set_request({50, 0, "p", false});
+    double now = 1;
+    g.reply = std::string(kHead) + "11|p;1;2;3;;A|.";
+    s.on_main_tick(now += 0.02);
+    CHECK(s.frame().valid);
+    g.reply = "still not an esp reply";
+    for (int i = 0; i < 40; ++i) s.on_main_tick(now += 0.02);
+    CHECK(!s.frame().valid);       // after the cap it drops and backs off
+    CHECK_EQ(logs.size(), 1u);     // said so once
+    g.reply = std::string(kHead) + "11|p;4;5;6;;B|.";
+    s.on_main_tick(now += 6);      // past the 5 s back-off, the game answers again
+    CHECK(s.frame().valid && s.frame().entities && s.frame().entities->size() == 1);
+}
+
+TEST(esp_scanner_recovers_after_a_save_load_without_a_manual_toggle) {
+    // ESP-1: loading a save means "no player" for a moment and wipes the game's Lua state (KT2ESP gone). The
+    // scanner drops the stale frame, sets itself up again and resumes - the request is never touched.
+    Fake g;
+    EspScanner s(g, [] { return true; });
+    s.set_unavailable("");
+    s.set_request({50, 0, "p", false});
+    double now = 1;
+    g.reply = std::string(kHead) + "11|p;1;2;3;;A|.";
+    s.on_main_tick(now += 0.02);
+    CHECK(s.frame().valid);
+    g.reply = "no_player";  // the save is loading
+    s.on_main_tick(now += 0.02);
+    CHECK(!s.frame().valid);
+    g.set_up = false;  // the load reset the Lua state: KT2ESP has to be rebuilt
+    g.reply = std::string(kHead) + "11|p;7;8;9;;C|.";
+    s.on_main_tick(now += 0.3);  // past the 0.25 s pause the no_player reply set
+    CHECK(s.frame().valid && s.frame().entities && s.frame().entities->size() == 1);
+    CHECK(g.set_up);  // it ran the setup chunk again by itself
+}
+
 TEST(esp_request_follows_the_options) {
     LiveOptions o;
     CHECK(!esp_request(o).any());

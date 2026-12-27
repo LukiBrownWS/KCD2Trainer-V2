@@ -107,6 +107,13 @@ run("progress.unlock_abilities", 30)
 check(calls == 3, "after switching off, re-enabling issues the command again: " .. calls)
 System.ExecuteCommand = nil  -- no console at all: an honest, reported error, not a silent pretend-success
 check(run("progress.unlock_abilities", 40):find("|progress.unlock_abilities=", 1, true), "no console is a reported error: " .. cv.kt_out)
+-- a failed command leaves NO "issued" marker, so a pass 1 s later reports the error again, never a silent
+-- pretend-success inside the 5 s window (the marker is set only after the command has actually gone out)
+world()
+cv.wh_rpg_UnlockAll = nil
+System.ExecuteCommand = nil
+check(run("progress.unlock_abilities", 1):find("|progress.unlock_abilities=", 1, true), "no console: the first pass errors: " .. cv.kt_out)
+check(run("progress.unlock_abilities", 2):find("|progress.unlock_abilities=", 1, true), "no console: a pass 1 s later still errors, not a silent success: " .. cv.kt_out)
 -- when wh_rpg_UnlockAll IS a readable, writable cvar, the toggle sets and verifies it, and switching off puts it back
 world()
 cv.wh_rpg_UnlockAll = 0
@@ -284,6 +291,23 @@ do
   local r = run("set_stat")
   check(r:find("strength", 1, true) and r:find("\xE2\x86\x92", 1, true), "the result names the attribute and the change: " .. r)
   check(r:find("stanem postaci", 1, true), "the Sent result explains the state penalty: " .. r)
+end
+
+-- A (SPFIX-1 regression): a target BELOW the current read is refused, not a false "done: 40 -> 40", and
+-- AdvanceTo* is not called (the game only ever raises a level). The dumped set_stat targets level 30.
+do
+  local advanced = false
+  player = { id = "me", soul = {
+    GetState = function() return 100 end, GetDerivedStat = function() return 150 end,
+    GetStatLevel = function() return 40 end, GetSkillLevel = function() return nil end,
+    AdvanceToStatLevel = function() advanced = true end, AdvanceToSkillLevel = function() advanced = true end },
+    actor = { GetMaxHealth = function() return 100 end } }
+  System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
+  cv = { kt_out = "" } RPG = { SkillCap = 30 }
+  local r = run("set_stat")
+  check(r:sub(1, 5) == "fail;", "a target below the read is a fail, not a false done: " .. r)
+  check(r:find("tylko podnosi", 1, true), "it says the game only raises the level: " .. r)
+  check(not advanced, "AdvanceTo* is not called for a target below the read: advanced=" .. tostring(advanced))
 end
 
 -- SPFIX-2: one attribute held below the target must NOT be counted as raised (the old else branch did, turning

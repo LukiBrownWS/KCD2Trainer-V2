@@ -1441,3 +1441,41 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   `KcdMp_launcher.exe`; nic nie wstrzykiwano, nic nie zamykano).
 - **Nie sprawdzone (NEEDS HUMAN TEST):** zachowanie w prawdziwej grze z klientem 0.54.0 (procedura: `MP_REAL_TEST_REPORT.md`).
   Codex niedostępny (limit do 2027-01-14) — zmiana przejrzana tylko własnym przeglądem diffu.
+
+## 2026-12-27 — Zadanie 88 kolejki: ESP-1, ciągłe renderowanie ESP + poprawki audytu SPFIX-2 (A, B)
+
+- **Problem (audyt):** `DrawLatch` (`core/guard.hpp`, `render/dx12_hook.cpp`) po jednym wyjątku w treści dowolnej strony menu
+  wyłączał do restartu gry **całe** rysowanie — menu, ESP i celownik. ESP miało więc znikać na stałe z powodu błędu
+  niezwiązanego z nim samym.
+- **ESP-1 — granica błędu per strona (`render/draw_guard.*` nowe, `render/main_window.*`):** `draw_in_boundary(body)` robi
+  `ImGui::ErrorRecoveryStoreState` przed `body` i `ErrorRecoveryTryToRecoverState` po wyjątku (ImGui 1.91.9), więc wyjątek w
+  treści strony nie przepuszcza się do `DrawLatch` i nie zostawia otwartego okna / niezrównoważonego stosu id. Treść strony
+  (`draw_page`/`draw_search`) rysowana w `draw_page_guarded`: wyjątek **wyłącza tylko tę stronę** do restartu (mapa
+  `page_errors_`, powód + linia w `trainer.log`), reszta stron, menu i ESP rysują dalej. `DrawLatch` zostaje jako ostatnia
+  granica dla błędów samego renderera.
+- **ESP-1 — ciągłość ESP (`render/main_window.cpp frame()`):** `set_request()`/`frame()` wołane bez ImGui, bezwarunkowo, przed
+  i niezależnie od `draw_window` (menu) i wybranej strony — ESP rysuje i odświeża przy zamkniętym i otwartym menu, na dowolnej
+  stronie. Samo rysowanie ESP, celownika, szybkiego paska i toastu w osobnych `draw_in_boundary` — błąd pojedynczej klatki
+  pomija tylko tę klatkę (ponawia w następnej), nie wywala `DrawLatch`.
+- **ESP-1 — odzyskiwanie (`engine/esp_scan.cpp`, bez zmian logiki — potwierdzone testami):** jedna zła odpowiedź nie zrzuca
+  ostatniej ramki; po serii błędów skaner cofa się i wraca sam, gdy gra znów odpowiada; `no_player` (wczytanie zapisu) zrzuca
+  nieaktualną ramkę i wznawia — wczytanie zapisu czyści stan Lua (`KT2ESP`), skaner sam uruchamia setup ponownie, bez ręcznego
+  przełączania funkcji.
+- **`render/dx12_renderer.cpp`:** `io.ConfigErrorRecoveryEnableAssert = false` — odzyskiwanie zostaje włączone (domyślnie),
+  ale jego `IM_ASSERT` nie zatrzyma gry.
+- **A (`engine/sp_game_actions.cpp set_level`):** cel poniżej odczytu znów daje `fail` „gra pozwala tylko podnosić poziom
+  (teraz N)" (koniec fałszywego „strength: 25 → 25"); cel równy odczytowi → `done` „poziom N już osiągnięty"; `AdvanceTo*`
+  wołane tylko gdy cel > odczyt.
+- **B (`engine/player_features.cpp` AbilitiesUnlocked):** znacznik `F.abilities_t` ustawiany **dopiero po** udanym
+  `System.ExecuteCommand` (wcześniej `fresh('abilities',5)` zapisywał go przed komendą). Brak konsoli / rzut komendy = znacznik
+  nietknięty, więc ponowne włączenie w ciągu 5 s znów zgłasza błąd, nie cichy sukces.
+- **Testy (TDD RED→GREEN):** nowy `tests/native/test_draw_guard.cpp` (3) — headless ImGui: odzyskanie stosu po rzucie, powód,
+  czysty przebieg; nowy `tests/native/test_main_window_esp.cpp` (1) — headless `MainWindow::frame()`: `set_request` wołane przy
+  zamkniętym i otwartym menu, żądanie idzie za opcjami, nie za stanem menu; `tests/native/test_esp.cpp` +3 (zła ramka, back-off,
+  wczytanie zapisu); `tests/lua/test_sp_features.lua` +A (cel poniżej odczytu = fail, `AdvanceTo*` nie wołane) +B (dwa przebiegi
+  1 s bez konsoli, oba zgłaszają błąd).
+- **Wyniki:** testy natywne **604: 597 PASS, 0 FAIL, 7 SKIP** (live, `KT_LIVE_*`); testy Lua 0 błędów; kontrakt SDK 27 sygnatur;
+  `check_layers`/`check_targets`/`check_distribution`: **OK**; **DLL SMOKE PASSED** (gra i launcher nie działały); czysty build
+  Release `build-054` (`rm -rf` przed). SHA256: EXE `ce769083…cb42b90b`, DLL `3484d430…a1404352`, ItemGiver `6816ae25…27ecb8e0`.
+- **Nie sprawdzone (NEEDS HUMAN TEST):** ESP widoczne przy zamkniętym menu przez 10 min i po wczytaniu zapisu w grze z klientem
+  0.54.0 (procedura: `MP_REAL_TEST_REPORT.md`, sekcja ESP-1). Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny.

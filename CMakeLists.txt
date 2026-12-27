@@ -126,7 +126,8 @@ if(WIN32)
   set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp src/render/dx12_renderer.cpp src/render/win32_input.cpp
     src/render/liveness_diagnostic.cpp src/render/proof_of_life.cpp src/render/player_state_panel.cpp
     src/render/mp_panel.cpp src/render/item_browser_panel.cpp src/render/player_features_panel.cpp
-    src/render/world_panel.cpp src/render/main_window.cpp src/render/ui_widgets.cpp src/render/overlay.cpp src/render/ui_font.cpp)
+    src/render/world_panel.cpp src/render/main_window.cpp src/render/ui_widgets.cpp src/render/overlay.cpp
+    src/render/draw_guard.cpp src/render/ui_font.cpp)
   add_library(kt_v2_render STATIC ${KT_V2_RENDER_SOURCES})
   target_include_directories(kt_v2_render PUBLIC src)
   target_compile_definitions(kt_v2_render PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

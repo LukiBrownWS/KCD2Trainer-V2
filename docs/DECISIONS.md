@@ -633,3 +633,31 @@ brak dowodu, że przy obniżonym odczycie poziom bazowy faktycznie osiągnął c
 `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, czysty build Release `build-054`.
 - **Przegląd Codex niedostępny** (limit do 2027-01-14, potwierdzony ponownie 2026-12-27) — tylko własny przegląd diffu.
   **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST — `MP_REAL_TEST_REPORT.md`).**
+
+## D26 — Granica błędu per strona menu; `DrawLatch` tylko dla błędów renderera (2026-12-27, ESP-1, zadanie 88 kolejki)
+
+**Problem (audyt):** `DrawLatch` (`core/guard.hpp`, `render/dx12_hook.cpp`) obejmował CAŁE rysowanie overlayu w jednej
+granicy. Jeden wyjątek w treści dowolnej strony menu zrzucał `DrawLatch` i wyłączał do restartu gry wszystko — menu, ESP
+i celownik. ESP (które ma działać przez całą sesję niezależnie od menu) znikało więc na stałe z powodu błędu niezwiązanego
+z nim samym.
+
+**Decyzja:**
+- **Nowa, cieńsza granica per sekcja rysowania** (`render/draw_guard.*`, `draw_in_boundary`): `ImGui::ErrorRecoveryStoreState`
+  przed treścią i `ErrorRecoveryTryToRecoverState` po wyjątku (mechanizm ErrorRecovery z ImGui 1.91.9). Wyjątek nie przechodzi
+  do `DrawLatch` i nie zostawia otwartego okna / niezrównoważonego stosu id/tabel.
+- **Treść jednej strony menu wyłącza tylko tę stronę** (`MainWindow::draw_page_guarded`, mapa `page_errors_`): po wyjątku ta
+  strona jest nieaktywna do restartu gry z podanym powodem (i linią w `trainer.log`); menu, pozostałe strony, ESP i celownik
+  rysują dalej. Rysowanie ESP, celownika, szybkiego paska i toastu też w osobnych `draw_in_boundary` — błąd jednej klatki
+  pomija tylko tę klatkę.
+- **`DrawLatch` zostaje jako ostatnia granica** dla błędów samego renderera (otwarta ramka ImGui, pół-przebudowane obiekty
+  GPU przy resize/present) — tam dalsze rysowanie naprawdę nie może być wznowione.
+- **`io.ConfigErrorRecoveryEnableAssert = false`** (`dx12_renderer.cpp`): odzyskiwanie zostaje włączone, ale jego `IM_ASSERT`
+  nigdy nie zatrzyma gry, w której trener jest wstrzyknięty.
+- **Ciągłość ESP:** `set_request()`/`frame()` (bez ImGui) wołane bezwarunkowo, przed i niezależnie od `draw_window` i wybranej
+  strony — ESP rysuje i odświeża przy zamkniętym i otwartym menu, na dowolnej stronie. Pilnuje tego test headless
+  `MainWindow::frame()`.
+
+**Dowód:** 604 testy (597 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27, `check_layers`/`check_targets`/
+`check_distribution: OK`, **DLL SMOKE PASSED**, czysty build Release `build-054`. Przegląd Codex niedostępny (limit do
+2027-01-14) — tylko własny przegląd diffu. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST — ESP przez 10 min
+i po wczytaniu zapisu, `MP_REAL_TEST_REPORT.md`, sekcja ESP-1).**

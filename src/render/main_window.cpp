@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "catalog/item_search.hpp"
+#include "core/log.hpp"
 #include "render/diagnostics_model.hpp"
+#include "render/draw_guard.hpp"
 #include "render/item_browser_panel.hpp"
 #include "render/menu_model.hpp"
 #include "render/mp_panel.hpp"
@@ -143,22 +145,29 @@ void MainWindow::frame(const UiServices& s, MenuToggle& toggle, std::uint64_t fr
         return;
     }
 
+    // ESP-1: the ESP is driven every frame, before and independently of the menu window and of whichever
+    // page is open - so it keeps drawing and refreshing whether the menu is closed or open and on any page.
+    // set_request() / frame() touch no ImGui and run unconditionally; only the drawing sits inside an error
+    // boundary, so one bad frame skips just that frame (it retries the next one) instead of tripping
+    // DrawLatch and switching the whole overlay - the ESP included - off for the rest of the session.
     {
         const EspRequest request = esp_request(o);
         EspFrame frame;
-        std::size_t drawn = 0;
         if (s.esp) {
             s.esp->set_request(request);
             frame = s.esp->frame();
-            drawn = draw_esp(frame, o, [&s](const std::string& id) { return s.items ? s.items->item_name(id) : std::string(); });
         }
-        esp_status_ = esp_status_text(s.esp != nullptr, s.esp ? s.esp->unavailable_reason() : std::string(), request, frame, drawn);
-        draw_esp_status(esp_status_);
+        draw_in_boundary([&] {
+            const std::size_t drawn =
+                s.esp ? draw_esp(frame, o, [&s](const std::string& id) { return s.items ? s.items->item_name(id) : std::string(); }) : 0;
+            esp_status_ = esp_status_text(s.esp != nullptr, s.esp ? s.esp->unavailable_reason() : std::string(), request, frame, drawn);
+            draw_esp_status(esp_status_);
+        });
     }
-    draw_crosshair(o);
-    if (r.show_quick_bar) draw_quick_bar(o, s.actions ? s.actions->peek() : GameActionsView{});
+    draw_in_boundary([&] { draw_crosshair(o); });
+    if (r.show_quick_bar) draw_in_boundary([&] { draw_quick_bar(o, s.actions ? s.actions->peek() : GameActionsView{}); });
     if (open) draw_window(s, o, frame_count, status);
-    draw_toast(s.history);
+    draw_in_boundary([&] { draw_toast(s.history); });
 }
 
 void MainWindow::take_binding(LiveOptions& o) {
@@ -220,11 +229,32 @@ void MainWindow::draw_window(const UiServices& s, LiveOptions& o, std::uint64_t 
         c.error = &player_.error;
         c.binding = &binding_;
         c.esp_unavailable = !page_availability("esp", menu_inputs(s, c)).available;
-        if (search_[0]) draw_search(s, c);
-        else draw_page(s, c, frame_count, status);
+        draw_page_guarded(s, c, frame_count, status);
         ImGui::EndChild();
     }
     ImGui::End();
+}
+
+void MainWindow::draw_page_guarded(const UiServices& s, RowContext& c, std::uint64_t frame_count, RendererStatus status) {
+    // ESP-1 / audit: an exception in a page's own content disables only that page (with a stated reason),
+    // for the rest of the session - not the whole overlay. ImGui's stacks are rewound to the start of the
+    // page body (draw_in_boundary), so the menu frame, the ESP, the crosshair and every other page keep
+    // drawing. DrawLatch (dx12_hook) remains the last boundary, for the renderer's own failures only.
+    const std::string key = search_[0] ? std::string("\x01search") : page_;
+    if (const auto it = page_errors_.find(key); it != page_errors_.end()) {
+        coloured_text(kOrange, "Ta strona napotkała błąd i jest wyłączona do restartu gry.");
+        ImGui::TextDisabled("Powód: %s", it->second.c_str());
+        return;
+    }
+    const std::string why = draw_in_boundary([&] {
+        if (search_[0]) draw_search(s, c);
+        else draw_page(s, c, frame_count, status);
+    });
+    if (!why.empty()) {
+        page_errors_[key] = why;
+        kt::log::error("menu: page \"" + (search_[0] ? std::string("szukaj") : page_) +
+                       "\" threw - disabled for this session: " + why);
+    }
 }
 
 void MainWindow::draw_sidebar(const UiServices& s, LiveOptions& o) {

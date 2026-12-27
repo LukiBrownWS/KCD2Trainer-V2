@@ -160,9 +160,16 @@ std::string on_body(PlayerToggle t, double value) {
                    "  if math.abs(cur - 1) > 0.001 then System.SetCVar(n, '1') end\n"
                    "  if math.abs((tonumber(System.GetCVar(n)) or -1) - 1) <= 0.001 then return end\n"
                    "end\n"
-                   "if fresh('abilities', 5) then return end\n"
+                   // The command has no confirming read, so it is issued once per enable (and again after a
+                   // save load - a long gap in `now`). The "issued" marker is set ONLY after the command has
+                   // actually gone out: if there is no console (the assert throws) or ExecuteCommand itself
+                   // throws, F.abilities_t stays untouched, so the next pass re-attempts and reports the error
+                   // again instead of a silent pretend-success within the 5 s window.
+                   "local t = F.abilities_t\n"
+                   "if t ~= nil and now >= t and now - t <= 5 then return end\n"
                    "assert(System.ExecuteCommand, 'gra nie udostępnia konsoli (System.ExecuteCommand)')\n"
-                   "System.ExecuteCommand('wh_rpg_unlockAll 1')\n";
+                   "System.ExecuteCommand('wh_rpg_unlockAll 1')\n"
+                   "F.abilities_t = now\n";
         case PlayerToggle::EasySmithing: {
             std::string c;
             for (const auto& v : kSmithingCvars) c += "cvar('" + std::string(v[0]) + "', " + v[1] + ")\n";

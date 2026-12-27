@@ -5,6 +5,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 
 #include "config/settings.hpp"
@@ -51,6 +52,8 @@ public:
 private:
     void take_binding(LiveOptions& o);
     void draw_window(const UiServices& s, LiveOptions& o, std::uint64_t frame_count, RendererStatus status);
+    // Draws the current page (or the search results) inside a per-page error boundary (ESP-1).
+    void draw_page_guarded(const UiServices& s, RowContext& c, std::uint64_t frame_count, RendererStatus status);
     void draw_sidebar(const UiServices& s, LiveOptions& o);
     void draw_page(const UiServices& s, RowContext& c, std::uint64_t frame_count, RendererStatus status);
     void draw_search(const UiServices& s, RowContext& c);
@@ -72,6 +75,9 @@ private:
     int theme_ = 0;
     bool panic_wanted_ = false, panicking_ = false;
     std::string esp_status_;  // the last frame's ESP status line ("" = the ESP asks for nothing)
+    // ESP-1: pages whose content threw this session; key -> reason. That page is disabled (with its reason)
+    // while every other page, and the overlay, keeps drawing. The search view uses the key "\x01search".
+    std::map<std::string, std::string> page_errors_;
 
     PlayerTabState player_;
     WorldTabState world_;

@@ -137,3 +137,29 @@ Dowody: `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` i okno „Historia oper
      dowodem (`KNOWN_ISSUES.md` SPFIX-1), bez dalszych prób omijania.
 
 Żaden z tych wyników nie był jeszcze potwierdzony w grze 0.54.0 (NEEDS HUMAN TEST).
+
+## 8. ESP-1 — ciągłe renderowanie ESP przez całą sesję (Single Player, build-054)
+
+Dotyczy zadania 88. Test w **grze podstawowej** (Single Player; w KCD:MP ESP jest wyłączone, D7): uruchom
+`KingdomCome.exe`, wczytaj zapis, wstrzyknij trenera (`build-054/KCD2Trainer-V2.exe`). Dowody: obraz w grze oraz
+`%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log`.
+
+1. **ESP działa przy zamkniętym menu i na dowolnej stronie.**
+   - INSERT → strona „ESP postaci": włącz ESP postaci i/lub „Łupy i obiekty". Ramki/znaczniki pojawiają się na obrazie.
+   - Zamknij menu (INSERT). **Oczekiwane:** znaczniki ESP i linia statusu ESP u góry rysują się dalej i odświeżają
+     (podążają za postaciami), mimo zamkniętego menu.
+   - Otwórz menu i przejdź na inną stronę (np. Przedmioty, Status). ESP dalej rysuje w tle — nie znika po zmianie strony.
+2. **ESP widoczne przez 10 minut ciągłej gry przy zamkniętym menu.**
+   - Z włączonym ESP i zamkniętym menu graj ~10 min (chodzenie, walka, wchodzenie do budynków). **Oczekiwane:** ESP ani razu
+     nie gaśnie na stałe; pojedyncze zniknięcie na chwilę przy przejściach jest dopuszczalne, ale ma wracać samo.
+   - **Oczekiwane w logu:** brak linii o trwałym wyłączeniu rysowania; dopuszczalne pojedyncze
+     `esp: the game does not answer the scan … - next try in 5 s` z samoczynnym powrotem.
+3. **Odzyskiwanie po wczytaniu zapisu i po zmianie poziomu/lokacji — bez ręcznego przełączania.**
+   - Przy włączonym ESP wczytaj inny zapis (albo przejdź przez ładowanie lokacji). **Oczekiwane:** ESP znika na czas
+     ładowania (brak postaci) i **wraca samo** po wczytaniu, bez wyłączania i włączania funkcji ręcznie.
+4. **Błąd jednej strony nie gasi ESP (granica błędu per strona, D26).**
+   - Trudne do wywołania ręcznie bez usterki; kryterium: gdyby któraś strona menu rzuciła wyjątek, w `trainer.log` pojawia
+     się `menu: page "<id>" threw - disabled for this session: …`, ta jedna strona pokazuje „Ta strona napotkała błąd i jest
+     wyłączona do restartu gry", a ESP, celownik i pozostałe strony działają dalej (menu się nie wyłącza w całości).
+
+Żaden z tych wyników nie był jeszcze potwierdzony w grze 0.54.0 (NEEDS HUMAN TEST).

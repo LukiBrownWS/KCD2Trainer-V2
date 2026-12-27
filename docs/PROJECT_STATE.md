@@ -186,6 +186,21 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   597 testów (590 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`,
   **DLL SMOKE PASSED**, build `build-054`. Codex niedostępny (limit do 2027-01-14). **Wygląd w grze z klientem 0.54.0: nie
   sprawdzony (NEEDS HUMAN TEST).**
+  **Zadanie 88 kolejki (2026-12-27, ESP-1, D26): ciągłe renderowanie ESP + poprawki audytu SPFIX-2.** `DrawLatch` po jednym
+  wyjątku w treści strony menu wyłączał do restartu całe rysowanie (menu, ESP, celownik). Nowy `render/draw_guard.*`
+  (`draw_in_boundary` = `ErrorRecoveryStoreState`/`TryToRecoverState` ImGui 1.91.9): wyjątek w treści strony wyłącza tylko tę
+  stronę (`MainWindow::draw_page_guarded`, mapa `page_errors_`, powód + log), reszta stron/menu/ESP/celownik rysują dalej;
+  `DrawLatch` zostaje jako ostatnia granica dla błędów renderera. ESP (`set_request`/`frame`) wołane bezwarunkowo przed i
+  niezależnie od `draw_window`/strony → rysuje przy zamkniętym i otwartym menu, na dowolnej stronie; rysowanie ESP/celownika/
+  paska/toastu w osobnych `draw_in_boundary` (błąd jednej klatki pomija tylko ją). `dx12_renderer`: `ConfigErrorRecoveryEnableAssert
+  = false`. Odzyskiwanie skanera ESP po złej ramce / back-off / wczytaniu zapisu (`KT2ESP` czyszczone → sam re-setup) potwierdzone
+  testami. Poprawki audytu SPFIX-2: (A) `sp_game_actions set_level` — cel poniżej odczytu znów `fail` „gra pozwala tylko
+  podnosić", cel równy → `done` „już osiągnięty", `AdvanceTo*` tylko gdy cel > odczyt; (B) `player_features AbilitiesUnlocked` —
+  znacznik `F.abilities_t` dopiero po udanym `ExecuteCommand`, więc powtórka bez konsoli znów zgłasza błąd. Nowe testy:
+  `test_draw_guard` (3, headless ImGui), `test_main_window_esp` (1, headless frame), `test_esp` +3, `test_sp_features` +A/+B.
+  604 testy (597 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`,
+  **DLL SMOKE PASSED**, czysty build Release `build-054`. Codex niedostępny (limit do 2027-01-14). **W grze z klientem 0.54.0:
+  nie sprawdzone — ESP przez 10 min i po wczytaniu zapisu (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`, sekcja ESP-1).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).
