@@ -3,6 +3,33 @@
 Zasada tego pliku: zapisujemy nie tylko błąd, ale też co już PRÓBOWALIŚMY i jaki był wynik — żeby nie
 powtarzać eksperymentu bez nowych dowodów. Patrz skill `input-capture-debugging` po pełny kontekst.
 
+## SPFIX-2 (2026-12-27): poprawki audytu SPFIX-1 — poziomy bez `Relative`, koniec fałszywego sukcesu, komenda raz
+
+Audyt SPFIX-1 wykrył dwa założenia bez dowodu i jeden fałszywy sukces. Część o przedmiotach z modów serwera (SPFIX-1,
+pierwszy punkt) jest dobra i bez zmian.
+
+- **`GetStatLevelRelative`/`GetSkillLevelRelative` usunięte z kodu.** W `WHGame.dll` te nazwy stoją wśród metod
+  refleksji `wh::rpgmodule::I_Soul` (używają ich grafy zadań, np. `Quests/Final/Barbora/utils/rpg/getrelativeagilityininterval.xml`),
+  a nie na liście funkcji Lua obok `GetStatLevel(stat)`. SPFIX-1 twierdził, że czytają poziom **bazowy** — nikt tego
+  nie potwierdził, a „relative” może mieć inną skalę. Trener ich już nie wywołuje. `set_stat`/`set_skill`/`raise_all`/
+  `max_weapon_skills`/`max_marksmanship` klasyfikują wynik **wyłącznie** po zwykłym `GetStatLevel`/`GetSkillLevel`
+  (efektywnym): odczyt po operacji ≥ cel → `done`; odczyt urósł, ale nie osiągnął celu, albo jest < cel bez wzrostu →
+  `sent` (z nazwą i przed→po oraz uwagą, że poziom efektywny bywa obniżony stanem postaci); rzucony błąd albo nieznana
+  nazwa → `fail`. Skutek: przy obniżonym odczycie wynik to uczciwe `sent`, nigdy fałszywe `done` ani `fail`.
+- **Koniec fałszywego sukcesu w `raise_all`/`max_weapon_skills`.** Stara gałąź `else raised = raised + 1` liczyła
+  atrybut, którego odczyt nie osiągnął celu, jako podniesiony — całość wychodziła `done`. Teraz taki atrybut jest
+  liczony osobno jako niepotwierdzony; `done` powstaje tylko, gdy **wszystkie** odczyty osiągnęły cel, inaczej `sent`
+  („podniesiono: N, bez potwierdzenia: M”).
+- **`unlock_abilities`: komenda raz na włączenie, nie co 2 s.** Komenda konsoli `wh_rpg_unlockAll 1` idzie teraz raz
+  przy włączeniu (i ponownie po długiej przerwie — wczytaniu zapisu — wykrytej przez `fresh`), nie co każdy przebieg.
+  Gdy `wh_rpg_UnlockAll` daje się odczytać, ale `SetCVar` jej nie zmienia (możliwa ochrona zmiennej), trener **nie
+  kończy błędem** — spada do tej samej komendy przez `System.ExecuteCommand`. Gdy zmienna jest odczytywalna, wyłączenie
+  przywraca jej pierwotną wartość (`cvar_back`). Brak konsoli w ogóle = uczciwy, zgłoszony błąd.
+- **HIPOTEZA do testu w grze:** twierdzenie „`wh_rpg_unlockAll` to komenda konsoli, nie zmienna” jest oznaczone jako
+  hipoteza w kodzie (`player_features.cpp`) i tutaj — droga komendy to ta, której używa sama gra, ale `System.ExecuteCommand`
+  nie daje odczytu zwrotnego, więc status pozostaje „wymaga testu w grze”, nie „RealGameVerified”. Podobnie nie ma dowodu,
+  że przy obniżonym odczycie poziom bazowy faktycznie osiągnął cel — dlatego `sent`, nie `done`.
+
 ## SPFIX-1 (2026-12-27): trzy usterki z prawdziwej gry — naprawione w kodzie, wymagają ponownego testu
 
 Źródło: sesja gry podstawowej 2026-12-27 04:00–04:49 (`trainer.log`, `history.json`).
@@ -17,17 +44,15 @@ powtarzać eksperymentu bez nowych dowodów. Patrz skill `input-capture-debuggin
 - **Poziomy atrybutów: efektywny vs bazowy.** `soul:GetStatLevel` zwraca poziom **efektywny**, który stan postaci
   (debuffy, obciążenie) obniża poniżej poziomu **bazowego** ustawianego przez `AdvanceToStatLevel` — w grze dwa
   atrybuty czytały identyczne 28.9963, więc porównanie `efektywny >= cel` dawało fałszywe „poziom się nie zmienił”.
-  Naprawa czyta bazę przez `GetStatLevelRelative`/`GetSkillLevelRelative` (jeśli gra je udostępnia; pcall, nil =
-  brak). **Niepewność (wymaga gry):** semantyka `GetStatLevelRelative` nie jest potwierdzona w grze — jeśli jej nie
-  ma albo zwraca co innego niż poziom bazowy, wynik to `sent` (gra przyjęła polecenie, efektywny bywa obniżony), nie
-  `done`. To celowe: nigdy fałszywe `fail`, ale też nie fałszywe „potwierdzone”.
-- **unlock_abilities to komenda konsoli, nie cvar.** `wh_rpg_UnlockAll` jest komendą (`wh_rpg_unlockAll 1` w skrypcie
-  gry `Quests/Debug/Haste/rpg.xml`), a nie zmienną — `System.GetCVar` zwraca dla niej nil, więc stary `cvar()` co
-  przebieg asertował i wyłączał przełącznik z „gra nie przyjęła zmiany” (4/4 w grze). Naprawa wydaje komendę przez
-  `System.ExecuteCommand`. **Niepewność (wymaga gry):** `System.ExecuteCommand` nie daje odczytu zwrotnego, więc
-  trener nie potwierdza odblokowania — status pozostaje „wymaga testu w grze”, nie „RealGameVerified”. Gdyby okazało
-  się, że w kliencie 0.54.0 ani cvar, ani komenda nie działają, funkcję należy oznaczyć Unavailable z tym dowodem
-  (dotąd brak takiego dowodu — komenda to droga, której używa sama gra).
+  SPFIX-1 próbował czytać bazę przez `GetStatLevelRelative`/`GetSkillLevelRelative` i twierdził, że to poziom bazowy
+  — **skorygowane w SPFIX-2** (patrz sekcja wyżej): te nazwy to metody refleksji `I_Soul`, nie potwierdzone funkcje
+  Lua; trener ich już nie używa i klasyfikuje wynik po samym `GetStatLevel`/`GetSkillLevel` (obniżony odczyt → `sent`,
+  nigdy fałszywe `done`/`fail`).
+- **unlock_abilities to komenda konsoli, nie cvar (HIPOTEZA).** `wh_rpg_UnlockAll` prawdopodobnie jest komendą
+  (`wh_rpg_unlockAll 1` w skrypcie gry `Quests/Debug/Haste/rpg.xml`), a nie zmienną — `System.GetCVar` zwracał dla niej
+  nil w grze (4/4). SPFIX-1 wydawał komendę co przebieg i bez obsługi ochrony zmiennej — **skorygowane w SPFIX-2**
+  (patrz wyżej): komenda raz na włączenie, fallback z chronionej zmiennej na komendę, przywracanie przy wyłączeniu gdy
+  zmienna odczytywalna. `System.ExecuteCommand` nie daje odczytu zwrotnego, więc status pozostaje „wymaga testu w grze”.
 
 ## UNIFY-1 (2026-12-27): wygląd menu po usunięciu zakładki „Multiplayer" — nie sprawdzony w grze
 

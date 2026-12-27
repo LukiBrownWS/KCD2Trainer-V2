@@ -141,22 +141,28 @@ std::string on_body(PlayerToggle t, double value) {
         case PlayerToggle::ImmuneAilments:
             return "for _, g in ipairs(" + lua_buff_list(all_ailment_buffs()) + ") do s:RemoveAllBuffsByGuid(g) end\n"
                    "for part = 1, 6 do pcall(s.HealBleeding, s, 1, part) end\n";
-        // wh_rpg_UnlockAll is a console COMMAND, not a cvar: the game's own debug script runs
-        // "wh_rpg_unlockAll 1" (Scripts.pak Quests/Debug/Haste/rpg.xml). System.GetCVar returns nil for a
-        // command, so the old cvar() path asserted on every pass and turned the toggle off with "gra nie
-        // przyjęła zmiany" (SPFIX-1, real game 2026-12-27). Distinguish the cases: a readable cvar is set and
-        // its write verified (a rejected write / differing read is a real error); otherwise the command is
-        // issued through System.ExecuteCommand, which has no read-back, so it does not error out.
+        // wh_rpg_unlockAll is BELIEVED to be a console COMMAND, not a cvar - a HYPOTHESIS to confirm in game:
+        // the game's own debug script runs "wh_rpg_unlockAll 1" (Scripts.pak Quests/Debug/Haste/rpg.xml), and
+        // in the real game 2026-12-27 System.GetCVar returned nil for it. SPFIX-2 handles three cases:
+        //  (a) a readable, writable cvar: set and verify it (and remember the original so cvar_back restores
+        //      it when the toggle goes off);
+        //  (b) a readable cvar whose write is rejected (a protected variable): do NOT error - fall through to
+        //      the console command and let the next pass's read confirm it;
+        //  (c) no readable cvar: issue the console command, which has no read-back.
+        // The command (cases b, c) has no confirming read, so it is issued ONCE per enable and again after a
+        // save load (a long gap in `now`), not on every pass - fresh() tracks that. No console at all is a
+        // reported error, never a silent pretend-success.
         case PlayerToggle::AbilitiesUnlocked:
             return "local n = 'wh_rpg_UnlockAll'\n"
-                   "local cur = System.GetCVar(n)\n"
-                   "if tonumber(cur) ~= nil then\n"
-                   "  if math.abs(tonumber(cur) - 1) > 0.001 then System.SetCVar(n, '1') end\n"
-                   "  assert(math.abs((tonumber(System.GetCVar(n)) or -1) - 1) <= 0.001)\n"
-                   "else\n"
-                   "  assert(System.ExecuteCommand, 'gra nie udostępnia konsoli (System.ExecuteCommand)')\n"
-                   "  System.ExecuteCommand('wh_rpg_unlockAll 1')\n"
-                   "end\n";
+                   "local cur = tonumber(System.GetCVar(n))\n"
+                   "if cur ~= nil then\n"
+                   "  if F.cv[n] == nil then F.cv[n] = cur end\n"
+                   "  if math.abs(cur - 1) > 0.001 then System.SetCVar(n, '1') end\n"
+                   "  if math.abs((tonumber(System.GetCVar(n)) or -1) - 1) <= 0.001 then return end\n"
+                   "end\n"
+                   "if fresh('abilities', 5) then return end\n"
+                   "assert(System.ExecuteCommand, 'gra nie udostępnia konsoli (System.ExecuteCommand)')\n"
+                   "System.ExecuteCommand('wh_rpg_unlockAll 1')\n";
         case PlayerToggle::EasySmithing: {
             std::string c;
             for (const auto& v : kSmithingCvars) c += "cvar('" + std::string(v[0]) + "', " + v[1] + ")\n";
@@ -236,9 +242,12 @@ std::string restore_body(PlayerToggle t) {
         // Nothing to put back in the game (the ammo already given stays); just forget the snapshot so a
         // later re-enable reads the counts afresh.
         case PlayerToggle::InfiniteAmmo: return "F.ammo = nil\n";
-        // Unlocking every ability is a one-shot console command; there is nothing to put back (you cannot
-        // re-lock them), and GetCVar(nil) would make cvar_back assert. So switching it off is local only.
-        case PlayerToggle::AbilitiesUnlocked: return {};
+        // SPFIX-2: if wh_rpg_UnlockAll turned out to be a readable cvar we set, put its original value back
+        // (F.cv remembers it); if it was a console command there is nothing to re-lock - a hypothesis to
+        // confirm in game. Either way forget the "issued this enable" marker so a re-enable issues it afresh.
+        case PlayerToggle::AbilitiesUnlocked:
+            return "F.abilities_t = nil\n"
+                   "if F.cv['wh_rpg_UnlockAll'] ~= nil then cvar_back('wh_rpg_UnlockAll') end\n";
         case PlayerToggle::EasySmithing: {
             std::string c;
             for (const auto& v : kSmithingCvars) c += "cvar_back('" + std::string(v[0]) + "')\n";

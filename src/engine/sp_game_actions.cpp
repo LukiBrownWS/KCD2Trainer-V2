@@ -82,27 +82,25 @@ const char* kMaxStamina = "(function() local ok, v = pcall(function() return ton
 
 // GetStatLevel/GetSkillLevel return the EFFECTIVE level, which the character's current state (debuffs,
 // encumbrance) can hold below the base level that AdvanceTo* actually sets - two attributes read the same
-// lowered 28.9963 in the real game (SPFIX-1). The base is read through GetStatLevelRelative/
-// GetSkillLevelRelative when the game exposes it (a nil pcall just means it is absent - checked, not
-// assumed). When the base reaches the target the result is done; when the base is readable and still short
-// it is a real failure; when the base cannot be read it is Sent (the game took the command, the effective
-// level is merely lowered) - never a false Failed. Every result names the attribute and the before/after.
+// lowered 28.9963 in the real game (SPFIX-1). SPFIX-2: the trainer does NOT read GetStatLevelRelative/
+// GetSkillLevelRelative - those names are wh::rpgmodule::I_Soul reflection methods used by quest graphs
+// (e.g. Quests/Final/Barbora/utils/rpg/getrelativeagilityininterval.xml), not confirmed Lua level getters,
+// and "relative" may be a different scale. So the result classifies on the plain level only: a read at or
+// above the target is done; a read that did not reach the target (even if it grew) is Sent, with the
+// before/after and a note that the effective level is sometimes lowered by the character's state; a thrown
+// call or an unknown name is a failure (the outer pcall / the nil read below). Every result names the
+// attribute and the before/after.
 std::string set_level(bool stat, const std::string& name, double level) {
-    const std::string get = stat ? "GetStatLevel" : "GetSkillLevel", set = stat ? "AdvanceToStatLevel" : "AdvanceToSkillLevel",
-                      rel = stat ? "GetStatLevelRelative" : "GetSkillLevelRelative";
+    const std::string get = stat ? "GetStatLevel" : "GetSkillLevel", set = stat ? "AdvanceToStatLevel" : "AdvanceToSkillLevel";
     return "local nm = '" + name + "'\n"
            "local want = " + std::to_string(static_cast<int>(level)) + "\n"
            "local function eff() local ok, v = pcall(s." + get + ", s, nm) return ok and tonumber(v) or nil end\n"
-           "local function base() local ok, v = pcall(s." + rel + ", s, nm) return ok and tonumber(v) or nil end\n"
            "local before = eff()\n"
            "if before == nil then return fail('gra nie zna: ' .. nm) end\n"
-           "local ref = base() or before\n"
-           "if want < ref then return fail(nm .. ': gra pozwala tylko podnosić poziom (teraz ' .. num(ref) .. ')') end\n"
-           "if want > ref then s:" + set + "(nm, want) end\n"
-           "local now, nb = eff() or before, base()\n"
-           "if (nb or now) >= want then done(nm .. ': ' .. num(before) .. ' → ' .. num(nb or now))\n"
-           "elseif nb ~= nil then fail(nm .. ': poziom się nie zmienił (było ' .. num(before) .. ', jest ' .. num(now) .. ')')\n"
-           "else sent(nm .. ': gra przyjęła polecenie (było ' .. num(before) .. ', cel ' .. want .. '); poziom efektywny ' .. num(now) .. ' bywa obniżony stanem postaci') end\n";
+           "if want > before then s:" + set + "(nm, want) end\n"
+           "local now = eff() or before\n"
+           "if now >= want then done(nm .. ': ' .. num(before) .. ' → ' .. num(now))\n"
+           "else sent(nm .. ': ' .. num(before) .. ' → ' .. num(now) .. ' (cel ' .. want .. '); poziom efektywny bywa obniżony stanem postaci') end\n";
 }
 
 template <class Table>
@@ -179,33 +177,31 @@ std::string body(const GameAction& a) {
                    "else fail('gra nie przyjęła wartości (najedzenie ' .. num(h) .. ', energia ' .. num(e) .. ')') end\n";
         case ActionKind::SetStat: return set_level(true, a.text, a.a);
         case ActionKind::SetSkill: return set_level(false, a.text, a.a);
-        // One attribute capped below the target by the character's state must not fail the whole raise-all
-        // (SPFIX-1): the base is read through GetStatLevelRelative/GetSkillLevelRelative where available, so
-        // a penalty counts as raised; only a readable base that stays short counts as a miss, and even then
-        // the result is Sent, not Failed.
+        // SPFIX-2: an attribute whose read did not reach the target is NOT counted as raised (the old else
+        // branch did, turning the whole batch into a false "done"). It counts as unconfirmed; done comes only
+        // when every read reached the target. A single stuck attribute makes the batch Sent, never Failed,
+        // never a false done. Classified on the plain level only (no GetStat/SkillLevelRelative, see set_level).
         case ActionKind::RaiseAll:
             return "local want, raised, short, known = " + std::to_string(static_cast<int>(a.a)) +
                    ", 0, 0, 0\n"
-                   "local function raise(names, get, set, rel)\n"
+                   "local function raise(names, get, set)\n"
                    "  for _, n in ipairs(names) do\n"
                    "    local ok, before = pcall(s[get], s, n)\n"
                    "    before = ok and tonumber(before) or nil\n"
                    "    if before then\n"
                    "      known = known + 1\n"
-                   "      local okb, bb = pcall(s[rel], s, n) bb = okb and tonumber(bb) or nil\n"
-                   "      if (bb or before) < want then\n"
+                   "      if before < want then\n"
                    "        pcall(s[set], s, n, want)\n"
-                   "        local okn, nb = pcall(s[rel], s, n) nb = okn and tonumber(nb) or nil\n"
-                   "        local now = nb or (tonumber(s[get](s, n)) or before)\n"
-                   "        if now >= want then raised = raised + 1 elseif nb ~= nil then short = short + 1 else raised = raised + 1 end\n"
+                   "        local okn, now = pcall(s[get], s, n) now = okn and tonumber(now) or before\n"
+                   "        if now >= want then raised = raised + 1 else short = short + 1 end\n"
                    "      end\n"
                    "    end\n"
                    "  end\n"
                    "end\n"
-                   "raise(" + lua_list(kStats) + ", 'GetStatLevel', 'AdvanceToStatLevel', 'GetStatLevelRelative')\n"
-                   "raise(" + lua_list(kSkills) + ", 'GetSkillLevel', 'AdvanceToSkillLevel', 'GetSkillLevelRelative')\n"
+                   "raise(" + lua_list(kStats) + ", 'GetStatLevel', 'AdvanceToStatLevel')\n"
+                   "raise(" + lua_list(kSkills) + ", 'GetSkillLevel', 'AdvanceToSkillLevel')\n"
                    "if known == 0 then fail('gra nie zna atrybutów ani umiejętności')\n"
-                   "elseif short > 0 then sent('podniesiono: ' .. raised .. ', bez zmiany: ' .. short .. ' – poziom efektywny bywa obniżony stanem postaci')\n"
+                   "elseif short > 0 then sent('podniesiono: ' .. raised .. ', bez potwierdzenia: ' .. short .. ' – poziom efektywny bywa obniżony stanem postaci')\n"
                    "else done('podniesiono: ' .. raised) end\n";
         case ActionKind::TeleportTo:
             return "place(" + num(a.a) + ", " + num(a.b) + ", " +
@@ -310,17 +306,15 @@ std::string body(const GameAction& a) {
                    "  before = ok and tonumber(before) or nil\n"
                    "  if before then\n"
                    "    known = known + 1\n"
-                   "    local okb, bb = pcall(s.GetSkillLevelRelative, s, n) bb = okb and tonumber(bb) or nil\n"
-                   "    if (bb or before) < cap then\n"
+                   "    if before < cap then\n"
                    "      pcall(s.AdvanceToSkillLevel, s, n, cap)\n"
-                   "      local okn, nb = pcall(s.GetSkillLevelRelative, s, n) nb = okn and tonumber(nb) or nil\n"
-                   "      local now = nb or (tonumber(s:GetSkillLevel(n)) or before)\n"
-                   "      if now >= cap then raised = raised + 1 elseif nb ~= nil then short = short + 1 else raised = raised + 1 end\n"
+                   "      local okn, now = pcall(s.GetSkillLevel, s, n) now = okn and tonumber(now) or before\n"
+                   "      if now >= cap then raised = raised + 1 else short = short + 1 end\n"
                    "    end\n"
                    "  end\n"
                    "end\n"
                    "if known == 0 then fail('gra nie zna umiejętności bojowych')\n"
-                   "elseif short > 0 then sent('umiejętności bojowe: podniesiono ' .. raised .. ', bez zmiany ' .. short)\n"
+                   "elseif short > 0 then sent('umiejętności bojowe: podniesiono ' .. raised .. ', bez potwierdzenia ' .. short .. ' – poziom efektywny bywa obniżony stanem postaci')\n"
                    "else done('umiejętności bojowe na ' .. cap .. ' (podniesiono ' .. raised .. ')') end\n";
         // Ranged combat (SP-2, ported from KCD2Trainer-SP lua/runtime/14_combat.lua): marksmanship raised
         // to the game's own skill cap (RPG.SkillCap, 30 if the game does not expose it).
@@ -328,14 +322,12 @@ std::string body(const GameAction& a) {
             return "local cap = 30\n"
                    "pcall(function() local c = tonumber(RPG and RPG.SkillCap) if c and c > 0 then cap = c end end)\n"
                    "local function eff() local ok, v = pcall(s.GetSkillLevel, s, 'marksmanship') return ok and tonumber(v) or nil end\n"
-                   "local function base() local ok, v = pcall(s.GetSkillLevelRelative, s, 'marksmanship') return ok and tonumber(v) or nil end\n"
                    "local before = eff()\n"
                    "if before == nil then return fail('gra nie zna umiejętności strzelectwa') end\n"
-                   "if (base() or before) < cap then pcall(s.AdvanceToSkillLevel, s, 'marksmanship', cap) end\n"
-                   "local now, nb = eff() or before, base()\n"
-                   "if (nb or now) >= cap then done('strzelectwo ' .. num(before) .. ' → ' .. num(nb or now))\n"
-                   "elseif nb ~= nil then fail('strzelectwo: poziom się nie zmienił (było ' .. num(before) .. ', jest ' .. num(now) .. ')')\n"
-                   "else sent('strzelectwo: gra przyjęła polecenie (było ' .. num(before) .. ', cel ' .. cap .. '); poziom efektywny ' .. num(now) .. ' bywa obniżony stanem postaci') end\n";
+                   "if before < cap then s:AdvanceToSkillLevel('marksmanship', cap) end\n"
+                   "local now = eff() or before\n"
+                   "if now >= cap then done('strzelectwo ' .. num(before) .. ' → ' .. num(now))\n"
+                   "else sent('strzelectwo ' .. num(before) .. ' → ' .. num(now) .. ' (cel ' .. cap .. '); poziom efektywny bywa obniżony stanem postaci') end\n";
         // The actor in the crosshair is dealt lethal damage; +1 over its current health so armour does not
         // leave it standing at 1.
         case ActionKind::KillTarget:

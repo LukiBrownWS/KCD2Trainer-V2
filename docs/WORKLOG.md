@@ -1,4 +1,40 @@
 
+## 2026-12-27 — SPFIX-2: poprawki audytu SPFIX-1 — poziomy i odblokowanie zdolności (gałąź `ralph/kcd2trainer-v2-054`, zadanie 76)
+
+Cel: usunąć z SPFIX-1 (commit `afb55f5`) dwa założenia bez dowodu i jeden fałszywy sukces. Część o przedmiotach z modów
+serwera (punkt 1 SPFIX-1) jest dobra i bez zmian.
+
+- **Poziomy bez `GetStatLevelRelative`/`GetSkillLevelRelative`** (`src/engine/sp_game_actions.cpp`: `set_level`, `RaiseAll`,
+  `MaxWeaponSkills`, `MaxMarksmanship`). Te nazwy to metody refleksji `wh::rpgmodule::I_Soul` (grafy zadań, np.
+  `Quests/Final/Barbora/utils/rpg/getrelativeagilityininterval.xml`), nie potwierdzone funkcje Lua obok `GetStatLevel(stat)`;
+  „relative” może mieć inną skalę. Trener ich już nie wywołuje i klasyfikuje wynik **wyłącznie** po zwykłym
+  `GetStatLevel`/`GetSkillLevel` (efektywnym): odczyt ≥ cel → `done`; urósł, ale nie osiągnął celu, albo < cel bez wzrostu →
+  `sent` (z nazwą i przed→po oraz uwagą „poziom efektywny bywa obniżony stanem postaci”); błąd/nieznana nazwa → `fail`.
+  Usunięte twierdzenie „to poziom bazowy” z komentarzy kodu i dokumentów.
+- **Koniec fałszywego sukcesu** w `raise_all`/`max_weapon_skills`: atrybut, którego odczyt nie osiągnął celu, był liczony jako
+  podniesiony (`else raised = raised + 1`) → całość wychodziła `done`. Teraz liczony osobno jako niepotwierdzony; `done` tylko,
+  gdy **wszystkie** odczyty osiągnęły cel, inaczej `sent` („podniesiono: N, bez potwierdzenia: M”). Osiągalne atrybuty i tak
+  podnoszone.
+- **`unlock_abilities`** (`src/engine/player_features.cpp`, `AbilitiesUnlocked` w `on_body`/`restore_body`): komenda
+  `wh_rpg_unlockAll 1` idzie raz na włączenie i ponownie po wczytaniu zapisu (długa przerwa w `now`, helper `fresh('abilities', 5)`),
+  nie co ~2 s każdy przebieg. Chroniona zmienna (odczyt jest, `SetCVar` nie zmienia) → fallback na komendę bez błędu. Gdy
+  zmienna odczytywalna, wyłączenie przywraca jej pierwotną wartość (`cvar_back`, `F.cv`; `F.abilities_t` reset przy wyłączeniu).
+  Brak konsoli = uczciwy zgłoszony błąd. Twierdzenie „to komenda, nie zmienna” oznaczone w kodzie i `KNOWN_ISSUES.md` jako
+  hipoteza do testu w grze (`System.ExecuteCommand` bez odczytu zwrotnego).
+- **Testy (RED→GREEN):** `tests/lua/test_sp_features.lua` — atrapa z obniżonym odczytem i **bez** funkcji `Relative` dla
+  pięciu akcji (`set_stat`/`set_skill`/`raise_all`/`max_weapon_skills`/`max_marksmanship`): osiągnięty cel → `done`, obniżony →
+  `sent`, nieznana nazwa → `fail`; `raise_all` z jednym nieosiągniętym celem → `sent` (nie fałszywe `done`), osiągalne wciąż
+  podniesione; `max_weapon_skills` z jedną zablokowaną umiejętnością → `sent`; `unlock_abilities` — komenda raz przy wielu
+  przebiegach, ponownie po długiej przerwie i po ponownym włączeniu, chroniona zmienna → komenda, czytelna zmienna przywracana
+  przy wyłączeniu, brak konsoli → błąd. `tests/native/test_player_features.cpp` — dodany zrzut akcji `set_skill`.
+- **Wyniki:** 584 testy (577 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów (`sp_features` 125 checks), kontrakt SDK 27 sygnatur,
+  `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED** (gra i launcher nie działały, smoke uruchomiony),
+  czysty build Release `build-054` (`rm -rf build-054`). Pliki: `src/engine/sp_game_actions.cpp`,
+  `src/engine/player_features.cpp`, `tests/lua/test_sp_features.lua`, `tests/native/test_player_features.cpp`,
+  `docs/KNOWN_ISSUES.md`, `docs/PROJECT_STATE.md`, `docs/DECISIONS.md` (D25), `docs/WORKLOG.md`.
+- **Przegląd Codex niedostępny** (limit do 2027-01-14, potwierdzony ponownie 2026-12-27) — tylko własny przegląd diffu.
+  **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST — procedura w `MP_REAL_TEST_REPORT.md`, sekcja SPFIX-1).**
+
 ## 2026-12-27 — STATE-1: stan funkcji z pomiaru, nie z kliknięcia (gałąź `ralph/kcd2trainer-v2-054`, zadanie 75)
 
 Cel: jeden model stanu `FeatureState { Inactive, Pending, Active, Sent, Unavailable, Error }` dla przełączników, akcji i nadań;

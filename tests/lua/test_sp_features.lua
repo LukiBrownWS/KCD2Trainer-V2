@@ -90,20 +90,37 @@ check(cv.wh_pl_BlacksmithQualityLossMultiplier == 1 and cv.wh_pl_SharpeningEffDe
 System.SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end
 check(run("crafting.easy_smithing", 9):find("|crafting.easy_smithing=", 1, true), "a protected variable is an error: " .. cv.kt_out)
 
-world() -- SPFIX-1: unlock abilities is a console COMMAND (wh_rpg_unlockAll 1), not a cvar; GetCVar returns
-        -- nil for it, so the toggle must issue the command through System.ExecuteCommand and not error out.
-local cmd
-System.ExecuteCommand = function(c) cmd = c end
+world() -- SPFIX-2: wh_rpg_unlockAll is believed to be a console COMMAND, not a cvar (a HYPOTHESIS to confirm
+        -- in game). With no readable cvar the command is issued through System.ExecuteCommand ONCE per enable
+        -- (and again after a save load / long gap), not on every pass.
+local cmd, calls = nil, 0
+System.ExecuteCommand = function(c) cmd = c calls = calls + 1 end
 cv.wh_rpg_UnlockAll = nil
 check(run("progress.unlock_abilities", 1) == ok, "unlock abilities does not error: " .. cv.kt_out)
 check(cmd == "wh_rpg_unlockAll 1", "the game's own console command is issued: " .. tostring(cmd))
-check(run("progress.unlock_abilities.off", 5) == ok, "switching off is a local no-op: " .. cv.kt_out)
+run("progress.unlock_abilities", 1.5) run("progress.unlock_abilities", 2.0)
+check(calls == 1, "the command is issued once across several passes, not every pass: " .. calls)
+run("progress.unlock_abilities", 20)  -- a long gap (a save load) re-issues it
+check(calls == 2, "a long gap (a loaded save) re-issues the command: " .. calls)
+check(run("progress.unlock_abilities.off", 25) == ok, "switching off is a local no-op without a cvar: " .. cv.kt_out)
+run("progress.unlock_abilities", 30)
+check(calls == 3, "after switching off, re-enabling issues the command again: " .. calls)
 System.ExecuteCommand = nil  -- no console at all: an honest, reported error, not a silent pretend-success
-check(run("progress.unlock_abilities", 6):find("|progress.unlock_abilities=", 1, true), "no console is a reported error: " .. cv.kt_out)
--- when wh_rpg_UnlockAll IS a readable, writable cvar, the toggle sets and verifies it
+check(run("progress.unlock_abilities", 40):find("|progress.unlock_abilities=", 1, true), "no console is a reported error: " .. cv.kt_out)
+-- when wh_rpg_UnlockAll IS a readable, writable cvar, the toggle sets and verifies it, and switching off puts it back
+world()
 cv.wh_rpg_UnlockAll = 0
 System.ExecuteCommand = function() error("should use the cvar path") end
-check(run("progress.unlock_abilities", 7) == ok and cv.wh_rpg_UnlockAll == 1, "a readable cvar is set: " .. cv.kt_out)
+check(run("progress.unlock_abilities", 1) == ok and cv.wh_rpg_UnlockAll == 1, "a readable cvar is set: " .. cv.kt_out)
+check(run("progress.unlock_abilities.off", 5) == ok and cv.wh_rpg_UnlockAll == 0, "switching off restores the cvar: " .. cv.kt_out)
+-- a readable cvar that rejects the write (a protected variable) falls back to the command, without erroring
+world()
+cv.wh_rpg_UnlockAll = 0
+System.SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end  -- writes to other cvars are ignored
+System.ExecuteCommand = function(c) cmd = c end
+cmd = nil
+check(run("progress.unlock_abilities", 1) == ok, "a protected cvar does not error: " .. cv.kt_out)
+check(cmd == "wh_rpg_unlockAll 1", "a rejected write falls back to the command: " .. tostring(cmd))
 
 world() -- effects
 local fall = "4bc0b081-a57e-4e6e-8297-6d9db58b39b2"
@@ -235,63 +252,73 @@ System.GetViewCameraFov = function() error("brak kamery") end
 local rfov = run("visuals.fov")
 check(rfov:find("visuals.fov=", 1, true) and rfov:find("pola widzenia", 1, true), "fov without a camera is a reported error: " .. rfov)
 
--- SPFIX-1: set an attribute with a state penalty. GetStatLevel is the EFFECTIVE level, held below the base
--- that AdvanceToStatLevel sets; GetStatLevelRelative reads the base. A penalty is not a failure; a base that
--- truly does not move is; without the base-reading function the honest result is Sent, never a false Failed.
+-- SPFIX-2: GetStatLevel/GetSkillLevel is the EFFECTIVE level, which the character's state can hold below the
+-- base that AdvanceTo* sets. GetStatLevelRelative/GetSkillLevelRelative are I_Soul reflection methods used by
+-- quest graphs, NOT confirmed Lua level getters, so the trainer no longer uses them. For set_stat, set_skill,
+-- raise_all, max_weapon_skills and max_marksmanship the rule reads only the plain level: a read at or above the
+-- target is done; a read that did not reach the target (even if it grew) is Sent, with the before/after and a
+-- note that the effective level is sometimes lowered by the character's state; a thrown call or an unknown name
+-- is a failure. The mocks below carry NO Relative function at all.
 do
-  local base
-  local function soul(opts)
-    opts = opts or {}
-    local s = {
-      GetState = function() return 100 end,
-      GetStatLevel = function(_, k) local b = base[k] return b and math.max(0, b - 1.0037) or nil end,
-      GetSkillLevel = function(_, k) local b = base[k] return b and math.max(0, b - 1.0037) or nil end,
-      GetStatLevelRelative = function(_, k) return base[k] end,
-      GetSkillLevelRelative = function(_, k) return base[k] end,
-      AdvanceToStatLevel = opts.stuck and function() end or function(_, k, v) base[k] = v end,
-      AdvanceToSkillLevel = function(_, k, v) base[k] = v end,
-    }
-    if opts.no_rel then s.GetStatLevelRelative = nil s.GetSkillLevelRelative = nil end
-    return s
-  end
-  local function mk(opts)
-    base = { strength = (opts and opts.start) or 20 }
-    player = { id = "me", soul = soul(opts), actor = { GetMaxHealth = function() return 100 end } }
+  local reached, present
+  local function lvl() if not present then return nil end return reached and 30 or 5 end
+  local function mkworld()
+    player = { id = "me", soul = {
+      GetState = function() return 100 end, GetDerivedStat = function() return 150 end,
+      GetSkillLevel = lvl, GetStatLevel = lvl,
+      AdvanceToStatLevel = function() end, AdvanceToSkillLevel = function() end },
+      actor = { GetMaxHealth = function() return 100 end } }
     System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
-    cv = { kt_out = "" }
+    cv = { kt_out = "" } RPG = { SkillCap = 30 }
   end
-  mk()  -- base 20, target 30, effective held ~1 below the base
+  for _, nm in ipairs({ "set_stat", "set_skill", "raise_all", "max_weapon_skills", "max_marksmanship" }) do
+    present, reached = true, true mkworld()
+    check(run(nm):sub(1, 5) == "done;", nm .. " with a read that reaches the target is done: " .. cv.kt_out)
+    present, reached = true, false mkworld()
+    local r = run(nm)
+    check(r:sub(1, 5) == "sent;", nm .. " with a lowered read is Sent, not a false done/fail: " .. r)
+    present, reached = false, false mkworld()
+    check(run(nm):sub(1, 5) == "fail;", nm .. " on an unknown attribute is a failure: " .. cv.kt_out)
+  end
+  present, reached = true, false mkworld()
   local r = run("set_stat")
-  check(r:sub(1, 5) == "done;", "set_stat with a state penalty is not a failure: " .. r)
-  check(base.strength == 30, "the base reached the target: " .. tostring(base.strength))
   check(r:find("strength", 1, true) and r:find("\xE2\x86\x92", 1, true), "the result names the attribute and the change: " .. r)
-  mk({ start = 5, stuck = true })  -- the base truly does not move
-  r = run("set_stat")
-  check(r:sub(1, 5) == "fail;" and r:find("strength", 1, true), "a level that truly does not change is a failure: " .. r)
-  check(r:find("by\xC5\x82o", 1, true) and r:find("jest", 1, true), "the failure shows before and after: " .. r)
-  mk({ no_rel = true })  -- the game has no GetStatLevelRelative
-  r = run("set_stat")
-  check(r:sub(1, 5) == "sent;", "without a base reading the result is Sent, not Failed: " .. r)
+  check(r:find("stanem postaci", 1, true), "the Sent result explains the state penalty: " .. r)
 end
 
--- SPFIX-1: one attribute held below the target must not fail the whole raise-all.
+-- SPFIX-2: one attribute held below the target must NOT be counted as raised (the old else branch did, turning
+-- the whole batch into a false "done"). raise_all / max_weapon_skills with one stuck attribute are Sent, never done.
 do
-  local base = {}
+  local base = { strength = 5, agility = 5, vitality = 5, speech = 5, prestige = 5 }
   local stuck = "strength"
-  local function rel(_, k) return base[k] or 10 end
+  local function lvl(_, k) return base[k] end  -- effective == base, no penalty; the stuck one just never advances
   player = { id = "me", soul = {
-    GetState = function() return 100 end,
-    GetStatLevel = function(_, k) return math.max(0, (base[k] or 10) - 1.0037) end,
-    GetSkillLevel = function(_, k) return math.max(0, (base[k] or 10) - 1.0037) end,
-    GetStatLevelRelative = rel, GetSkillLevelRelative = rel,
+    GetState = function() return 100 end, GetDerivedStat = function() return 150 end,
+    GetStatLevel = lvl, GetSkillLevel = function() return nil end,
     AdvanceToStatLevel = function(_, k, v) if k ~= stuck then base[k] = v end end,
-    AdvanceToSkillLevel = function(_, k, v) base[k] = v end,
-  }, actor = { GetMaxHealth = function() return 100 end } }
+    AdvanceToSkillLevel = function() end },
+    actor = { GetMaxHealth = function() return 100 end } }
   System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
-  cv = { kt_out = "" }
+  cv = { kt_out = "" } RPG = { SkillCap = 30 }
   local r = run("raise_all")
-  check(r:sub(1, 5) ~= "fail;", "one stuck attribute does not fail the whole raise-all: " .. r)
-  check(r:sub(1, 5) == "sent;" and r:find("bez zmiany", 1, true), "it reports the one left behind without failing: " .. r)
+  check(r:sub(1, 5) == "sent;", "one stuck attribute makes raise-all Sent, not a false done: " .. r)
+  check(r:find("bez potwierdzenia", 1, true), "it reports the unconfirmed one: " .. r)
+  check(base.agility == 30, "the reachable attributes were still raised: " .. base.agility)
+end
+do
+  local base = { fencing = 5, weapon_sword = 5, heavy_weapons = 5, weapon_large = 5, weapon_unarmed = 5, defense = 5 }
+  local stuck = "fencing"
+  local function lvl(_, k) return base[k] end
+  player = { id = "me", soul = {
+    GetState = function() return 100 end, GetDerivedStat = function() return 150 end,
+    GetSkillLevel = lvl, GetStatLevel = function() return nil end,
+    AdvanceToSkillLevel = function(_, k, v) if k ~= stuck then base[k] = v end end,
+    AdvanceToStatLevel = function() end },
+    actor = { GetMaxHealth = function() return 100 end } }
+  System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
+  cv = { kt_out = "" } RPG = { SkillCap = 30 }
+  local r = run("max_weapon_skills")
+  check(r:sub(1, 5) == "sent;", "one stuck combat skill makes max-weapon-skills Sent, not a false done: " .. r)
 end
 
 print(string.format("%d checks, %d failures", n, fails)) os.exit(fails == 0 and 0 or 1)

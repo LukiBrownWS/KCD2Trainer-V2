@@ -596,3 +596,40 @@ bez ryzykownego refaktoru potwierdzonych w grze ścieżek akcji/nadań.
 **Dowód:** 584 testy (577 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27,
 `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, build `build-054`.
 - **Przegląd Codex niedostępny** (limit do 2027-01-14) — tylko własny przegląd diffu. **W grze z klientem 0.54.0: nie sprawdzone.**
+
+## D25 — Poziomy bez `GetStatLevelRelative`, koniec fałszywego sukcesu, komenda odblokowania raz na włączenie (2026-12-27, SPFIX-2, zadanie 76 kolejki)
+
+**Problem (audyt SPFIX-1, commit `afb55f5`):** SPFIX-1 wprowadził dwa założenia bez dowodu i jeden fałszywy sukces.
+(1) Czytał poziom „bazowy” przez `GetStatLevelRelative`/`GetSkillLevelRelative` i tak klasyfikował wynik — ale te nazwy
+w `WHGame.dll` stoją wśród metod refleksji `wh::rpgmodule::I_Soul` (używają ich grafy zadań, np.
+`Quests/Final/Barbora/utils/rpg/getrelativeagilityininterval.xml`), a nie na liście funkcji Lua obok `GetStatLevel(stat)`;
+nikt nie potwierdził, że zwracają poziom bazowy, a „relative” może mieć inną skalę. (2) W `raise_all`/`max_weapon_skills`
+atrybut, którego odczyt nie osiągnął celu, był liczony jako podniesiony (gałąź `else raised = raised + 1`), więc całość
+dawała `done` — fałszywy sukces.
+
+**Decyzja:**
+- **Usunięta zależność od `GetStatLevelRelative`/`GetSkillLevelRelative`** z kodu i dokumentów (`sp_game_actions.cpp`:
+  `set_level`, `RaiseAll`, `MaxWeaponSkills`, `MaxMarksmanship`). Trener klasyfikuje wynik **wyłącznie** po zwykłym,
+  efektywnym `GetStatLevel`/`GetSkillLevel`: odczyt po operacji ≥ cel → `done`; odczyt urósł, ale nie osiągnął celu, albo jest
+  < cel bez wzrostu → `sent` (z nazwą i przed→po oraz uwagą, że poziom efektywny bywa obniżony stanem postaci); rzucony błąd
+  albo nieznana nazwa → `fail`. Nigdy fałszywe `done` ani fałszywe `fail` przy obniżonym odczycie.
+- **Koniec fałszywego sukcesu:** w `raise_all`/`max_weapon_skills` atrybut bez osiągniętego celu jest liczony osobno jako
+  niepotwierdzony; `done` powstaje tylko, gdy **wszystkie** odczyty osiągnęły cel, inaczej `sent` („bez potwierdzenia: N”).
+  Osiągalne atrybuty i tak są podnoszone.
+- **`unlock_abilities` (`player_features.cpp`):** komenda `wh_rpg_unlockAll 1` idzie raz na włączenie i ponownie po
+  wczytaniu zapisu (długa przerwa w `now`, wykryta przez helper `fresh`), nie co ~2 s każdy przebieg. Gdy `wh_rpg_UnlockAll`
+  daje się odczytać, ale `SetCVar` jej nie zmienia (możliwa ochrona zmiennej), trener **nie kończy błędem** — spada do tej
+  samej komendy przez `System.ExecuteCommand`. Gdy zmienna jest odczytywalna, wyłączenie przywraca jej pierwotną wartość
+  (`cvar_back`, `F.cv`). Brak konsoli w ogóle = uczciwy, zgłoszony błąd, nie cichy udawany sukces.
+
+**Hipoteza do testu w grze (oznaczona w kodzie i `KNOWN_ISSUES.md`):** twierdzenie „`wh_rpg_unlockAll` to komenda konsoli,
+nie zmienna” pozostaje hipotezą — droga komendy to ta, której używa sam skrypt gry (`Quests/Debug/Haste/rpg.xml`), ale
+`System.ExecuteCommand` nie daje odczytu zwrotnego, więc status to „wymaga testu w grze”, nie „RealGameVerified”. Podobnie
+brak dowodu, że przy obniżonym odczycie poziom bazowy faktycznie osiągnął cel — dlatego `sent`, nie `done`.
+
+**Nie zmieniono:** pierwszy punkt SPFIX-1 (przedmioty tylko-modowe serwera w SP) — jest dobry i zostaje bez zmian.
+
+**Dowód:** 584 testy (577 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów (`sp_features` 125 checks), kontrakt SDK 27,
+`check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, czysty build Release `build-054`.
+- **Przegląd Codex niedostępny** (limit do 2027-01-14, potwierdzony ponownie 2026-12-27) — tylko własny przegląd diffu.
+  **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST — `MP_REAL_TEST_REPORT.md`).**

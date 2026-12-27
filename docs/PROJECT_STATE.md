@@ -139,15 +139,11 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   z modów serwera w SP — natychmiastowa odmowa `unknown_mod_item` z nazwą moda, bez 3 s czekania; katalog poza KCD:MP domyślnie
   ukrywa klasy tylko-modowe (`known_classes_only`), filtr modów zostaje (`ItemGrantRequest.base_game_known`/`origin`,
   `item_known_to_base_game`, `sp_item_grant.cpp`, `item_search.cpp`, `item_browser_panel.cpp`). (2) Poziomy atrybutów —
-  `set_level`/`RaiseAll`/`MaxWeaponSkills`/`MaxMarksmanship` czytają poziom bazowy przez `GetStatLevelRelative`/
-  `GetSkillLevelRelative` (bo `GetStatLevel` zwraca efektywny, obniżony stanem — w grze 28.9963); baza≥cel→done, baza<cel→fail
-  z przed/po, brak funkcji→sent (nie fałszywe fail); jeden atrybut bez zmiany nie failuje `raise_all`; wynik i log podają nazwę
-  i przed→po. (3) `progress.unlock_abilities` — `wh_rpg_UnlockAll` to komenda konsoli, nie cvar; teraz przez
-  `System.ExecuteCommand('wh_rpg_unlockAll 1')`, bez asercji wyłączającej przełącznik. 575 testów (568 PASS, 0 FAIL, 7 SKIP live),
-  Lua 0 błędów, kontrakt SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, build `build-054`.
-  Codex niedostępny (limit do 2027-01-14) — nieprzejrzane przez Codex. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN
-  TEST — procedura w `MP_REAL_TEST_REPORT.md`, sekcja SPFIX-1).** Trwałe ograniczenie: przedmioty tylko-modowe działają jedynie
-  w sesji KCD:MP (`KNOWN_ISSUES.md` SPFIX-1).
+  pierwotnie przez `GetStatLevelRelative`/`GetSkillLevelRelative`; **skorygowane w SPFIX-2 (D25)** — patrz wpis niżej. (3)
+  `progress.unlock_abilities` — `wh_rpg_UnlockAll` jako komenda konsoli; **doprecyzowane w SPFIX-2**. 575 testów (568 PASS, 0
+  FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE
+  PASSED**, build `build-054`. Codex niedostępny (limit do 2027-01-14). **W grze z klientem 0.54.0: nie sprawdzone.** Trwałe
+  ograniczenie: przedmioty tylko-modowe działają jedynie w sesji KCD:MP (`KNOWN_ISSUES.md` SPFIX-1).
   **Zadanie 75 kolejki (2026-12-27, STATE-1, D24): stan funkcji z pomiaru, nie z kliknięcia.** Jeden model
   `FeatureState { Inactive, Pending, Active, Sent, Unavailable, Error }` (`contracts/game_actions`); akcje mapują się przez
   `state_of(ActionOutcome)`. `PlayerFeatures` ma stan per przełącznik: `set_toggle` daje `Pending`, nigdy `Active`; `Active`
@@ -162,6 +158,20 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   584 testy (577 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`,
   **DLL SMOKE PASSED**, build `build-054`. Codex niedostępny (limit do 2027-01-14). **W grze z klientem 0.54.0: nie sprawdzone
   (NEEDS HUMAN TEST).**
+  **Zadanie 76 kolejki (2026-12-27, SPFIX-2, D25): poprawki audytu SPFIX-1 (poziomy i odblokowanie zdolności).** Usunięta
+  zależność od `GetStatLevelRelative`/`GetSkillLevelRelative` (to metody refleksji `wh::rpgmodule::I_Soul`, nie potwierdzone
+  funkcje Lua) i twierdzenie, że to poziom bazowy, z kodu i dokumentów. `set_level`/`RaiseAll`/`MaxWeaponSkills`/`MaxMarksmanship`
+  (`sp_game_actions.cpp`) klasyfikują wynik wyłącznie po `GetStatLevel`/`GetSkillLevel`: odczyt ≥ cel → done; urósł/krótszy lub
+  < cel → sent (z przed→po i uwagą o obniżeniu stanem postaci); błąd/nieznana nazwa → fail. Usunięty fałszywy sukces: w `raise_all`
+  i `max_weapon_skills` atrybut bez osiągniętego celu liczony osobno jako niepotwierdzony — done tylko, gdy wszystkie odczyty
+  osiągnęły cel, inaczej sent („bez potwierdzenia: N”). `progress.unlock_abilities` (`player_features.cpp`): komenda `wh_rpg_unlockAll 1`
+  raz na włączenie (i po wczytaniu zapisu, przez `fresh`), nie co 2 s; chroniona zmienna (odczyt jest, `SetCVar` nie zmienia) →
+  fallback na komendę bez błędu; wyłączenie przywraca zmienną, gdy odczytywalna (`cvar_back`); „to komenda, nie zmienna” oznaczone
+  jako hipoteza do testu. Pliki: `sp_game_actions.cpp`, `player_features.cpp`, `tests/lua/test_sp_features.lua`,
+  `tests/native/test_player_features.cpp` (dodany zrzut `set_skill`), docs. 584 testy (577 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów
+  (`sp_features` 125 checks), SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, czysty build
+  Release `build-054`. Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny. **W grze z klientem 0.54.0: nie sprawdzone
+  (NEEDS HUMAN TEST — procedura w `MP_REAL_TEST_REPORT.md`, sekcja SPFIX-1).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).
