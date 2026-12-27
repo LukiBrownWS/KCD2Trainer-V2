@@ -473,6 +473,7 @@ void ScriptGameActions::set_unavailable(std::string reason) {
 }
 
 void ScriptGameActions::set_runtime_ready(std::function<bool()> ready) { runtime_ready_ = std::move(ready); }
+void ScriptGameActions::set_runtime_failed(std::function<bool()> failed) { runtime_failed_ = std::move(failed); }
 
 GameActionsView ScriptGameActions::view() {
     {
@@ -484,7 +485,7 @@ GameActionsView ScriptGameActions::view() {
 
 GameActionsView ScriptGameActions::peek() const {
     const PlayerFeaturesView t = toggles_.view();
-    const FeatureAvailability g = game_runtime_availability(runtime_ready_, scripts_allowed_);
+    const FeatureAvailability g = game_runtime_availability(runtime_ready_, scripts_allowed_, runtime_failed_);
     std::lock_guard<std::mutex> lock(mutex_);
     GameActionsView v = state_;
     v.on = t.on;

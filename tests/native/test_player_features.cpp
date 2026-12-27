@@ -323,6 +323,59 @@ TEST(player_all_off_leaves_nothing_behind) {
     CHECK(r.f.at_rest());
 }
 
+// INDEP-2 point 1: the SP->MP transition. Toggles are on while the channel works; then KCD:MP is detected
+// (the gate closes) and all_off() must still clear the local state - no switch may be left showing a false
+// ON - and no restore script may be sent, because the client guard has blocked client scripts.
+TEST(player_all_off_clears_local_state_when_the_gate_is_closed_and_sends_no_script) {
+    Rig r;  // sp = true: turn some toggles on with a working channel
+    r.f.set_toggle(PlayerToggle::GodMode, true);
+    r.f.set_toggle(PlayerToggle::HideHud, true);
+    r.f.set_toggle(PlayerToggle::EasySmithing, true);
+    r.tick();
+    CHECK(r.f.view().on[0] && r.f.view().on[static_cast<int>(PlayerToggle::HideHud)]);
+    const int runs_before = r.game.runs;
+
+    r.sp = false;        // KCD:MP appears: scripts_allowed() turns false, the gate closes
+    r.f.all_off();
+
+    // Every local toggle is cleared regardless of the closed gate - nothing the quick bar / menu reads is ON.
+    for (int i = 0; i < kPlayerToggles; ++i) CHECK(!r.f.view().on[i]);
+    // And no client script runs: not one more Lua chunk is sent across many frames.
+    for (int i = 0; i < 20; ++i) r.tick(1);
+    CHECK_EQ(r.game.runs, runs_before);
+    CHECK(r.f.at_rest());
+    // The unavailability message is still the KCD:MP guard's, not a false "ready".
+    CHECK(!r.f.view().available && has(r.f.view().reason, "KCD:MP"));
+}
+
+// INDEP-2 point 4: the four distinct unavailability states a game feature reports.
+TEST(player_features_report_the_four_unavailability_states_distinctly) {
+    Fake ch;
+    // 1) the script channel is simply not ready yet (temporary): a "not yet" wording.
+    PlayerFeatures not_ready(ch, [] { return true; });
+    not_ready.set_runtime_ready([] { return false; });
+    const std::string r1 = not_ready.view().reason;
+    CHECK(!not_ready.view().available && has(r1, "jeszcze"));
+
+    // 2) the engine attach gave up for good (permanent): a different reason, not the "not yet" one.
+    PlayerFeatures failed(ch, [] { return true; });
+    failed.set_runtime_ready([] { return false; });
+    failed.set_runtime_failed([] { return true; });
+    const std::string r2 = failed.view().reason;
+    CHECK(!failed.view().available && !has(r2, "jeszcze") && !r2.empty() && r2 != r1);
+
+    // 3) the KCD:MP client guard blocks client scripts.
+    PlayerFeatures blocked(ch, [] { return false; });
+    blocked.set_runtime_ready([] { return true; });
+    CHECK(!blocked.view().available && has(blocked.view().reason, "KCD:MP"));
+
+    // 4) the feature's own failure.
+    PlayerFeatures own(ch, [] { return true; });
+    own.set_runtime_ready([] { return true; });
+    own.set_unavailable("gra ciągle odrzuca zmiany");
+    CHECK(!own.view().available && own.view().reason == "gra ciągle odrzuca zmiany");
+}
+
 TEST(sp_repair_needs_the_catalogue_and_sends_it_first) {
     Rig r;
     std::vector<ActionNote> notes;

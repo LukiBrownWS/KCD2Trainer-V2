@@ -329,8 +329,11 @@ void PlayerFeatures::set_unavailable(std::string reason) {
 }
 
 void PlayerFeatures::set_runtime_ready(std::function<bool()> ready) { runtime_ready_ = std::move(ready); }
+void PlayerFeatures::set_runtime_failed(std::function<bool()> failed) { runtime_failed_ = std::move(failed); }
 
-FeatureAvailability PlayerFeatures::gate() const { return game_runtime_availability(runtime_ready_, scripts_allowed_); }
+FeatureAvailability PlayerFeatures::gate() const {
+    return game_runtime_availability(runtime_ready_, scripts_allowed_, runtime_failed_);
+}
 bool PlayerFeatures::usable() const { return state_.available && gate().available; }
 
 void PlayerFeatures::set_ammo_classes(std::function<std::vector<std::string>()> source) {
@@ -397,7 +400,28 @@ void PlayerFeatures::set_value(PlayerToggle t, double value) {
 }
 
 void PlayerFeatures::all_off() {
-    for (int i = 0; i < kPlayerToggles; ++i) set_toggle(static_cast<PlayerToggle>(i), false);
+    std::lock_guard<std::mutex> lock(mutex_);
+    // Two separate jobs (INDEP-2):
+    // (a) Clear the local toggle and UI state no matter what the availability gate says. set_toggle() is
+    //     refused once the gate is closed, so it could not do this: when KCD:MP is detected the gate is
+    //     already shut, which used to leave switches and the quick bar showing a false ON.
+    // (b) Put the game's own values back only through a working, permitted script channel. That needs the
+    //     gate open; when it is shut (the KCD:MP client guard blocked client scripts) we queue nothing -
+    //     no client script may run, and the server owns these values now (DECISIONS.md D7, D23).
+    const bool restore_in_game = usable();
+    for (int i = 0; i < kPlayerToggles; ++i) {
+        if (!state_.on[i]) continue;
+        state_.on[i] = false;
+        state_.toggle_note[i].clear();
+        errors_[i] = 0;
+        next_[i] = 0;
+        if (restore_in_game) switch_off(i);  // queue the game-side put-back (god buff for i==0, cvars/buffs otherwise)
+        lines_.push_back(toggle_id(i) + " off");
+    }
+    if (!restore_in_game) {
+        restore_.fill(false);  // the gate is closed: drop any pending put-back so nothing tries to run a client script
+        buff_remove_ = false;
+    }
 }
 
 bool PlayerFeatures::at_rest() const {

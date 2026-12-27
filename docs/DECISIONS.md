@@ -526,3 +526,48 @@ albo serwer, którego operator się na to zgodził).
   live), Lua 0 błędów, kontrakt SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, build `build-054`.
 - **Przegląd Codex niedostępny** (limit do 2027-01-14, potwierdzone ponownie) — tylko własny przegląd diffu. Gra i launcher działały
   w czasie builda: smoke DLL pominięty (`--no-smoke`), nic nie wstrzykiwano. **W grze z klientem 0.54.0: nie sprawdzone.**
+
+## D23 — Przejście SP→MP, izolacja wyjątków ticka, zapis ustawień i cztery stany dostępności (2026-12-27, INDEP-2, zadanie 63 kolejki)
+
+Naprawa regresji z D22/INDEP-1 (audyt zadania 62: FAIL). Cztery obszary:
+
+- **Przejście SP→MP (korekta D22).** D22 twierdziło, że przy wykryciu KCD:MP `all_off()` „wyłącza działające przełączniki, żeby gra
+  wróciła do swoich wartości, póki skrypty jeszcze działają”. To było **nieprawdą**: w chwili wykrycia KCD:MP bramka jest już
+  zamknięta (`scripts_allowed` = false), a tick SP jest już zamknięty, więc stare `all_off()` → `set_toggle(false)` było odrzucane
+  przez `usable()` i przełączniki oraz szybki pasek (`overlay.cpp`, `is_on` czyta `view().on[]`) zostawały na fałszywym ON.
+  **Decyzja:** `PlayerFeatures::all_off()` rozdziela dwie operacje — (a) **zawsze** zeruje lokalny stan przełączników i interfejsu
+  (`state_.on[]`, notatki, liczniki), niezależnie od bramki; (b) przywraca wartości w grze (kolejkuje `switch_off`) **tylko** gdy
+  kanał jest użyteczny (`usable()`). Gdy bramka zamknięta (KCD:MP zablokował skrypty klienta): zeruje stan lokalny, czyści wszelkie
+  zaległe `restore_`/`buff_remove_`, **nie wysyła żadnego skryptu klienta** i nie obchodzi `scripts_allowed`; komunikat o
+  niedostępności nadal daje bramka (powód ochrony KCD:MP). Zwykłe wyłączanie w grze podstawowej (bramka otwarta) przywraca wartości
+  gry jak dotąd.
+- **Izolacja wyjątków ticka.** `on_main_tick()` wykonywał moduły kolejno, a `kt_v2_on_main_tick` miał pusty `catch (...)` (nic nie
+  logował, wyjątek w jednym module pomijał następne). **Decyzja:** nowa, testowalna jednostka `core/tick_sequence.hpp`
+  (`TickSequence`): każdy moduł (player-state poller, item grant, player features, game actions, ESP) ma własną granicę wyjątków z
+  **własnym** licznikiem logów. Oparta na `core/guard.hpp` — dodano `run_guarded_counted(what, counter, body)` (ten sam kontrakt co
+  `run_guarded`, ale z zewnętrznym licznikiem, więc każdy moduł ma osobny budżet) oraz jednorazową linię „further exceptions
+  suppressed” po przekroczeniu `kGuardLogLimit` (= 5), żeby dalsze awarie nie ginęły bezgłośnie ani nie zalewały logu co klatkę.
+  Zapis w logu zawiera nazwę modułu i treść błędu. Pusty `catch (...)` w `tick_hook.cpp` zastąpiony przez `run_guarded` (granica
+  zostaje — żaden wyjątek C++ nie wychodzi do gry — ale teraz loguje). Awaria jednego modułu nie zatrzymuje pozostałych w tej samej
+  klatce ani w następnej. `on_main_tick()` buduje `TickSequence` raz i woła `run(now)` — tę samą drogę testuje `test_tick_sequence`.
+- **Zapis ustawień niezależny od katalogu przedmiotów.** `flush_stores()` (ustawienia, klawisze, historia) był wołany tylko w
+  `items_worker_body` (po i tylko jeśli katalog się załadował). Wyjątek przy ładowaniu kończył wątek bez zapisu do końca sesji.
+  **Decyzja:** osobny wątek `stores_worker` zbudowany na testowalnej pętli `core/flush_loop.hpp` (`run_until_stopped(stopped,
+  flush, sleep)` — flush co iterację do `g_stop`, potem jeszcze raz na koniec). Nie dotyka ładowania katalogu, nie jest wątkiem gry
+  ani rysowania; zapis końcowy przy wyładowaniu zachowany. `flush_stores()` usunięte z `items_worker_body`. Najmniejsza zmiana — bez
+  przebudowy architektury workerów.
+- **Cztery stany dostępności.** `game_runtime_availability` dostał trzeci, opcjonalny callback `script_channel_failed` (pole
+  `RuntimeInputs::script_channel_failed`). Rozróżniane: (1) kanał jeszcze niegotowy („…nie jest jeszcze gotowy”), (2) trwała awaria
+  silnika/haka („nie udało się połączyć z silnikiem gry w tej sesji – uruchom grę ponownie”), (3) ochrona KCD:MP
+  (`client_scripts_blocked_reason`, wygrywa nad trwałą awarią), (4) własna awaria funkcji (`set_unavailable`). `trainer_entry.cpp`
+  ma `std::atomic<bool> g_runtime_failed`, ustawiany na `true` w sesji SP, gdy hak ticka nie został zainstalowany (silnik nie
+  podłączony albo instalacja haka nieudana; nie przy przełączeniu do MP ani przy żądaniu wyładowania), i podawany każdej z czterech
+  funkcji przez `set_runtime_failed`. Menu nie pokazuje już trwałej awarii jako chwilowego oczekiwania.
+- **Testy.** `test_tick_sequence.cpp` (izolacja modułów tą samą drogą co `on_main_tick`: jeden rzuca, reszta działa, log z nazwą
+  modułu, kolejny tick działa, budżet logów osobny i wyciszenie), `test_flush_loop.cpp` (zapis niezależny od ładowania/awarii
+  katalogu), `test_guard.cpp` (+2: osobny licznik na moduł), `test_availability.cpp` (+2: cztery stany), `test_player_features.cpp`
+  (+2: `all_off` przy zamkniętej bramce zeruje stan i nie wysyła skryptu; cztery stany na poziomie funkcji). 570 testów (563 PASS,
+  0 FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**,
+  build `build-054`.
+- **Przegląd Codex niedostępny** (limit do 2027-01-14, potwierdzony ponownie 2026-12-27) — tylko własny przegląd diffu.
+  **W grze z klientem 0.54.0: nie sprawdzone.**

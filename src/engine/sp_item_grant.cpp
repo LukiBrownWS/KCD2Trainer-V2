@@ -101,9 +101,10 @@ void ScriptItemGrantService::set_unavailable(std::string reason) {
 }
 
 void ScriptItemGrantService::set_runtime_ready(std::function<bool()> ready) { runtime_ready_ = std::move(ready); }
+void ScriptItemGrantService::set_runtime_failed(std::function<bool()> failed) { runtime_failed_ = std::move(failed); }
 
 GrantServiceView ScriptItemGrantService::view() const {
-    const FeatureAvailability g = game_runtime_availability(runtime_ready_, scripts_allowed_);
+    const FeatureAvailability g = game_runtime_availability(runtime_ready_, scripts_allowed_, runtime_failed_);
     std::lock_guard<std::mutex> lock(mutex_);
     GrantServiceView v;
     v.local = true;

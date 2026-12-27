@@ -1,4 +1,30 @@
 
+## 2026-12-27 — INDEP-2: naprawa regresji SP→MP i izolacja modułów (gałąź `ralph/kcd2trainer-v2-054`, zadanie 63)
+
+Cel: naprawa czterech problemów z audytu INDEP-1 (zadanie 62, werdykt FAIL). Decyzja i uzasadnienie: `docs/DECISIONS.md` D23.
+
+- **Punkt 1 (krytyczny) — przejście SP→MP.** `src/engine/player_features.cpp`: `all_off()` przepisane — **zawsze** zeruje lokalny
+  stan przełączników i interfejsu (nie przez odrzucany `set_toggle(false)`), a wartości w grze przywraca (`switch_off`) tylko gdy
+  `usable()`. Przy zamkniętej bramce (KCD:MP) czyści też `restore_`/`buff_remove_` i nie wysyła żadnego skryptu klienta. Poprawiony
+  fałszywy komentarz w `switch_to_multiplayer_if_detected` (`src/dll/trainer_entry.cpp`). Skutek: przełączniki i szybki pasek
+  (`overlay.cpp` `is_on` → `view().on[]`) nie zostają na fałszywym ON po wykryciu KCD:MP.
+- **Punkt 2 (krytyczny) — izolacja wyjątków.** Nowy `src/core/tick_sequence.hpp` (`TickSequence`): każdy moduł ticka ma własną
+  granicę wyjątków z własnym licznikiem logów. `src/core/guard.hpp`: dodany `run_guarded_counted(what, counter, body)` i
+  jednorazowa linia „further exceptions suppressed” po `kGuardLogLimit` (=5). `src/engine/tick_hook.cpp`: pusty `catch (...)`
+  zastąpiony przez `run_guarded` (granica zostaje, ale loguje). `on_main_tick` buduje `TickSequence` raz i woła `run(now)`.
+- **Punkt 3 (średni) — zapis ustawień.** Nowy `src/core/flush_loop.hpp` (`run_until_stopped`) i wątek `stores_worker` w
+  `trainer_entry.cpp`; `flush_stores()` usunięte z `items_worker_body`. Zapis ustawień/klawiszy/historii niezależny od ładowania
+  katalogu (awaria lub zawieszenie katalogu go nie blokuje); zapis końcowy przy wyładowaniu zachowany; oczekiwanie na wątek w
+  `UnloadTrainerHooksOnly`.
+- **Punkt 4 — komunikaty dostępności.** `src/contracts/availability.*`: trzeci, opcjonalny callback `script_channel_failed` i pole
+  `RuntimeInputs::script_channel_failed` — trwała awaria silnika/haka ma własny komunikat, nie „nie jest jeszcze gotowy”. Cztery
+  funkcje gry (`player_features`, `sp_game_actions`, `esp_scan`, `sp_item_grant`) dostały `set_runtime_failed`; `trainer_entry.cpp`
+  ma `g_runtime_failed` ustawiany przy trwałej awarii w SP.
+- **Testy:** nowe `test_tick_sequence.cpp` (3), `test_flush_loop.cpp` (3); rozszerzone `test_guard.cpp` (+2), `test_availability.cpp`
+  (+2), `test_player_features.cpp` (+2). 570 testów (563 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27,
+  `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, build `build-054` (gra/launcher nie działały).
+- **Codex:** niedostępny (limit do 2027-01-14) — tylko własny przegląd diffu. **W grze z klientem 0.54.0: nie sprawdzone.**
+
 ## 2026-12-27 — INDEP-1: koniec globalnych blokad, start niezależny od usług (gałąź `ralph/kcd2trainer-v2-054`, zadanie 62)
 
 Cel: awaria jednej funkcji nie wyłącza innych; start programu nie zależy od portu, serwera, companiona ani API.

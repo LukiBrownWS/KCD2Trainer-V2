@@ -10,13 +10,25 @@
 
 namespace kt {
 
-// False = `body` threw; the exception stops here. Each call site logs its first few failures only.
+// How many failures a single counter logs in full before it says it is going quiet. The next failure
+// after this many logs one "further exceptions suppressed" line; the rest are silent, so a module that
+// throws every frame neither floods trainer.log nor disappears from it without a trace.
+inline constexpr int kGuardLogLimit = 5;
+
+// False = `body` threw; the exception stops here. `reported` is this guard's own failure counter: give a
+// different one per module and each keeps its own independent log budget (INDEP-2). The first
+// kGuardLogLimit failures are logged in full, then exactly one "suppressed" line, then silence.
 template <class F>
-bool run_guarded(const char* what, F&& body) noexcept {
-    static std::atomic<int> reported{0};
+bool run_guarded_counted(const char* what, std::atomic<int>& reported, F&& body) noexcept {
     const auto report = [&](const char* why) noexcept {
         try {
-            if (reported.fetch_add(1) < 5) log::error(std::string(what) + ": exception stopped - " + why);
+            const int n = reported.fetch_add(1);
+            if (n < kGuardLogLimit) {
+                log::error(std::string(what) + ": exception stopped - " + why);
+            } else if (n == kGuardLogLimit) {
+                log::error(std::string(what) + ": further exceptions suppressed (logged the first " +
+                           std::to_string(kGuardLogLimit) + ")");
+            }
         } catch (...) {
         }
     };
@@ -29,6 +41,15 @@ bool run_guarded(const char* what, F&& body) noexcept {
         report("unknown");
     }
     return false;
+}
+
+// False = `body` threw; the exception stops here. One shared per-call-site counter: convenient where a
+// single logical site guards one kind of body (a worker loop). For several modules that must each keep a
+// separate log budget, give each its own counter through run_guarded_counted().
+template <class F>
+bool run_guarded(const char* what, F&& body) noexcept {
+    static std::atomic<int> reported{0};
+    return run_guarded_counted(what, reported, std::forward<F>(body));
 }
 
 // Drawing that must not be resumed once anything of the renderer's failed half way: an ImGui frame left

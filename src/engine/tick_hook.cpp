@@ -4,6 +4,7 @@
 
 #include <atomic>
 
+#include "core/guard.hpp"
 #include "core/log.hpp"
 #include "engine/kcd2_layout.hpp"
 #include "engine/rtti.hpp"
@@ -100,11 +101,12 @@ bool main_tick_hook_wait_for_quiescence(std::chrono::milliseconds timeout) {
 // tick_trampoline.S, after this function returns, regardless of what happens here. A C++
 // exception must never cross back into the engine's own frames; this does not catch a hardware
 // fault (SEH, e.g. an access violation) - same boundary KCD2Trainer-SP's own tick hook accepts.
+// The callback (on_main_tick) already guards each module separately (INDEP-2); run_guarded here is
+// the last-resort boundary that still LOGS anything that somehow escaped - never a silent catch (...).
 extern "C" void kt_v2_on_main_tick() {
     kt::InFlightGuard guard;
     if (kt::g_shutting_down.load(std::memory_order_acquire)) return;
-    try {
+    kt::run_guarded("tick: main callback", [] {
         if (kt::g_callback) kt::g_callback();
-    } catch (...) {
-    }
+    });
 }

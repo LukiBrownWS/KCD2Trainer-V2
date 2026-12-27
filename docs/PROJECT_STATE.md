@@ -121,6 +121,20 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   testów). 558 testów (551 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_layers`/`check_targets build-054`/
   `check_distribution: OK`. Build `build-054`; smoke DLL pominięty (`--no-smoke`, działały gra i launcher). Codex niedostępny.
   **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
+  **Zadanie 63 kolejki (2026-12-27, INDEP-2, D23): naprawa regresji przejścia SP→MP i izolacja modułów (audyt zadania 62: FAIL).**
+  (1) `PlayerFeatures::all_off()` zawsze zeruje lokalny stan przełączników/interfejsu niezależnie od bramki, a wartości w grze
+  przywraca tylko przy otwartym kanale (`usable()`); po zablokowaniu skryptów przez KCD:MP nie wysyła żadnego skryptu klienta —
+  przełączniki i szybki pasek nie zostają na fałszywym ON (poprawiony też fałszywy komentarz w `switch_to_multiplayer_if_detected`).
+  (2) Nowy `core/tick_sequence.hpp` (`TickSequence`): każdy moduł ticka (player-state poller, item grant, player features, game
+  actions, ESP) ma własną granicę wyjątków z osobnym licznikiem logów; `core/guard.hpp` dostał `run_guarded_counted` i jednorazową
+  linię o wyciszeniu po `kGuardLogLimit`=5; pusty `catch (...)` w `tick_hook.cpp` zastąpiony przez `run_guarded` (loguje, nadal nie
+  przepuszcza wyjątku do gry). (3) Nowy `core/flush_loop.hpp` + wątek `stores_worker`: zapis ustawień/klawiszy/historii niezależny
+  od ładowania katalogu przedmiotów (`flush_stores` usunięte z `items_worker_body`). (4) `game_runtime_availability` rozróżnia cztery
+  stany (niegotowy / trwała awaria silnika / ochrona KCD:MP / własna awaria) przez nowy callback `script_channel_failed` i
+  `g_runtime_failed`. Nowe/rozszerzone testy: `test_tick_sequence` (3), `test_flush_loop` (3), `test_guard` (+2), `test_availability`
+  (+2), `test_player_features` (+2). 570 testów (563 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27,
+  `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, build `build-054`. Codex niedostępny (limit do
+  2027-01-14). **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

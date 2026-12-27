@@ -39,6 +39,8 @@ public:
     // INDEP-1: whether the game's script channel is ready (engine attached, a tick running). Read at use;
     // the trainer start does not wait for it. Set once before the service is used.
     void set_runtime_ready(std::function<bool()> ready);
+    // INDEP-2: the engine attach / tick-hook install gave up for good this session (permanent failure).
+    void set_runtime_failed(std::function<bool()> failed);
 
     GrantServiceView view() const override;
     std::string submit(ItemGrantRequest r) override;
@@ -60,6 +62,7 @@ private:
     IScriptChannel& channel_;
     std::function<bool()> scripts_allowed_;
     std::function<bool()> runtime_ready_;
+    std::function<bool()> runtime_failed_;
     std::function<double()> clock_;
     std::function<void(const std::string&)> log_;
     GrantResultFn on_result_;

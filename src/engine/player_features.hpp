@@ -51,6 +51,9 @@ public:
     // INDEP-1: whether the game's script channel is ready (engine attached, a tick running). Read at use
     // to work out availability; a trainer start does not wait for it. Set once before the feature is used.
     void set_runtime_ready(std::function<bool()> ready);
+    // INDEP-2: the engine attach / tick-hook install gave up for good this session. Read at use so the menu
+    // reports a permanent "engine not found" instead of the temporary "not ready yet". Optional (empty = no).
+    void set_runtime_failed(std::function<bool()> failed);
     // SP-2: where ranged.infinite_ammo gets the ammo item-class GUIDs (the item catalogue). Read on the
     // main thread the first time the toggle runs; empty = catalogue not ready yet, retried next pass.
     void set_ammo_classes(std::function<std::vector<std::string>()> source);
@@ -72,6 +75,7 @@ private:
     IScriptChannel& channel_;
     std::function<bool()> scripts_allowed_;
     std::function<bool()> runtime_ready_;
+    std::function<bool()> runtime_failed_;
     std::function<void(const std::string&)> log_;
 
     mutable std::mutex mutex_;

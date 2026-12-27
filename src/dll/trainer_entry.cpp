@@ -10,10 +10,12 @@
 #include <string>
 
 #include "config/settings.hpp"
+#include "core/flush_loop.hpp"
 #include "core/guard.hpp"
 #include "core/log.hpp"
 #include "core/paths.hpp"
 #include "core/tick_gate.hpp"
+#include "core/tick_sequence.hpp"
 #include "engine/sp_data_source.hpp"
 #include "data/mp_data_source.hpp"
 #include "data/link_code.hpp"
@@ -65,6 +67,9 @@ std::atomic<bool> g_stop{false};
 // reads this; there is no bulk switch that pushes a reason onto all of them, so one feature's own failure
 // never disables another, and the renderer/menu/hotkeys never wait on it.
 std::atomic<bool> g_runtime_ready{false};
+// INDEP-2: the engine attach / tick-hook install gave up for good this session. Read at use by the game
+// features so the menu reports a permanent "engine not found" instead of the temporary "not ready yet".
+std::atomic<bool> g_runtime_failed{false};
 TickGate g_sp_tick;  // closed when KCD:MP appears after a single-player start
 // Serialises the init thread's tick-hook install against UnloadTrainerHooksOnly(): unload sets
 // g_stop under this lock, install checks g_stop under it, so a hook can never be installed after
@@ -77,6 +82,7 @@ HANDLE g_grant_worker_done = nullptr;  // the same for the item-grant worker
 items::ItemRepository* g_items = nullptr;
 render::ItemBrowserPanel* g_item_browser = nullptr;
 HANDLE g_items_worker_done = nullptr;
+HANDLE g_stores_worker_done = nullptr;  // INDEP-2: settings/history flush, on its own thread (not the item worker)
 // A raw, heap-allocated pointer that is never deleted. Destroying it would run ~Dx12Renderer()'s GPU
 // and ImGui teardown, which deadlocks under the loader lock during an explicit FreeLibrary (Task 9).
 // On explicit unload, UnloadTrainerHooksOnly() removes the hooks and deliberately leaks this object.
@@ -131,12 +137,19 @@ void record_action(const GameAction& a, const ActionNote& n) {
 void on_main_tick() {
     const auto pass = g_sp_tick.enter();
     if (!pass) return;
-    const double now = now_seconds();
-    g_player_state_poller.poll_if_due(now);
-    if (g_sp_grant) g_sp_grant->on_main_tick(now);
-    if (g_player_features) g_player_features->on_main_tick(now);
-    if (g_sp_actions) g_sp_actions->on_main_tick(now);
-    if (g_esp) g_esp->on_main_tick(now);
+    // INDEP-2: each module runs under its own exception boundary with its own log budget, so one module
+    // throwing neither skips the others in this frame nor floods trainer.log, and its failure is logged
+    // with the module's name. Built once; this is the same run() the test_tick_sequence.cpp test drives.
+    static TickSequence seq = [] {
+        TickSequence s;
+        s.add("tick: player state poller", [](double now) { g_player_state_poller.poll_if_due(now); });
+        s.add("tick: item grant", [](double now) { if (g_sp_grant) g_sp_grant->on_main_tick(now); });
+        s.add("tick: player features", [](double now) { if (g_player_features) g_player_features->on_main_tick(now); });
+        s.add("tick: game actions", [](double now) { if (g_sp_actions) g_sp_actions->on_main_tick(now); });
+        s.add("tick: esp", [](double now) { if (g_esp) g_esp->on_main_tick(now); });
+        return s;
+    }();
+    seq.run(now_seconds());
 }
 
 // The multiplayer workers: the only places HTTP happens. Never the game's main thread, never an
@@ -261,6 +274,19 @@ void flush_stores() {
     if (!error.empty()) log::warn(error);
 }
 
+// INDEP-2: settings, key binds and history are flushed on their own thread, decoupled from item loading.
+// They used to be written only by the items worker, after (and only if) the item catalogue finished
+// loading - so an exception while loading, or a slow/never-finishing load, meant nothing was saved for
+// the rest of the session. This worker always runs (never the game's main thread, never a draw thread),
+// flushes periodically, and flushes once more at unload. g_settings/g_history exist before it starts.
+DWORD WINAPI stores_worker(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    run_until_stopped([] { return g_stop.load(); }, [] { run_guarded("stores: flush", flush_stores); },
+                      [] { Sleep(200); });  // final flush at unload is inside run_until_stopped
+    SetEvent(g_stores_worker_done);
+    return 0;
+}
+
 void items_worker_body() {
     const items::ItemLoadPlan plan = items::discover_item_sources();
     log::info("items: loading (Tables.pak" + std::string(plan.loc_en.path.empty() ? "" : ", English_xml.pak") +
@@ -306,10 +332,10 @@ void items_worker_body() {
             g_items->report_export_error(std::string("export failed: internal error (") + e.what() + ")");
             log::error(std::string("items: export exception - ") + e.what());
         }
-        flush_stores();
         Sleep(200);
     }
-    flush_stores();
+    // INDEP-2: the settings/history flush lives in stores_worker now - it must not depend on the item
+    // catalogue having loaded (or on this worker running at all), so it is deliberately not called here.
 }
 
 // Privacy: the server address and the player's KCD:MP name are never logged - only whether they
@@ -394,7 +420,10 @@ void switch_to_multiplayer_if_detected(SessionWatch& watch) {
     if (g_stop.load()) return;
     // The game features now work out for themselves that this is a KCD:MP session (their scripts_allowed
     // callback turns false) and report themselves unavailable with the guard's reason - no bulk switch.
-    // Turn off anything that was running first so its game-side changes are put back while scripts still run.
+    // Clear the local toggle and quick-bar state so nothing shows a false ON (INDEP-2). The game-side
+    // values are NOT put back here: by now the Single Player tick is closed and the KCD:MP client guard has
+    // already shut the script channel, so no client script may run - all_off() clears local state only and
+    // the server owns these values from here on (DECISIONS.md D7, D23).
     if (g_player_features) g_player_features->all_off();
     log::info("session: now a KCD:MP session - player, world and ESP functions report themselves unavailable "
               "(the client's script guard; the Status page spells it out)");
@@ -435,6 +464,12 @@ void InitializeTrainer(HMODULE module) {
     }
     g_history = new OperationHistory(paths::app_dir() + L"\\history.json", local_time_text);
     if (const std::string line = g_history->load(); !line.empty()) log::warn(line);
+
+    // INDEP-2: persist settings/key binds/history on a dedicated thread from here on - independent of the
+    // item catalogue loading (which may throw or never finish), and off the game and draw threads.
+    if (!start_worker(stores_worker, g_stores_worker_done))
+        log::error("stores: flush worker not started (" + std::to_string(GetLastError()) +
+                   ") - settings may only be saved at unload");
 
     g_registry = build_default_registry();
 
@@ -515,21 +550,28 @@ void InitializeTrainer(HMODULE module) {
         // client's script guard (scripts_allowed) and whether the script channel is ready (g_runtime_ready,
         // set true once the tick hook is in). No reason is pushed onto them here, in SP or in KCD:MP.
         const auto runtime_ready = [] { return g_runtime_ready.load(); };
+        // INDEP-2: a permanent failure (engine never found, or the tick hook could not be installed) - so the
+        // features report "engine not found this session" instead of the temporary "not ready yet".
+        const auto runtime_failed = [] { return g_runtime_failed.load(); };
         const auto to_log = [](const std::string& line) { log::info(line); };
         if (!multiplayer) {
             g_sp_grant = new ScriptItemGrantService(g_engine, scripts_allowed, now_seconds, to_log);
             g_sp_grant->set_runtime_ready(runtime_ready);
+            g_sp_grant->set_runtime_failed(runtime_failed);
             g_sp_grant->set_result_sink(record_grant);
             if (g_item_browser) g_item_browser->set_grant_service(g_sp_grant);
         }
         g_player_features = new PlayerFeatures(g_engine, scripts_allowed, to_log);
         g_player_features->set_runtime_ready(runtime_ready);
+        g_player_features->set_runtime_failed(runtime_failed);
         g_sp_actions = new ScriptGameActions(g_engine, *g_player_features, scripts_allowed, now_seconds, to_log, record_action);
         g_sp_actions->set_runtime_ready(runtime_ready);
+        g_sp_actions->set_runtime_failed(runtime_failed);
         g_sp_actions->set_repairable_items(repairable_items);
         g_player_features->set_ammo_classes(ammo_classes);
         g_esp = new EspScanner(g_engine, scripts_allowed, to_log);
         g_esp->set_runtime_ready(runtime_ready);
+        g_esp->set_runtime_failed(runtime_failed);
         if (multiplayer)  // the features already report this themselves (the guard); just note it once in the log
             log::info("session: KCD:MP - player, world and ESP functions report themselves unavailable "
                       "(the client's script guard; details on the Status page)");
@@ -594,6 +636,12 @@ void InitializeTrainer(HMODULE module) {
     // per-feature push: each works out its own availability from this plus the client's script guard.
     const bool switched = detect_session().mode == GameMode::Multiplayer;
     g_runtime_ready.store(tick_hook_installed && !switched);
+    // INDEP-2: in a single-player session that never got a working script channel (engine attach gave up,
+    // or the tick hook could not be installed) the failure is permanent - the features say so instead of
+    // "not ready yet". Not set when switched to KCD:MP (the client guard is the reason there), nor when an
+    // unload was requested (r.stopped / g_stop), which is not a failure to diagnose.
+    if (!multiplayer && !switched && !g_stop.load() && !tick_hook_installed)
+        g_runtime_failed.store(true);
     if (g_sp_grant) {
         const bool ready = g_runtime_ready.load();
         if (ready) render::apply_game_toggles(*g_options, *g_sp_actions);  // what the profile had on
@@ -658,6 +706,9 @@ void UnloadTrainerHooksOnly() {
     // process exit skips this function (docs/KNOWN_ISSUES.md).
     if (g_items_worker_done && WaitForSingleObject(g_items_worker_done, 5000) != WAIT_OBJECT_0) {
         log::warn("items: worker did not stop within 5 s (still loading?); proceeding with the unload anyway");
+    }
+    if (g_stores_worker_done && WaitForSingleObject(g_stores_worker_done, 5000) != WAIT_OBJECT_0) {
+        log::warn("stores: flush worker did not stop within 5 s; proceeding with the unload anyway");
     }
     if (g_mp_worker_done && WaitForSingleObject(g_mp_worker_done, 5000) != WAIT_OBJECT_0) {
         log::warn("mp: worker did not stop within 5 s; proceeding with the unload anyway");

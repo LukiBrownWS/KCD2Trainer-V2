@@ -47,6 +47,41 @@ TEST(a_kcdmp_client_that_blocks_client_scripts_makes_game_runtime_features_unava
     CHECK(feature_availability(FeatureProvider::ClientLocal, in).available);
 }
 
+TEST(game_runtime_tells_a_permanent_failure_apart_from_not_ready_yet) {
+    // INDEP-2 point 4. State: not ready yet (temporary) - a "jeszcze"/not-yet wording.
+    RuntimeInputs not_ready;  // all false
+    const FeatureAvailability a1 = feature_availability(FeatureProvider::GameRuntime, not_ready);
+    CHECK(!a1.available);
+    CHECK(a1.reason.find("jeszcze") != std::string::npos);
+    // State: the engine attach gave up for good (permanent) - a different reason, never the "not yet" one.
+    RuntimeInputs failed;
+    failed.script_channel_failed = true;
+    const FeatureAvailability a2 = feature_availability(FeatureProvider::GameRuntime, failed);
+    CHECK(!a2.available);
+    CHECK(a2.reason.find("jeszcze") == std::string::npos);
+    CHECK(a2.reason != a1.reason);
+    // The KCD:MP guard still wins over a permanent failure in the reason shown.
+    RuntimeInputs both;
+    both.script_channel_failed = true;
+    both.client_blocks_scripts = true;
+    CHECK(feature_availability(FeatureProvider::GameRuntime, both).reason.find("KCD:MP") != std::string::npos);
+}
+
+TEST(game_runtime_availability_callbacks_map_to_the_four_channel_states) {
+    const auto yes = [] { return true; };
+    const auto no = [] { return false; };
+    // not ready yet
+    CHECK(game_runtime_availability(no, yes, no).reason.find("jeszcze") != std::string::npos);
+    // permanent failure: unavailable, and not the "not yet" wording
+    CHECK(!game_runtime_availability(no, yes, yes).available);
+    CHECK(game_runtime_availability(no, yes, yes).reason.find("jeszcze") == std::string::npos);
+    // the KCD:MP guard (scripts_allowed = false)
+    CHECK(game_runtime_availability(yes, no, no).reason.find("KCD:MP") != std::string::npos);
+    // ready, allowed, no failure -> available; an empty failed callback counts as "no failure"
+    CHECK(game_runtime_availability(yes, yes, no).available);
+    CHECK(game_runtime_availability(yes, yes, {}).available);
+}
+
 TEST(the_block_wins_over_a_missing_channel_in_the_reason) {
     RuntimeInputs in;  // channel not ready AND blocked: the guard is the reason that matters to the user
     in.client_blocks_scripts = true;
