@@ -1,7 +1,7 @@
 // The stable contract the menu (Native UI) and the start-up summary read game data through: a data
 // source reports whether it can actually serve requests right now, instead of a backend silently
 // returning nothing. The providers live elsewhere and are swapped freely behind these interfaces:
-// SinglePlayerDataSource (engine/sp_data_source.hpp, the optional Lua provider) and
+// ScriptDataSource (engine/sp_data_source.hpp, the optional Lua provider) and
 // MultiplayerDataSource (data/mp_data_source.hpp, the Multiplayer Integration). Pure: no I/O.
 #pragma once
 #include <string>

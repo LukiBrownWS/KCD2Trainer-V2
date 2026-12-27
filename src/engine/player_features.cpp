@@ -6,11 +6,13 @@
 
 namespace kt {
 namespace {
-constexpr double kPeriods[] = {0.1, 0.1, 1.0, 1.0, 1.0, 2.0,  0.05, 0.05, 3.0, 0.05, 0.05,  1.0, 1.0, 1.0, 2.0,  2.0, 2.0, 2.0,  0.1, 0.25};
+constexpr double kPeriods[] = {0.1, 0.1, 1.0, 1.0, 1.0, 2.0,  0.05, 0.05, 3.0, 0.05, 0.05,  1.0, 1.0, 1.0, 2.0,  2.0, 2.0, 2.0,  0.1, 0.25,  3.0, 0.5};
 static_assert(sizeof(kPeriods) / sizeof(kPeriods[0]) == kPlayerToggles);
 // buff.xml: player_immortality_nonpersistent (is_persistent="false": never written into a save)
 constexpr const char* kGodBuff = "44e1ccc9-9252-48a9-922d-2ae4523c69a3";
 constexpr const char* kNoFallBuff = "4bc0b081-a57e-4e6e-8297-6d9db58b39b2";  // fall_damage: fdm=0, persistent
+// perk_steady_hand (KCD2Trainer-SP lua/runtime/14_combat.lua): the game's own aim-steadying status effect
+constexpr const char* kSteadyAimBuff = "0f8234c4-2128-48d5-954c-34af7d405617";
 
 std::string num(double v) {  // "0.5" whatever the CRT locale says
     char buf[64];
@@ -161,6 +163,32 @@ std::string on_body(PlayerToggle t, double value) {
                    "    end\n"
                    "  end\n"
                    "end\n";
+        // Ranged combat (SP-2, ported from KCD2Trainer-SP lua/runtime/14_combat.lua).
+        // Steady aim: the game's own perk buff, re-added like the fall buff so a loaded save gets it back.
+        case PlayerToggle::SteadyAim:
+            return "pcall(s.RemoveAllBuffsByGuid, s, '" + std::string(kSteadyAimBuff) + "')\ns:AddBuff('" + kSteadyAimBuff + "')\n";
+        // Infinite ammo: the first pass records the count of every ammo class in the inventory (KT2AMMO is
+        // the ammo-class set pushed from the catalogue); later passes top each one back up to that count.
+        case PlayerToggle::InfiniteAmmo:
+            return "if type(KT2AMMO) ~= 'table' then return end\n"
+                   "local inv = p.inventory\n"
+                   "if type(inv) ~= 'table' then return end\n"
+                   "if F.ammo == nil then\n"
+                   "  local snap = {}\n"
+                   "  for _, h in pairs(inv:GetInventoryTable() or {}) do\n"
+                   "    local ok, it = pcall(ItemManager.GetItem, h)\n"
+                   "    if ok and type(it) == 'table' and it.class and KT2AMMO[string.lower(tostring(it.class))] then\n"
+                   "      local cls = tostring(it.class)\n"
+                   "      if snap[cls] == nil then snap[cls] = { want = tonumber(inv:GetCountOfClass(cls)) or 0, health = tonumber(it.health) or 1 } end\n"
+                   "    end\n"
+                   "  end\n"
+                   "  F.ammo = snap\n"
+                   "else\n"
+                   "  for cls, info in pairs(F.ammo) do\n"
+                   "    local have = tonumber(inv:GetCountOfClass(cls)) or 0\n"
+                   "    if have < info.want then inv:CreateItem(cls, info.health, info.want - have) end\n"
+                   "  end\n"
+                   "end\n";
         default: return {};
     }
 }
@@ -169,6 +197,10 @@ std::string on_body(PlayerToggle t, double value) {
 std::string restore_body(PlayerToggle t) {
     switch (t) {
         case PlayerToggle::NoFallDamage: return "s:RemoveAllBuffsByGuid('" + std::string(kNoFallBuff) + "')\n";
+        case PlayerToggle::SteadyAim: return "s:RemoveAllBuffsByGuid('" + std::string(kSteadyAimBuff) + "')\n";
+        // Nothing to put back in the game (the ammo already given stays); just forget the snapshot so a
+        // later re-enable reads the counts afresh.
+        case PlayerToggle::InfiniteAmmo: return "F.ammo = nil\n";
         case PlayerToggle::AbilitiesUnlocked: return "cvar_back('wh_rpg_UnlockAll')\n";
         case PlayerToggle::EasySmithing: {
             std::string c;
@@ -181,7 +213,11 @@ std::string restore_body(PlayerToggle t) {
     }
 }
 
-bool restores_cvars(PlayerToggle t) { return t != PlayerToggle::NoFallDamage && !restore_body(t).empty(); }
+// NoFallDamage and SteadyAim put a buff back through the soul, so they must run after the character
+// check, not in the console-variable section that also runs in the main menu.
+bool restores_cvars(PlayerToggle t) {
+    return t != PlayerToggle::NoFallDamage && t != PlayerToggle::SteadyAim && !restore_body(t).empty();
+}
 
 std::string toggle_id(int i) { return player_toggle_id(static_cast<PlayerToggle>(i)); }
 
@@ -240,9 +276,22 @@ std::string build_player_pass_chunk(const PlayerPass& p) {
     return c;
 }
 
-PlayerFeatures::PlayerFeatures(IScriptChannel& channel, std::function<bool()> is_single_player,
+std::string build_ammo_table_chunk(const std::vector<std::string>& ammo_classes) {
+    std::string c = "KT2AMMO = {}\n";
+    c += "for g in string.gmatch('";
+    for (const std::string& id : ammo_classes) {
+        for (char ch : id) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || ch == '-') c += ch;
+        }
+        c += ",";
+    }
+    return c + "', '([%x%-]+)') do KT2AMMO[g] = true end\nSystem.SetCVar('kt_out', 'loaded')\n";
+}
+
+PlayerFeatures::PlayerFeatures(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                                std::function<void(const std::string&)> log)
-    : channel_(channel), is_single_player_(std::move(is_single_player)), log_(std::move(log)) {
+    : channel_(channel), scripts_allowed_(std::move(scripts_allowed)), log_(std::move(log)) {
     state_.reason = "czekam na silnik gry";
     for (int i = 0; i < kPlayerToggles; ++i) state_.value[i] = toggle_info(static_cast<PlayerToggle>(i)).preset;
 }
@@ -251,6 +300,10 @@ void PlayerFeatures::set_unavailable(std::string reason) {
     std::lock_guard<std::mutex> lock(mutex_);
     state_.available = reason.empty();
     state_.reason = std::move(reason);
+}
+
+void PlayerFeatures::set_ammo_classes(std::function<std::vector<std::string>()> source) {
+    ammo_source_ = std::move(source);
 }
 
 PlayerFeaturesView PlayerFeatures::view() const {
@@ -352,7 +405,7 @@ void PlayerFeatures::on_main_tick(double now) {
         }
     }
     if (!pass.any()) return;
-    if (!is_single_player_()) {  // KCD:MP: the server owns these values (DECISIONS.md D7)
+    if (!scripts_allowed_()) {  // KCD:MP: the server owns these values (DECISIONS.md D7)
         {
             std::lock_guard<std::mutex> lock(mutex_);
             for (int i = 0; i < kPlayerToggles; ++i) {
@@ -365,6 +418,17 @@ void PlayerFeatures::on_main_tick(double now) {
             restore_.fill(false);  // no client script may run any more
         }
         return flush_log();
+    }
+
+    // SP-2: push the ammo-class set once, the first time ranged.infinite_ammo actually runs. Empty means
+    // the item catalogue is not ready yet; it is retried on the next pass (the toggle no-ops until then).
+    if (pass.toggles[static_cast<int>(PlayerToggle::InfiniteAmmo)] && !ammo_loaded_ && ammo_source_) {
+        const std::vector<std::string> classes = ammo_source_();
+        if (!classes.empty() && channel_.ensure_out_cvar()) {
+            channel_.write_out("");
+            channel_.exec_lua(build_ammo_table_chunk(classes), "@KCD2Trainer-V2/ammo");
+            if (channel_.read_out() == "loaded") ammo_loaded_ = true;
+        }
     }
 
     std::string reply;

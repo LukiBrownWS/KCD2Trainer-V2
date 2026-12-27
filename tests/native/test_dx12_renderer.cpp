@@ -246,7 +246,7 @@ TEST(dx12_renderer_starts_as_not_implemented) {
 TEST(dx12_renderer_set_player_state_source_stores_what_it_is_given) {
     Dx12Renderer r;
     CHECK(r.player_state_source_for_test() == nullptr);
-    SinglePlayerDataSource source;
+    ScriptDataSource source;
     r.set_player_state_source(&source);
     CHECK(r.player_state_source_for_test() == &source);
     r.set_player_state_source(nullptr);

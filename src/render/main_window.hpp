@@ -58,7 +58,7 @@ private:
     void draw_esp_page(const UiServices& s, RowContext& c);
     void draw_survival(const UiServices& s, RowContext& c);
     void draw_settings(const UiServices& s, RowContext& c);
-    void draw_multiplayer(const UiServices& s);
+    void draw_server_section(const UiServices& s);
     void draw_status(const UiServices& s, const RowContext& c, std::uint64_t frame_count, RendererStatus status);
     void draw_diagnostics(const UiServices& s, const RowContext& c);  // the one place that spells a reason out
     void draw_toast(const OperationHistory* history);  // the newest result, for a few seconds

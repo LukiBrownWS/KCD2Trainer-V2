@@ -12,9 +12,10 @@ using namespace kt;
 namespace {
 struct Fake final : IScriptChannel {
     std::string out, reply = "ok;|", last;
+    std::vector<std::string> all;  // every chunk run, in order
     int runs = 0;
     bool ensure_out_cvar() override { return true; }
-    bool exec_lua(const std::string& c, const char*) override { return ++runs, last = c, out = reply, true; }
+    bool exec_lua(const std::string& c, const char*) override { return ++runs, last = c, all.push_back(c), out = reply, true; }
     std::string read_out() override { return out; }
     void write_out(const char* t) override { out = t; }
 };
@@ -74,6 +75,43 @@ TEST(player_god_mode_buff_is_added_once_again_after_a_load_and_removed) {
     const int runs = r.game.runs;
     r.tick(1);
     CHECK_EQ(r.game.runs, runs);
+}
+
+TEST(ammo_table_chunk_lists_the_classes_lowercased) {
+    const std::string c = build_ammo_table_chunk({"ABCD1234-0000-4000-8000-000000000009", "feed-0000"});
+    CHECK(has(c, "KT2AMMO = {}"));
+    CHECK(has(c, "abcd1234-0000-4000-8000-000000000009"));
+    CHECK(!has(c, "ABCD1234"));  // the uppercased form is never emitted
+    CHECK(has(c, "feed-0000"));
+    CHECK(has(c, "'loaded'"));
+}
+
+TEST(player_infinite_ammo_pushes_the_ammo_table_once_then_keeps_topping_up) {
+    Rig r;
+    r.f.set_ammo_classes([] { return std::vector<std::string>{"AAAA1111-0000-4000-8000-000000000001"}; });
+    r.game.reply = "loaded";  // the push reports loaded
+    r.f.set_toggle(PlayerToggle::InfiniteAmmo, true);
+    r.tick();
+    int pushes = 0;
+    bool lower = false;
+    for (const auto& c : r.game.all) {
+        if (has(c, "KT2AMMO = {}")) ++pushes;
+        lower = lower || has(c, "aaaa1111-0000-4000-8000-000000000001");
+    }
+    CHECK_EQ(pushes, 1);
+    CHECK(lower);
+    r.tick();  // already loaded: no second push
+    pushes = 0;
+    for (const auto& c : r.game.all) pushes += has(c, "KT2AMMO = {}") ? 1 : 0;
+    CHECK_EQ(pushes, 1);
+}
+
+TEST(player_infinite_ammo_waits_for_the_catalogue_without_pushing_an_empty_table) {
+    Rig r;
+    r.f.set_ammo_classes([] { return std::vector<std::string>{}; });  // catalogue not ready
+    r.f.set_toggle(PlayerToggle::InfiniteAmmo, true);
+    for (int i = 0; i < 5; ++i) r.tick();
+    for (const auto& c : r.game.all) CHECK(!has(c, "KT2AMMO = {}"));
 }
 
 TEST(player_toggle_turns_off_after_repeated_errors_but_survives_loading) {
@@ -163,7 +201,7 @@ TEST(sp_actions_run_no_lua_in_a_multiplayer_session) {
     Rig r;
     r.sp = false;
     std::vector<ActionNote> notes;
-    SinglePlayerGameActions actions(
+    ScriptGameActions actions(
         r.game, r.f, [&r] { return r.sp; }, [&r] { return r.now; }, [](const std::string&) {},
         [&notes](const GameAction&, const ActionNote& n) { notes.push_back(n); });
     actions.set_unavailable("");
@@ -245,7 +283,7 @@ TEST(player_all_off_leaves_nothing_behind) {
 TEST(sp_repair_needs_the_catalogue_and_sends_it_first) {
     Rig r;
     std::vector<ActionNote> notes;
-    SinglePlayerGameActions actions(
+    ScriptGameActions actions(
         r.game, r.f, [] { return true; }, [&r] { return r.now; }, nullptr,
         [&notes](const GameAction&, const ActionNote& n) { notes.push_back(n); });
     actions.set_unavailable("");

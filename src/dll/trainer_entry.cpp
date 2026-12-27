@@ -43,7 +43,7 @@
 namespace kt {
 namespace {
 
-constexpr const char* kMultiplayerReason = "to sesja KCD:MP – postać i świat prowadzi serwer, a nie klient gry";
+constexpr const char* kClientScriptsBlockedReason = "to sesja KCD:MP – postać i świat prowadzi serwer, a nie klient gry";
 
 HANDLE g_mutex = nullptr;
 // Stage 2B: declaration order matters here (all three live in this one translation unit, so this
@@ -52,8 +52,8 @@ HANDLE g_mutex = nullptr;
 // constructed holding a pointer to it.
 GameEngine g_engine;
 PlayerStatePoller g_player_state_poller(g_engine, /*poll_interval_seconds=*/0.5,
-                                        [] { return detect_session().mode == GameMode::SinglePlayer; });
-SinglePlayerDataSource g_sp_source(&g_player_state_poller);
+                                        [] { return detect_session().mode == GameMode::Standalone; });
+ScriptDataSource g_sp_source(&g_player_state_poller);
 // Stage 2B MP: built in InitializeTrainer() only when the session is a KCD:MP one (heap, never
 // deleted - same lifetime reasoning as g_renderer below: a worker thread may still be inside an
 // in-flight HTTP call when an explicit unload gives up waiting for it).
@@ -82,10 +82,10 @@ Dx12Renderer* g_renderer = nullptr;
 FeatureRegistry g_registry;
 
 // Single Player "Add to inventory" (heap, never deleted). Null in KCD:MP sessions (g_grant instead).
-SinglePlayerItemGrantService* g_sp_grant = nullptr;
+ScriptItemGrantService* g_sp_grant = nullptr;
 // Same lifetime. In KCD:MP they exist only so the tabs can say why they are unavailable.
 PlayerFeatures* g_player_features = nullptr;
-SinglePlayerGameActions* g_sp_actions = nullptr;
+ScriptGameActions* g_sp_actions = nullptr;
 
 // One configuration and one history for both modes (heap, never deleted). Their files are read and
 // written by the items worker only.
@@ -215,6 +215,17 @@ std::vector<RepairableItem> repairable_items() {
                                r.category == C::Armor || r.category == C::Clothing;
         if (wears_out && !r.quest && !r.dev) out.push_back({r.id, r.max_quality.value_or(1)});
     }
+    return out;
+}
+
+// SP-2 ranged.infinite_ammo: the ammo item classes it keeps topped up - straight from the catalogue
+// (ItemCategory::Ammo), never guessed. Empty until the item data has loaded.
+std::vector<std::string> ammo_classes() {
+    std::vector<std::string> out;
+    const auto snap = g_items ? g_items->snapshot() : nullptr;
+    if (!snap) return out;
+    for (const items::ItemRecord& r : snap->db.records())
+        if (r.category == items::ItemCategory::Ammo) out.push_back(r.id);
     return out;
 }
 
@@ -360,7 +371,7 @@ void start_mp_services(const SessionInfo& session) {
     g_renderer->set_multiplayer_source(g_mp_source);  // the menu switches to the KCD:MP view
 }
 
-void set_sp_unavailable(const std::string& why) {
+void set_game_features_unavailable(const std::string& why) {
     // The menu only greys these functions out ("niedostępne"); the full reason is on its Status page and here.
     if (!why.empty()) log::info("session: player, world and ESP functions unavailable - " + why);
     if (g_sp_grant) g_sp_grant->set_unavailable(why);
@@ -385,7 +396,7 @@ void switch_to_multiplayer_if_detected(SessionWatch& watch) {
     std::lock_guard<std::mutex> lock(g_hook_install_mutex);
     if (g_stop.load()) return;
     if (g_player_features) g_player_features->all_off();
-    set_sp_unavailable(kMultiplayerReason);
+    set_game_features_unavailable(kClientScriptsBlockedReason);
     start_mp_services(*now);
 }
 
@@ -498,19 +509,20 @@ void InitializeTrainer(HMODULE module) {
     bool engine_attached = false;
     bool tick_hook_installed = false;
     {
-        const auto is_sp = [] { return detect_session().mode == GameMode::SinglePlayer; };
+        const auto scripts_allowed = [] { return detect_session().mode == GameMode::Standalone; };
         const auto to_log = [](const std::string& line) { log::info(line); };
         if (!multiplayer) {
-            g_sp_grant = new SinglePlayerItemGrantService(g_engine, is_sp, now_seconds, to_log);
+            g_sp_grant = new ScriptItemGrantService(g_engine, scripts_allowed, now_seconds, to_log);
             g_sp_grant->set_result_sink(record_grant);
             if (g_item_browser) g_item_browser->set_grant_service(g_sp_grant);
         }
-        g_player_features = new PlayerFeatures(g_engine, is_sp, to_log);
-        g_sp_actions = new SinglePlayerGameActions(g_engine, *g_player_features, is_sp, now_seconds, to_log, record_action);
+        g_player_features = new PlayerFeatures(g_engine, scripts_allowed, to_log);
+        g_sp_actions = new ScriptGameActions(g_engine, *g_player_features, scripts_allowed, now_seconds, to_log, record_action);
         g_sp_actions->set_repairable_items(repairable_items);
-        g_esp = new EspScanner(g_engine, is_sp, to_log);
+        g_player_features->set_ammo_classes(ammo_classes);
+        g_esp = new EspScanner(g_engine, scripts_allowed, to_log);
         if (multiplayer) {
-            const std::string why = kMultiplayerReason;
+            const std::string why = kClientScriptsBlockedReason;
             log::info("session: player, world and ESP functions unavailable - " + why);  // the menu says only "niedostępne"
             g_esp->set_unavailable(why);
             g_player_features->set_unavailable(why);
@@ -576,7 +588,7 @@ void InitializeTrainer(HMODULE module) {
     if (g_sp_grant) {
         const bool switched = detect_session().mode == GameMode::Multiplayer;
         const bool ready = tick_hook_installed && !switched;
-        set_sp_unavailable(ready ? "" : switched ? kMultiplayerReason
+        set_game_features_unavailable(ready ? "" : switched ? kClientScriptsBlockedReason
                                                  : "nie udało się podłączyć do silnika gry – szczegóły w trainer.log");
         if (ready) render::apply_game_toggles(*g_options, *g_sp_actions);  // what the profile had on
         log::info(std::string("grant(sp): Add to inventory ") + (ready ? "ready" : "unavailable"));

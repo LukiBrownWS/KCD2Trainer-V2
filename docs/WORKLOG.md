@@ -1,4 +1,89 @@
 
+## 2026-12-27 — UNIFY-1: jeden program, bez profili Single Player / Multiplayer (gałąź `ralph/kcd2trainer-v2-054`)
+
+Decyzja właściciela „jeden program" (`DECISIONS.md` D21, zastępuje D7 w części dotyczącej trybów). Usunięty podział na profile
+SP/MP: jeden rejestr, jedno menu, jedna konfiguracja. O dostępności decyduje teraz to, co działa w danej chwili.
+
+- **Nowy moduł `src/contracts/availability.*` (warstwa contracts, bez I/O).** `FeatureProvider` (ClientLocal/GameRuntime/
+  LocalData/ServerService) przeniesiony tu z `features/feature.hpp`; `feature_availability(provider, RuntimeInputs)` liczy
+  dostępność z wejść (`script_channel_ready`, `client_blocks_scripts`, `server_data_ready`, `local_data_ready`).
+- **`features/feature.hpp`:** usunięty `enum class Profile`; `FeatureDescriptor.profile` → `.provider` (dołącza availability.hpp).
+- **`features/registry.cpp`:** naprawiony uszkodzony find/replace poprzedniej, przerwanej iteracji (sklejone literały id
+  `"mp.item_catalog"`/`"mp.camera_fov"`/`"mp.function_availability_diagnostics"`, literówka `GameRuntimer`, podwójny przecinek
+  w `items.browser`, `n.profile`→`n.provider`). Każda funkcja ma teraz `provider`; opisy bez wzmianki o trybie.
+- **Zmiany nazw w kodzie:** `is_single_player`/`is_sp` → `scripts_allowed`; klasy `SinglePlayerGameActions`/
+  `SinglePlayerItemGrantService`/`SinglePlayerDataSource` → `ScriptGameActions`/`ScriptItemGrantService`/`ScriptDataSource`;
+  `GameMode::SinglePlayer` → `GameMode::Standalone`; w `trainer_entry.cpp` `set_sp_unavailable`→`set_game_features_unavailable`,
+  `kMultiplayerReason`→`kClientScriptsBlockedReason`.
+- **UI:** zakładka „Multiplayer" usunięta (`menu_model.cpp`). Status serwera i ustawienia companiona przeniesione na stronę
+  **Status** (`MainWindow::draw_server_section`, z `draw_multiplayer`); ekwipunek z API serwera zostaje na stronie Przedmioty.
+  Lista „Funkcje na tym serwerze" usunięta jako duplikat tabeli funkcji + Diagnostyki (D20). Nagłówek wersji: „gra podstawowa"/
+  „sesja KCD:MP" zamiast „Single Player"/„KCD:MP".
+- **`FEATURE_MATRIX.md`:** kolumna „Profil" → „Dostawca" (`Gra`/`Lokalny`/`Dane`/`Serwer`), 117 wierszy przeliczonych z id;
+  nagłówki „SP/KCD:MP w grze" → „W grze podstawowej / W sesji KCD:MP". Nowy akapit UNIFY-1. Statusy i zliczenie bez zmian.
+- **Testy:** `test_feature_matrix.cpp` sprawdza kolumnę Dostawca (`provider_text`); `test_feature_registry.cpp` i
+  `test_menu_model.cpp` przeniesione z `profile`/zakładki „multiplayer" na `provider`/stronę Status; `test_availability.cpp`
+  (nowy, z poprzedniej iteracji): każdy wpis rejestru dostaje dostępność ze swojego dostawcy.
+- **Naprawa builda:** `CMakeLists.txt` miał sklejone ścieżki (`game_actions.cppsrc/...`) po przerwanej iteracji — poprawione;
+  dodany `src/contracts/availability.cpp`.
+- **Akceptacja:** `grep -rniE "Profile::|SinglePlayer|Multiplayer profile|is_single_player" src tests` — pusty.
+- **Wyniki:** build `build-ralph` czysty (EXE/DLL/ItemGiver/testy przelinkowane — launcher KCD:MP działał, ale nie trzymał
+  plików build-ralph). `./scripts/test.sh --build-dir build-ralph --no-smoke`: natywne **549 testów, 542 PASS, 0 FAIL, 7 SKIP**
+  (live), Lua wszystkie suity 0 błędów, kontrakt SDK 27 sygnatur, `check_layers`/`check_targets`/`check_distribution: OK`.
+  **Smoke DLL pominięty** (`--no-smoke`): działał `KcdMp_launcher.exe` (PID 37916), nic nie wstrzykiwano. **NEEDS HUMAN TEST** —
+  wygląd stron i brak zakładki Multiplayer w grze nie sprawdzone (procedura w `MP_REAL_TEST_REPORT.md`). Codex niedostępny
+  (limit do 2027-01-14) — tylko własny przegląd diffu. Uwaga: commit niesie też dokończone, dotąd niezacommitowane SP-2
+  (broń dystansowa i cele, poprzednia przerwana iteracja) — wpis niżej.
+
+## 2026-12-26 — SP-2: Ranged i cele (gałąź `ralph/kcd2trainer-v2-054`)
+
+Natywna implementacja V2 funkcji broni dystansowej i obrażeń na cel, port mechanizmu z V1
+(`../KCD2Trainer-SP/lua/runtime/14_combat.lua`, `05_entities.lua`), bez kopiowania mostu Lua — przez istniejący kanał
+skryptowy V2 (`player_features.*`, `sp_game_actions.*`).
+
+- **`ranged.steady_aim`** (toggle): nowy `PlayerToggle::SteadyAim`. Perk gry `perk_steady_hand`
+  (GUID `0f8234c4-…`, dokładnie jak w V1) dodawany przez `soul:AddBuff`, odświeżany co 3 s (wczytany zapis go odzyska),
+  zdejmowany przy wyłączeniu (`restore_body`). Jak `no_fall_damage`: wykluczony z `restores_cvars` (buff przez `s`, po kontroli
+  postaci).
+- **`ranged.infinite_ammo`** (toggle): nowy `PlayerToggle::InfiniteAmmo`. Pierwsza przebieg zapamiętuje liczbę każdej klasy
+  amunicji w ekwipunku, kolejne uzupełniają ją `inventory:CreateItem`. Amunicję rozpoznaje zbiór `KT2AMMO` wypchnięty raz z
+  katalogu V2 (`ItemCategory::Ammo`, `trainer_entry::ammo_classes` → `build_ammo_table_chunk`), nie zgadywany w Lua. Pusty katalog
+  (jeszcze nie wczytany) = cichy no-op, ponowiony w następnym przebiegu. Wyłączenie czyści zrzut (`F.ammo = nil`). Okres 0.5 s.
+- **`ranged.max_marksmanship`** (akcja): nowy `ActionKind::MaxMarksmanship`. `marksmanship` podniesione do `RPG.SkillCap` przez
+  `soul:AdvanceToSkillLevel`; nieznana umiejętność = `fail`.
+- **`damage.kill_target` / `damage.heal_target`** (akcje): nowe `ActionKind::KillTarget`/`HealTarget`. Wspólny helper `look_target`
+  (port `KT.look_target` z V1): żywy aktor najbliżej kierunku patrzenia w promieniu 50 m i stożku ~20° (`cos ≥ 0.94`), kamera z
+  `System.GetViewCameraPos/Dir` (fallback na pozycję/kierunek gracza). Kill: `soul:DealDamage(0, zdrowie+1, p.id)`; Heal:
+  `soul:DealDamage(-100, -100, p.id)`. Brak celu = `fail('brak celu – wyceluj…')`.
+- **`ranged.aim_assist`**: **NotImplemented z konkretnym powodem.** Brak odpowiednika w V1 (nie ma takiej funkcji) i brak
+  udokumentowanego wywołania gry naginającego tor/celowanie — wymagałoby hooka celowania. Powód per-id w rejestrze i
+  `KNOWN_ISSUES.md` (SP-2).
+- **Przegląd istniejących `damage.multiplier`/`damage.one_hit_kill`/`damage.taken`:** przejrzane, logika poprawna (mnożnik przez
+  `hits('dealt', DealDamage(0, lost*(v-1)))`, one-hit przez `DealDamage(0, h+1)` z wyłączeniem mnożnika w tym samym przebiegu;
+  `damage.taken` przez `refund('hp_part', 1/v)`, zakres `v≥1` więc zwrot nieujemny). **Błędów nie znaleziono** — brak poprawek,
+  regresja w `test_sp_features.lua` nadal przechodzi.
+- **Poprawka wywołana zadaniem:** `GameActionsView::supported`/`toggles_supported` rozszerzone z `uint32_t` do `uint64_t` — liczba
+  `ActionKind` przekroczyła 32 (teraz 34), a `1u << kActionKinds` i `supported >> int(k)` dla ≥32 to było UB (ostrzeżenie
+  `left shift count >= width of type`). Przesunięcia na `1ull`.
+- **Podłączenie:** nowa strona menu „Broń dystansowa” (grupa WALKA) + cele dopięte do strony „Obrażenia” (`menu_model.cpp`,
+  `main_window.cpp`, trzecia kolumna „Cel na muszce”), `find_action` w `hotkeys.cpp` — działa z menu, klawiszami, szybkim paskiem,
+  zapisem konfiguracji i ulubionymi automatycznie. SP-only; w KCD:MP wyłączone (D7).
+- **Wyłączenie/wczytanie/brak postaci/brak celu:** wyłączenie buffa steady_aim go zdejmuje; wyłączenie infinite_ammo czyści zrzut
+  (amunicja już dana zostaje); błąd skryptu wyłącza toggle z powodem przy nim i w logu (`kPlayerFeatureMaxErrors`); brak postaci →
+  `no_player`; akcja bez celu/umiejętności → `fail`.
+- **Testy (TDD, RED→GREEN):** natywne — `test_feature_registry` (Tested 52→57, nowy test SP-2), `test_player_features`
+  (`build_ammo_table_chunk` lowercase, jednokrotny push tabeli amunicji, brak push pustej tabeli). Lua na wygenerowanych skryptach —
+  `test_sp_features.lua` (+ steady_aim on/off, infinite_ammo zrzut/uzupełnienie/re-enable/no-op bez KT2AMMO, max_marksmanship do
+  capu i nieznana umiejętność, kill_target z pominięciem celu poza stożkiem i brakiem celu, heal_target). Mock rozszerzony o
+  `GetViewCameraPos/Dir`, `GetWorldPos`/`GetName` encji, `ItemManager.GetItem`, `inventory` z ammo.
+- **Wyniki:** `check_layers`/`check_targets`/`check_distribution: OK`. Natywne: 541 testów, 534 PASS, 0 FAIL, 7 SKIP (live). Lua:
+  wszystkie suity 0 błędów (sp_features, player_features, kt_vitals, kt_grant, companion_integration, sdk_contract 27 sygnatur,
+  sp_grant, esp). **DLL SMOKE PASSED** (gra i launcher nie działały — pełna weryfikacja, renderer `Active`, `ResizeBuffers1`,
+  moduł zostaje załadowany). Build w `build-ralph`: DLL, EXE loadera, ItemGiver i binarka testów przelinkowane (nic nie trzymało
+  plików). Codex niedostępny (limit do 2027-01-14) — tylko własny przegląd diffu. W grze z klientem 0.54.0: nie sprawdzone.
+- **Uwaga:** `tests/native/test.hpp` i `tests/native/test_harness.cpp` nadal mają w drzewie roboczym niezależne, nie moje zmiany
+  (utwardzenie harnessu, odnotowane już w SP-1). Nie commitowane w SP-2, nie zrewertowane.
+
 ## 2026-12-26 — SP-1: Sword (gałąź `ralph/kcd2trainer-v2-054`)
 
 Natywna implementacja V2 funkcji walki mieczem, port mechanizmu z V1 (`../KCD2Trainer-SP/lua/runtime/14_combat.lua`),

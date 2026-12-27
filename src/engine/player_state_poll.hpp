@@ -16,11 +16,11 @@ namespace kt {
 class PlayerStatePoller {
 public:
     // `poll_interval_seconds`: how often poll_if_due() actually calls through `channel` once due.
-    // `is_single_player` is asked before every poll: in a KCD:MP session no client Lua may run
+    // `scripts_allowed` is asked before every poll: in a KCD:MP session no client Lua may run
     // (DECISIONS.md D7), also when the session became one after the tick hook was installed.
     explicit PlayerStatePoller(IScriptChannel& channel, double poll_interval_seconds = 0.5,
-                               std::function<bool()> is_single_player = nullptr)
-        : channel_(channel), interval_(poll_interval_seconds), is_single_player_(std::move(is_single_player)) {}
+                               std::function<bool()> scripts_allowed = nullptr)
+        : channel_(channel), interval_(poll_interval_seconds), scripts_allowed_(std::move(scripts_allowed)) {}
 
     // `now_seconds` is injected (not read from a clock here) so the throttle is unit-testable
     // without a real timer. Always polls on the very first call (there is nothing cached yet).
@@ -31,7 +31,7 @@ public:
 private:
     IScriptChannel& channel_;
     const double interval_;
-    const std::function<bool()> is_single_player_;
+    const std::function<bool()> scripts_allowed_;
     bool polled_once_ = false;
     double last_poll_seconds_ = 0.0;
     mutable std::mutex mutex_;

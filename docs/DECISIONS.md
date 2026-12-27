@@ -464,3 +464,32 @@ albo serwer, którego operator się na to zgodził).
   `trainer_entry.cpp`); powody companiona i sesji były w logu już wcześniej (`mp: …`, `grant: …`).
 - **Nie zmienione:** rejestr funkcji i liczby statusów, kontrakty, protokół, logika nadawania. Wygląd stron nie był oglądany w
   prawdziwej grze (status najwyżej „wymaga testu w grze”). Niezależny przegląd Codex: niedostępny (limit do 2027-01-14, D17).
+
+## D21 — Jeden program, bez profili Single Player i Multiplayer (2026-12-27, UNIFY-1, decyzja właściciela)
+
+- **Decyzja właściciela.** KCD2Trainer to jeden program: jeden rejestr funkcji, jedno menu, jedna konfiguracja. Nie ma profili
+  Single Player / Multiplayer ani osobnego produktu „Multiplayer”. **Zastępuje D7 w części dotyczącej trybów.** Techniczny powód
+  z D7 — klient KCD:MP blokuje kanał skryptowy klienta (ochrona gry; trener jej nie omija) — **zostaje**, ale jako *wejście do
+  ustalenia dostępności*, nie jako osobny tryb.
+- **Model dostępności (nowy moduł `src/contracts/availability.*`, warstwa contracts, bez I/O).** Funkcja deklaruje, od czego
+  zależy — `FeatureProvider` (`ClientLocal` overlay/interfejs, `GameRuntime` kanał skryptowy gry, `LocalData` lokalne pliki,
+  `ServerService` API serwera/companiona) — a `feature_availability(provider, RuntimeInputs)` liczy w czasie działania, czy to
+  działa, z wejść: `script_channel_ready`, `client_blocks_scripts`, `server_data_ready`, `local_data_ready`. `FeatureProvider`
+  przeniesiony z `features/feature.hpp` do `contracts/availability.hpp`; `FeatureDescriptor` ma pole `provider` zamiast `profile`.
+- **Usunięty enum `Profile` (SinglePlayer/Multiplayer/Both)** i wszystkie gałęzie „tryb”. Zmienione nazwy w kodzie: predykat
+  „kanał skryptowy dostępny” to `scripts_allowed` (było `is_single_player`/`is_sp`); klasy dostawcy przez kanał skryptowy:
+  `ScriptGameActions`, `ScriptItemGrantService`, `ScriptDataSource` (było `SinglePlayer*`); `GameMode::Standalone` (było
+  `SinglePlayer`); w `trainer_entry.cpp` `set_game_features_unavailable`/`kClientScriptsBlockedReason`
+  (było `set_sp_unavailable`/`kMultiplayerReason`).
+- **Zakładka „Multiplayer” znika jako osobny produkt.** To, co realnie użyteczne, trafia na zwykłe strony: status serwera i
+  ustawienia companiona na stronę **Status** (`draw_server_section`), ekwipunek z API serwera na stronę **Przedmioty**
+  (`draw_own_inventory`, bez zmian). Lista „Funkcje na tym serwerze” usunięta jako duplikat tabeli funkcji + Diagnostyki na
+  stronie Status (D20).
+- **Macierz i testy.** `FEATURE_MATRIX.md` ma kolumnę **Dostawca** (`Gra`/`Lokalny`/`Dane`/`Serwer`) zamiast „Profil”;
+  `test_feature_matrix.cpp` pilnuje zgodności kolumny z rejestrem (`provider_text`). `test_availability.cpp`: każdy wpis rejestru
+  dostaje dostępność ze swojego dostawcy. Akceptacja: `grep -rniE “Profile::|SinglePlayer|Multiplayer profile|is_single_player”
+  src tests` pusty.
+- **Granica bez zmian.** Nie omijamy ochrony klienta KCD:MP ani autoryzacji serwerów; gdy klient blokuje kanał skryptowy, funkcja
+  jest „niedostępna” z tego powodu (jedno wejście), nie przez obejście. Statusy i liczby rejestru bez zmian. Wygląd stron nie był
+  oglądany w grze (status najwyżej „wymaga testu w grze”). Launcher KCD:MP działał w czasie builda — smoke DLL pominięty
+  (`--no-smoke`), nic nie wstrzykiwano.

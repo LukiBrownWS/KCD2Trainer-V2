@@ -46,7 +46,7 @@ TEST(mp_session_parses_quoted_player_name) {
 
 TEST(mp_session_classifies_modes) {
     auto s = classify_session(false, L"KingdomCome.exe");
-    CHECK(s.mode == GameMode::SinglePlayer);
+    CHECK(s.mode == GameMode::Standalone);
     s = classify_session(true, L"KingdomCome.exe");  // client loaded, no connect argument
     CHECK(s.mode == GameMode::Multiplayer);
     CHECK(!s.endpoint);
@@ -57,7 +57,7 @@ TEST(mp_session_classifies_modes) {
 }
 
 TEST(mp_session_mode_names) {
-    CHECK_EQ(std::string(kt::to_string(GameMode::SinglePlayer)), std::string("single-player"));
+    CHECK_EQ(std::string(kt::to_string(GameMode::Standalone)), std::string("single-player"));
     CHECK_EQ(std::string(kt::to_string(GameMode::Multiplayer)), std::string("multiplayer (KCD:MP)"));
 }
 

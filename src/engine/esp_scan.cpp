@@ -184,9 +184,9 @@ bool parse_esp_part(const std::string& reply, EspPart& out) {
     return true;
 }
 
-EspScanner::EspScanner(IScriptChannel& channel, std::function<bool()> is_single_player,
+EspScanner::EspScanner(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                        std::function<void(const std::string&)> log)
-    : channel_(channel), is_single_player_(std::move(is_single_player)), log_(std::move(log)) {}
+    : channel_(channel), scripts_allowed_(std::move(scripts_allowed)), log_(std::move(log)) {}
 
 void EspScanner::set_unavailable(std::string reason) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -221,7 +221,7 @@ void EspScanner::on_main_tick(double now) {
         std::lock_guard<std::mutex> lock(mutex_);
         frame_ = EspFrame{};
     };
-    if (!is_single_player_()) {
+    if (!scripts_allowed_()) {
         drop();
         return set_unavailable("to sesja KCD:MP – skrypty klienta nie działają, a pozycji innych graczy nie pokazujemy");
     }

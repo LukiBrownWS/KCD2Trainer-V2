@@ -9,9 +9,9 @@
 
 namespace kt {
 
-class SinglePlayerDataSource final : public IDataSource {
+class ScriptDataSource final : public IDataSource {
 public:
-    explicit SinglePlayerDataSource(const PlayerStatePoller* poller = nullptr) : poller_(poller) {}
+    explicit ScriptDataSource(const PlayerStatePoller* poller = nullptr) : poller_(poller) {}
 
     DataSourceStatus status() const override { return DataSourceStatus::NotImplemented; }
     std::string unavailable_reason() const override {

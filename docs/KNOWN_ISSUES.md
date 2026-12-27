@@ -3,6 +3,37 @@
 Zasada tego pliku: zapisujemy nie tylko błąd, ale też co już PRÓBOWALIŚMY i jaki był wynik — żeby nie
 powtarzać eksperymentu bez nowych dowodów. Patrz skill `input-capture-debugging` po pełny kontekst.
 
+## UNIFY-1 (2026-12-27): wygląd menu po usunięciu zakładki „Multiplayer" — nie sprawdzony w grze
+
+Usunięto zakładkę „Multiplayer"; status serwera i ustawienia companiona są teraz na stronie Status
+(`MainWindow::draw_server_section`), ekwipunek z API serwera na stronie Przedmioty. To zmiana wyłącznie w kodzie i testach
+jednostkowych — **nie oglądana w prawdziwej grze** (status najwyżej „wymaga testu w grze"). Trzeba sprawdzić w kliencie 0.54.0:
+czy strona Status poprawnie pokazuje kartę „Sesja" i companion w sesji KCD:MP oraz że brak osobnej zakładki niczego nie gubi.
+Procedura: `MP_REAL_TEST_REPORT.md`. Nie oznaczać jako działające bez tego testu (NEEDS HUMAN TEST). Launcher KCD:MP działał w
+czasie builda — smoke DLL pominięty (`--no-smoke`), zgodnie z zasadami nic nie wstrzykiwano. Codex (niezależny przegląd)
+niedostępny do 2027-01-14 — przegląd tylko własny.
+
+## SP-2 (2026-12-26): `ranged.aim_assist` — brak odpowiednika w V1 i brak udokumentowanego API gry
+
+Status w rejestrze: **NotImplemented** z konkretnym powodem (nie `kPortedReason`). W macierzy: „nie realizowana (brak API gry, KNOWN_ISSUES.md SP-2)”.
+
+**Dlaczego nie zaimplementowane (nie domysł — ustalony fakt):**
+- W V1 **nie ma takiej funkcji w ogóle**: `../KCD2Trainer-SP/lua/runtime/14_combat.lua` nie definiuje `aim_assist` (grep po `lua/`
+  znajduje tylko `ranged.steady_aim`). Pozostałe cztery funkcje SP-2 mają w V1 jawny mechanizm; `aim_assist` nie.
+- Gra nie udostępnia udokumentowanego wywołania skryptowego (przez kanał `kt_out`/Lua silnika), które naginałoby tor pocisku
+  albo przyciągało celowanie do celu. Mechanizmy V2 (`player_features`, `sp_game_actions`) działają wyłącznie przez
+  `soul:*`/`System.*`/globalne tabele — a te nie mają takiej funkcji.
+- Implementacja wymagałaby hooka kodu celowania/toru pocisku w pamięci gry (AOB/RTTI), czyli **nieudokumentowanego interfejsu** —
+  poza mechanizmem „gra przez własny kanał skryptowy” tego zadania. Nie zgadujemy (polecenie SP-2).
+
+**Co by to odblokowało (gdyby kiedyś):** warstwa natywna hooka celowania (`Category::Ranged`), nie most Lua. Dziś brak dowodu, że
+takie API/offsety istnieją i są stabilne w 0.54.0.
+
+**Reszta SP-2 jest zaimplementowana natywnie** (status `Tested`, „wymaga testu w grze”): `ranged.steady_aim`
+(perk `perk_steady_hand` przez `soul:AddBuff`), `ranged.infinite_ammo` (amunicja z katalogu `ItemCategory::Ammo` →
+`inventory:CreateItem`), `ranged.max_marksmanship`, `damage.kill_target`, `damage.heal_target` (celowanie przez kamerę +
+`GetEntitiesInSphere` + `soul:DealDamage`). Wszystkie SP-only (w KCD:MP wyłączone, D7).
+
 ## SP-1 (2026-12-26): `sword.auto_block`, `sword.auto_combo`, `sword.combat_advisor` — brak udokumentowanego API gry
 
 Status w rejestrze: **NotImplemented** z konkretnym powodem (nie `kPortedReason`). W macierzy: „nie realizowana (brak API gry)”.

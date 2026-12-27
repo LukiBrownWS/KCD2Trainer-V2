@@ -52,7 +52,7 @@ struct Rig {
     bool sp = true;
     double now = 10;
     std::vector<std::string> logs;
-    SinglePlayerItemGrantService svc{game, [this] { return sp; }, [this] { return now; },
+    ScriptItemGrantService svc{game, [this] { return sp; }, [this] { return now; },
                                      [this](const std::string& l) { logs.push_back(l); }};
     Rig() { svc.set_unavailable(""); }
     void run(double s) {

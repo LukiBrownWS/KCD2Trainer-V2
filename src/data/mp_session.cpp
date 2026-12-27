@@ -177,7 +177,7 @@ SessionInfo classify_session(bool kcdmp_module_loaded, std::wstring_view command
     s.client_version = std::move(client_version);
     s.endpoint = parse_kcdmp_connect(command_line);
     s.player_name = parse_kcdmp_name(command_line);
-    s.mode = (kcdmp_module_loaded || s.endpoint) ? GameMode::Multiplayer : GameMode::SinglePlayer;
+    s.mode = (kcdmp_module_loaded || s.endpoint) ? GameMode::Multiplayer : GameMode::Standalone;
     return s;
 }
 

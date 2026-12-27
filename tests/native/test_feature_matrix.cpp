@@ -1,5 +1,7 @@
 // docs/FEATURE_MATRIX.md and build_default_registry() must say the same: every id once, with the same
-// profile and status (the spec: "docs/FEATURE_MATRIX.md i rejestr mówią to samo").
+// provider and status (the spec: "docs/FEATURE_MATRIX.md i rejestr mówią to samo"). There is one
+// program and one registry - no per-mode profile; the "Dostawca" column names what a feature depends
+// on (UNIFY-1).
 #include "features/registry.hpp"
 #include "test.hpp"
 
@@ -18,8 +20,14 @@ std::string trim(std::string s) {
     while (!s.empty() && s.front() == ' ') s.erase(s.begin());
     return s;
 }
-const char* profile_text(Profile p) {
-    return p == Profile::SinglePlayer ? "SP" : p == Profile::Multiplayer ? "MP" : "SP+MP";
+const char* provider_text(FeatureProvider p) {
+    switch (p) {
+        case FeatureProvider::ClientLocal: return "Lokalny";
+        case FeatureProvider::GameRuntime: return "Gra";
+        case FeatureProvider::LocalData: return "Dane";
+        case FeatureProvider::ServerService: return "Serwer";
+    }
+    return "?";
 }
 const char* category_text(Category c) {
     static const char* const k[] = {"Sword", "Ranged", "Damage",     "Visuals", "Player", "Items",  "World",
@@ -43,7 +51,7 @@ TEST(feature_matrix_matches_the_registry) {
     std::ifstream in(std::string(KT_SOURCE_DIR) + "/docs/FEATURE_MATRIX.md", std::ios::binary);
     CHECK(in.good());
     if (!in) return;
-    std::map<std::string, std::vector<std::string>> rows;  // id -> (category, profile, status)
+    std::map<std::string, std::vector<std::string>> rows;  // id -> (category, provider, status)
     std::map<std::string, int> counted, stated;  // first words of the status -> rows / the "Zliczenie" section
     static const char* const kStatuses[] = {"do zbadania", "wymaga testu w grze", "wymaga zależności",
                                             "przetestowana w grze", "nie realizowana"};
@@ -88,9 +96,9 @@ TEST(feature_matrix_matches_the_registry) {
             continue;
         }
         const std::vector<std::string>& r = it->second;
-        if (r[0] != category_text(f.category) || r[1] != profile_text(f.profile) || r[2] != status_text(f.status)) {
+        if (r[0] != category_text(f.category) || r[1] != provider_text(f.provider) || r[2] != status_text(f.status)) {
             std::printf("    %s: matrix %s/%s/%s, registry %s/%s/%s\n", f.id.c_str(), r[0].c_str(), r[1].c_str(),
-                        r[2].c_str(), category_text(f.category), profile_text(f.profile), status_text(f.status));
+                        r[2].c_str(), category_text(f.category), provider_text(f.provider), status_text(f.status));
             CHECK(false);
         }
     }

@@ -29,7 +29,7 @@ bool parse_esp_part(const std::string& reply, EspPart& out);
 // The optional Lua provider of IEspSource.
 class EspScanner final : public IEspSource {
 public:
-    EspScanner(IScriptChannel& channel, std::function<bool()> is_single_player,
+    EspScanner(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                std::function<void(const std::string&)> log = nullptr);
     void set_unavailable(std::string reason);  // "" = ready
     std::string unavailable_reason() const override;
@@ -39,7 +39,7 @@ public:
 
 private:
     IScriptChannel& channel_;
-    std::function<bool()> is_single_player_;
+    std::function<bool()> scripts_allowed_;
     std::function<void(const std::string&)> log_;
 
     // main thread only

@@ -1,9 +1,12 @@
 // A feature as the V2 Feature Registry tracks it: not what the UI will look like (that is a later
-// stage), but whether a native implementation backs it yet, for which profile, and why not when it
-// doesn't.
+// stage), but whether a native implementation backs it yet, what it depends on (its provider), and why
+// not when it doesn't. There are no per-mode variants: whether the provider works right now is worked
+// out at run time (contracts/availability.hpp).
 #pragma once
 #include <string>
 #include <string_view>
+
+#include "contracts/availability.hpp"
 
 namespace kt {
 
@@ -24,11 +27,6 @@ enum class Category {
     Count
 };
 
-// Which game mode a feature is meant for. KCD2Trainer-SP's distinction between a request handled by
-// the Lua bridge (works in SP only; the KCD:MP script guard blocks System.SetCVar('kt_out', ...) in
-// multiplayer) and the overlay (drawn locally, so it works in both) becomes explicit here.
-enum class Profile { SinglePlayer, Multiplayer, Both };
-
 enum class FeatureStatus {
     Implemented,         // a native V2 implementation exists and compiles against real data sources
     Tested,              // Implemented, and covered by its own passing test
@@ -43,7 +41,7 @@ enum class FeatureStatus {
 struct FeatureDescriptor {
     std::string id;
     Category category = Category::System;
-    Profile profile = Profile::SinglePlayer;
+    FeatureProvider provider = FeatureProvider::GameRuntime;
     FeatureStatus status = FeatureStatus::NotImplemented;
     std::string reason;  // required and non-empty whenever status != Implemented/Tested
 };

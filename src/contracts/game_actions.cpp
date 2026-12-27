@@ -27,6 +27,8 @@ constexpr ToggleInfo kToggles[] = {
     {"crafting.sharpening_speed", "Szybkość ostrzenia", "Mnożnik postępu ostrzenia", 1, 10, 3, "%.1fx"},
     {"sword.combat_stamina", "Wytrzymałość w walce", "W walce wytrzymałość jest stale pełna (poza walką bez zmian)"},
     {"sword.exhaust_enemies", "Wyczerpuj przeciwników", "W walce przeciwnicy w pobliżu tracą wytrzymałość, co łamie ich gardę i ataki"},
+    {"ranged.steady_aim", "Pewna ręka", "Efekt gry stabilizujący celowanie z łuku i kuszy"},
+    {"ranged.infinite_ammo", "Nieskończona amunicja", "Strzały i bełty wracają do liczby z chwili włączenia"},
 };
 static_assert(sizeof(kToggles) / sizeof(kToggles[0]) == kPlayerToggles);
 
@@ -67,6 +69,9 @@ constexpr Info kInfo[] = {
     {"cure_plague", "Wylecz zarazę", 1, 0},
     {"cure_all", "Wylecz wszystko", 1, 0},
     {"max_weapon_skills", "Umiejętności bojowe na maksimum", 1, 0},
+    {"max_marksmanship", "Strzelectwo na maksimum", 1, 0},
+    {"kill_target", "Zabij cel", 1, 0},
+    {"heal_target", "Ulecz cel", 1, 0},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) == kActionKinds);
 

@@ -46,13 +46,17 @@ const char* ported_reason(std::string_view id) {
     if (id == "sword.combat_advisor")
         return "no documented game script call exposes the opponent's next attack for an advice overlay; V1 "
                "lists it as Unavailable (never built); would need a combat-state hook (KNOWN_ISSUES.md SP-1)";
+    // SP-2: aim assist has no counterpart in V1 at all (its lua/runtime/14_combat.lua defines no such
+    // feature) and the game exposes no documented script call to bend a projectile's flight or lock the
+    // aim onto a target; it would need a hook into the aiming/trajectory code, not a documented interface.
+    if (id == "ranged.aim_assist")
+        return "no counterpart in V1 and no documented game script call steers the aim or a projectile's "
+               "flight; would need an aiming/trajectory hook, not a documented interface (KNOWN_ISSUES.md SP-2)";
     return kPortedReason;
 }
 
-// id, category, is_overlay (SP Kind::Overlay -> Profile::Both, except overlay.esp - Single Player only,
-// D7; everything else -> SinglePlayer).
-// Exactly the 88 entries src/trainer/features/registry.cpp (KCD2Trainer-SP) builds, re-counted at
-// Task 5's start (still 88) rather than trusting the plan's figure.
+// id, category, whether the feature uses the local overlay renderer.
+// This does not determine feature availability or game mode.
 struct Ported {
     const char* id;
     Category category;
@@ -155,56 +159,56 @@ constexpr const char* kEspPlannedReason =
     "layer (Stage 4), neither built yet; not yet implemented";
 
 constexpr const char* kEspReason =
-    "Single Player: engine/esp_scan reads the entities and the camera through the game's own Lua API on the main "
-    "thread, render/overlay draws them; unit-tested, not yet confirmed in the game";
+    "engine/esp_scan reads the entities and the camera through the game's own Lua API on the main "
+    "thread, render/overlay draws them; unavailable in a KCD:MP session, where it would reveal other "
+    "players (the client script channel is blocked there anyway); unit-tested, not yet confirmed in the game";
 
 constexpr const char* kPlayerEspReason = "not part of this program";
 
 struct New {
     const char* id;
     Category category;
-    Profile profile;
+    FeatureProvider provider;
     const char* reason;
 };
 
 constexpr std::array<New, 17> kNew = {{
-    {"mp.own_character_info", Category::Player, Profile::Multiplayer,
+    {"mp.own_character_info", Category::Player, FeatureProvider::ServerService,
      "Stage 2B MP: the player's own server-authoritative health/stamina (GetPlayerHealth/"
      "GetPlayerStamina of their own pid) from the server operator's kt_vitals companion, linked by the "
      "request's address matched to GetPlayerIP (no chat command; refused when ambiguous); unit- and mock-integration-tested, not yet confirmed on a real server"},
-    {"mp.own_inventory_browser", Category::Items, Profile::Multiplayer,
+    {"mp.own_inventory_browser", Category::Items, FeatureProvider::ServerService,
      "the player's own inventory as the server records it (GetPlayerInventory of the linked pid) from the "
      "server operator's kt_vitals companion (endpoint since 2.2.0; linked by address without a chat "
      "command since 2.4.0 - 2.3.0 never matched on a real server); unit- and mock-integration-tested, not yet confirmed "
      "with a joined player"},
-    {"mp.item_catalog", Category::Items, Profile::Multiplayer,
-     "Stage 3: served by items.browser - the item tables read straight from Tables.pak and the "
+    {"mp.item_catalog", Category::Items, FeatureProvider::LocalData,
+     "served by items.browser - the item tables read straight from Tables.pak and the "
      "KCD:MP server mods on disk (no Lua, no game memory); unit-tested and checked against the real "
      "local game data, not yet confirmed in a game session"},
-    {"mp.session_info", Category::System, Profile::Multiplayer,
+    {"mp.session_info", Category::System, FeatureProvider::ServerService,
      "Stage 2B MP: server name/level/game mode/version/players/uptime from KCD:MP's documented "
      "http_status JSON endpoint (TCP, same port as the game), plus the client build (version resource of "
      "KcdMp_client.dll) and both protocol numbers; unit-tested and checked against a real local "
      "KcdMp.Server 0.54.0 (protocol 138; 0.52.0 before); the status was read in real game sessions with client "
      "0.53.0 (2026-12-23) and 0.54.0 (2026-12-25, log only); the panel's values not yet confirmed by the user"},
-    {"mp.camera_fov", Category::Visuals, Profile::Multiplayer,
+    {"mp.camera_fov", Category::Visuals, FeatureProvider::ServerService,
      "KCD:MP documents no way to change the field of view of the player's own camera: SetPlayerCamera only "
      "places a fixed server camera, and client scripts are limited by the KCD:MP guard"},
-    {"mp.function_availability_diagnostics", Category::System, Profile::Multiplayer,
-     "the Multiplayer tab's list says in one word what works on the current server; the Status page lists why "
-     "each unavailable function is unavailable, every reason once (render/diagnostics_model, UI-1); "
-     "unit-tested, not yet confirmed in a game session"},
-    {"visuals.npc_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
-    {"visuals.animal_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
-    {"visuals.horse_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
-    {"visuals.loot_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
-    {"visuals.quest_esp_v2", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.box_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
-    {"visuals.name_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
-    {"visuals.distance_esp", Category::Visuals, Profile::SinglePlayer, kEspReason},
-    {"visuals.snaplines", Category::Visuals, Profile::SinglePlayer, kEspReason},
-    {"visuals.world_markers", Category::Visuals, Profile::Both, kEspPlannedReason},
-    {"visuals.player_esp", Category::Visuals, Profile::Multiplayer, kPlayerEspReason},
+    {"mp.function_availability_diagnostics", Category::System, FeatureProvider::ClientLocal,
+     "the Status page lists why each unavailable function is unavailable, every reason once "
+     "(render/diagnostics_model, UI-1); unit-tested, not yet confirmed in a game session"},
+    {"visuals.npc_esp", Category::Visuals, FeatureProvider::GameRuntime, kEspReason},
+    {"visuals.animal_esp", Category::Visuals, FeatureProvider::GameRuntime, kEspReason},
+    {"visuals.horse_esp", Category::Visuals, FeatureProvider::GameRuntime, kEspReason},
+    {"visuals.loot_esp", Category::Visuals, FeatureProvider::GameRuntime, kEspReason},
+    {"visuals.quest_esp_v2", Category::Visuals, FeatureProvider::GameRuntime, kEspPlannedReason},
+    {"visuals.box_esp", Category::Visuals, FeatureProvider::GameRuntime, kEspReason},
+    {"visuals.name_esp", Category::Visuals, FeatureProvider::GameRuntime, kEspReason},
+    {"visuals.distance_esp", Category::Visuals, FeatureProvider::GameRuntime, kEspReason},
+    {"visuals.snaplines", Category::Visuals, FeatureProvider::GameRuntime, kEspReason},
+    {"visuals.world_markers", Category::Visuals, FeatureProvider::GameRuntime, kEspPlannedReason},
+    {"visuals.player_esp", Category::Visuals, FeatureProvider::ServerService, kPlayerEspReason},
 }};
 
 }  // namespace
@@ -217,19 +221,24 @@ FeatureRegistry build_default_registry() {
                                               "items.repair_all", "world.time_ratio", "world.freeze_time", "world.reveal_map",
                                               "world.teleport_marker", "world.teleport_forward", "world.save_game",
                                               "world.fast_travel_anywhere", "overlay.esp", "overlay.crosshair",
-                                              "sword.max_weapon_skills"};  // SP-1: ActionKind::MaxWeaponSkills
+                                              "sword.max_weapon_skills",  // SP-1: ActionKind::MaxWeaponSkills
+                                              "ranged.max_marksmanship", "damage.kill_target",
+                                              "damage.heal_target"};  // SP-2: Max/Kill/Heal actions
         bool player_features = std::find(std::begin(kDone), std::end(kDone), id) != std::end(kDone);
         for (int i = 0; i < kPlayerToggles; ++i) player_features = player_features || id == player_toggle_id(static_cast<PlayerToggle>(i));
-        // The ESP is Single Player only: in a KCD:MP session it would show other players (D7).
-        const bool both = p.overlay && id != "overlay.esp";
-        registry.add({p.id, p.category, both ? Profile::Both : Profile::SinglePlayer,
+        // Provider describes the actual dependency, not a game mode. The crosshair is drawn entirely
+        // by the local overlay; everything else needs the game runtime (its script channel or entity
+        // data), which is available when the game's own client scripts can run.
+        const FeatureProvider provider =
+            (p.overlay && id == "overlay.crosshair") ? FeatureProvider::ClientLocal : FeatureProvider::GameRuntime;
+        registry.add({p.id, p.category, provider,
                       player_features ? FeatureStatus::Tested : FeatureStatus::NotImplemented,
-                      player_features ? "through the game's own Lua API on the main thread (Single Player); "
+                      player_features ? "native implementation through the game's own Lua API on the main thread; "
                                         "unit-tested, not yet confirmed in the game"
                                       : ported_reason(id)});
     }
     for (const New& n : kNew) {
-        registry.add({n.id, n.category, n.profile,
+        registry.add({n.id, n.category, n.provider,
                       n.id == std::string_view("visuals.player_esp") || n.id == std::string_view("mp.camera_fov")
                           ? FeatureStatus::Unavailable
                       : (n.reason == kEspReason || n.id == std::string_view("mp.session_info") ||
@@ -244,8 +253,8 @@ FeatureRegistry build_default_registry() {
     // switches V1 did not have
     for (int i = 0; i < kPlayerToggles; ++i) {
         const auto t = static_cast<PlayerToggle>(i);
-        registry.add({player_toggle_id(t), Category::Player, Profile::SinglePlayer, FeatureStatus::Tested,
-                      "through the game's own Lua API on the main thread (Single Player); unit-tested, not yet confirmed in the game"});
+        registry.add({player_toggle_id(t), Category::Player, FeatureProvider::GameRuntime, FeatureStatus::Tested,
+                      "through the game's own Lua API on the main thread; unit-tested, not yet confirmed in the game"});
     }
     // Stage 2B (2026-12-22): the first real vertical slice, not part of either list above (not a
     // V1 port - V1 has no live health/stamina display - and not one of the original 17 planned MP
@@ -256,28 +265,28 @@ FeatureRegistry build_default_registry() {
     // sibling soul:SetState for KCD2 specifically, but no independent source confirms GetState -
     // see docs/DECISIONS.md. Every failure mode (no player, pcall failure, malformed/stale reply,
     // channel not ready) is reported as Unavailable with a reason, never a guessed number.
-    registry.add({"player.state_panel", Category::Player, Profile::SinglePlayer, FeatureStatus::Tested,
+    registry.add({"player.state_panel", Category::Player, FeatureProvider::GameRuntime, FeatureStatus::Tested,
                   "real-time read-only health/stamina panel via player.soul:GetState() through the main-"
                   "thread CharacterManager::Update tick hook and the kt_out Lua reply channel; unit-"
                   "tested, not yet confirmed by a real-game session"});
     // Stage 3 (2026-12-22): the Item Browser. Local files only (Tables.pak, localization paks, KCD:MP
-    // server mods), so it works the same in Single Player and in a KCD:MP session and needs no
-    // GameEngine attach. Tested (unit + live read of this machine's game data), not RealGameVerified.
-    registry.add({"items.sp_grant", Category::Items, Profile::SinglePlayer, FeatureStatus::Tested,
-                  "Single Player Add to inventory: the game's own inventory:CreateItem on the main thread, confirmed "
+    // server mods), read the same way whatever session this is, and needs no GameEngine attach.
+    // Tested (unit + live read of this machine's game data), not RealGameVerified.
+    registry.add({"items.sp_grant", Category::Items, FeatureProvider::GameRuntime, FeatureStatus::Tested,
+                  "Add to inventory through the game's own inventory:CreateItem on the main thread, confirmed "
                   "by counting the class before and after; unit-tested, not yet confirmed in the game"});
-    // Stage 5 (2026-12-22): "Add to inventory" in KCD:MP - the server operator's kt_grant companion
+    // Stage 5 (2026-12-22): "Add to inventory" through the server operator's kt_grant companion, which
     // calls the server's own documented GivePlayerItem for the linked player. Tested with unit tests,
     // mock-API integration tests and a real local KcdMp.Server process (refusal paths only - a real
     // player grant needs a joined client); NOT RealGameVerified.
-    registry.add({"mp.item_grant", Category::Items, Profile::Multiplayer, FeatureStatus::Tested,
+    registry.add({"mp.item_grant", Category::Items, FeatureProvider::ServerService, FeatureStatus::Tested,
                   "Add to inventory through the server operator's kt_grant companion module, which calls the "
                   "server's documented GivePlayerItem for the linked player under the operator's policy; "
                   "idempotent request ids, server-side inventory confirmation; over a link made from the "
                   "player's IP alone only when the operator sets grant.allow_address_link (D14; the shipped "
                   "kt_settings.lua does, for every player) and exactly one player connects from that address, "
                   "else refused (address_link_read_only / ambiguous_address)"});
-    registry.add({"items.browser", Category::Items, Profile::Both, FeatureStatus::Tested,
+    registry.add({"items.browser", Category::Items, FeatureProvider::LocalData, FeatureStatus::Tested,
                   "read-only item browser over the game's own item tables (Tables.pak + localization) and "
                   "the KCD:MP server mods: categories, search, details, copy and export of definitions"});
     return registry;

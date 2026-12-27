@@ -102,3 +102,16 @@ Port z V1 `lua/runtime/14_combat.lua` przez kanał skryptowy V2 (bez mostu Lua V
 | `sword.exhaust_enemies` | toggle, `nearby_npcs(p,6)` + `DealDamage(stamina,0)` | `PlayerToggle::ExhaustEnemies`, `GetEntitiesInSphere(...,6)` + filtr `soul`/`actor`/bez psa/konia/gracza |
 | `sword.max_weapon_skills` | handler, `AdvanceToSkillLevel` 6 umiejętności do `RPG.SkillCap` | `ActionKind::MaxWeaponSkills`, ten sam zestaw i cap |
 | `sword.auto_block`/`auto_combo`/`combat_advisor` | `K::Unavailable` (nigdy nie zbudowane, tylko i18n) | NotImplemented z konkretnym powodem (brak API gry; `KNOWN_ISSUES.md` SP-1) |
+
+## Broń dystansowa i cele (SP-2, 2026-12-26)
+
+Port z V1 `lua/runtime/14_combat.lua` (+ `05_entities.lua` dla celowania) przez kanał skryptowy V2 (bez mostu Lua V1).
+
+| | V1 | V2 |
+|---|---|---|
+| `ranged.steady_aim` | toggle, `buffs={{'perk_steady_hand', GUID}}` | `PlayerToggle::SteadyAim`, `soul:AddBuff(GUID)` odświeżany co 3 s, zdejmowany przy off (ten sam GUID) |
+| `ranged.infinite_ammo` | toggle, zrzut liczby `cat=='ammo'` na enable + `CreateItem` | `PlayerToggle::InfiniteAmmo`, `KT2AMMO` z katalogu V2 (`ItemCategory::Ammo`) + `CreateItem`; zrzut na 1. przebiegu, czyszczony przy off |
+| `ranged.max_marksmanship` | handler, `AdvanceToSkillLevel('marksmanship', cap)` | `ActionKind::MaxMarksmanship`, ten sam cel i cap (`RPG.SkillCap`) |
+| `damage.kill_target` | handler, `look_target` + `DealDamage(0, hp+1)` | `ActionKind::KillTarget`, `look_target` (kamera + stożek 0.94) + ten sam `DealDamage` |
+| `damage.heal_target` | handler, `look_target` + `DealDamage(-100,-100)` | `ActionKind::HealTarget`, ten sam mechanizm |
+| `ranged.aim_assist` | **brak w V1** | NotImplemented z konkretnym powodem (brak API gry, brak odpowiednika w V1; `KNOWN_ISSUES.md` SP-2) |

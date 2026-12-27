@@ -1,4 +1,4 @@
-// What the Player and World tabs talk to. Single Player: SinglePlayerGameActions
+// What the Player and World tabs talk to. Single Player: ScriptGameActions
 // (engine/sp_game_actions) - the game's own Lua API on the main thread. In a KCD:MP session that
 // service stays unavailable and says why: the server owns the character and the world.
 // The UI only reads view() and queues work; every result is what the game reported back.
@@ -17,6 +17,7 @@ enum class PlayerToggle {
     NeedsRate, SkillXp, ImmuneAilments, AbilitiesUnlocked,            // survival, progress
     EasySmithing, SafeSharpening, SharpeningSpeed,                    // crafting
     CombatStamina, ExhaustEnemies,                                    // sword combat (SP-1)
+    SteadyAim, InfiniteAmmo,                                           // ranged combat (SP-2)
     Count
 };
 constexpr int kPlayerToggles = static_cast<int>(PlayerToggle::Count);
@@ -51,6 +52,8 @@ enum class ActionKind {
     Wash, RepairAll,
     StopBleeding, HealInjuries, CurePoison, SoberUp, CureAlcoholism, RemoveOvereating, CurePlague, CureAll,
     MaxWeaponSkills,    // every melee-weapon skill raised to the game's skill cap (SP-1)
+    MaxMarksmanship,    // marksmanship raised to the game's skill cap (SP-2)
+    KillTarget, HealTarget,  // the actor in the crosshair is killed / fully healed (SP-2)
     Count
 };
 constexpr int kActionKinds = static_cast<int>(ActionKind::Count);
@@ -113,8 +116,8 @@ struct GameActionsView {
     bool available = false;
     std::string reason;  // why not available
     bool waiting = false;  // available, but no character is in the world yet
-    std::uint32_t supported = 0;          // bit per ActionKind
-    std::uint32_t toggles_supported = 0;  // bit per PlayerToggle
+    std::uint64_t supported = 0;          // bit per ActionKind (64-bit: there are now more than 32 kinds)
+    std::uint64_t toggles_supported = 0;  // bit per PlayerToggle
     bool can_lower_levels = false;
     GameStateSnapshot state;
     std::array<bool, kPlayerToggles> on{};
@@ -122,8 +125,8 @@ struct GameActionsView {
     std::array<std::string, kPlayerToggles> toggle_note;
     std::array<ActionNote, kActionKinds> notes;  // the last result of each action
 
-    bool supports(ActionKind k) const { return (supported >> static_cast<int>(k)) & 1u; }
-    bool supports(PlayerToggle t) const { return (toggles_supported >> static_cast<int>(t)) & 1u; }
+    bool supports(ActionKind k) const { return (supported >> static_cast<int>(k)) & 1ull; }
+    bool supports(PlayerToggle t) const { return (toggles_supported >> static_cast<int>(t)) & 1ull; }
     const ActionNote& note(ActionKind k) const { return notes[static_cast<std::size_t>(k)]; }
 };
 

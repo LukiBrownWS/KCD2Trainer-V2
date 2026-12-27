@@ -66,6 +66,28 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   **DLL i EXE loadera NIE przelinkowane** — działająca gra (PID 24312) i loader (PID 19408) trzymają pliki build-ralph (link:
   Permission denied, nie zabijano cudzych procesów); zmieniony kod jest w binarce testów (te same biblioteki) i przechodzi testy.
   Smoke DLL `--no-smoke`. Codex niedostępny — tylko własny przegląd diffu. W grze z klientem 0.54.0: nie sprawdzone.
+  **Zadanie 31 kolejki (2026-12-26, SP-2: Ranged i cele): natywna implementacja broni dystansowej i obrażeń na cel.**
+  `ranged.steady_aim` (perk `perk_steady_hand` przez `soul:AddBuff`) i `ranged.infinite_ammo` (zrzut liczby amunicji z katalogu
+  `ItemCategory::Ammo` + `inventory:CreateItem`, zbiór `KT2AMMO` wypchnięty raz z `trainer_entry::ammo_classes`) jako nowe
+  `PlayerToggle`; `ranged.max_marksmanship`, `damage.kill_target`, `damage.heal_target` jako nowe `ActionKind` (celowanie:
+  wspólny `look_target` = kamera + `GetEntitiesInSphere` + stożek `cos≥0.94`, port `KT.look_target` z V1) — port z V1
+  `14_combat.lua`/`05_entities.lua` przez kanał skryptowy, status `Tested` („wymaga testu w grze”), SP-only (D7). Nowa strona
+  „Broń dystansowa”; cele dopięte do strony „Obrażenia”; wszystko z menu/klawiszy/paska/zapisu/ulubionych. `ranged.aim_assist`
+  zostaje **NotImplemented z konkretnym powodem** (brak odpowiednika w V1, brak API gry — `KNOWN_ISSUES.md` SP-2). Przejrzano
+  istniejące `damage.multiplier`/`one_hit_kill`/`taken` — logika poprawna, bez poprawek. Poprawka wywołana zadaniem:
+  `GameActionsView::supported`/`toggles_supported` rozszerzone `uint32_t`→`uint64_t` (34 akcje > 32, wcześniej UB). Rejestr:
+  Tested 52→57. 541 testów natywnych (534 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_distribution: OK`, **DLL SMOKE PASSED**
+  (gra/launcher nie działały). Build `build-ralph`: DLL/EXE/ItemGiver/testy przelinkowane. Codex niedostępny — tylko własny
+  przegląd diffu. W grze z klientem 0.54.0: nie sprawdzone.
+  **Zadanie 41 kolejki (2026-12-27, UNIFY-1, D21): jeden program, bez profili Single Player / Multiplayer.** Usunięty `enum Profile`;
+  `FeatureDescriptor.provider` zamiast `.profile`; nowy moduł `src/contracts/availability.*` liczy dostępność z wejść
+  (kanał skryptowy, dostawca danych, blokada skryptów klienta KCD:MP jako wejście, nie tryb). Nazwy: `scripts_allowed` (było
+  `is_single_player`/`is_sp`), `ScriptGameActions`/`ScriptItemGrantService`/`ScriptDataSource` (było `SinglePlayer*`),
+  `GameMode::Standalone`, `set_game_features_unavailable`/`kClientScriptsBlockedReason`. Zakładka „Multiplayer" usunięta — status
+  serwera i companion na stronie Status (`draw_server_section`), ekwipunek z API na stronie Przedmioty. `FEATURE_MATRIX.md`:
+  kolumna „Dostawca" zamiast „Profil". Naprawiony uszkodzony przez przerwaną iterację `registry.cpp` i `CMakeLists.txt`.
+  549 testów (542 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_layers`/`check_targets`/`check_distribution: OK`, grep
+  akceptacji pusty. Build `build-ralph`; smoke DLL pominięty (działał launcher KCD:MP). **Wygląd w grze: nie sprawdzony (NEEDS HUMAN TEST).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

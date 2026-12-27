@@ -89,18 +89,18 @@ std::string build_sp_count_chunk(const std::string& class_guid) {
            "if ok then out('count,' .. n) else out('count_failed') end\n";
 }
 
-SinglePlayerItemGrantService::SinglePlayerItemGrantService(IScriptChannel& channel,
-                                                           std::function<bool()> is_single_player,
+ScriptItemGrantService::ScriptItemGrantService(IScriptChannel& channel,
+                                                           std::function<bool()> scripts_allowed,
                                                            std::function<double()> clock,
                                                            std::function<void(const std::string&)> log)
-    : channel_(channel), is_single_player_(std::move(is_single_player)), clock_(std::move(clock)), log_(std::move(log)) {}
+    : channel_(channel), scripts_allowed_(std::move(scripts_allowed)), clock_(std::move(clock)), log_(std::move(log)) {}
 
-void SinglePlayerItemGrantService::set_unavailable(std::string reason) {
+void ScriptItemGrantService::set_unavailable(std::string reason) {
     std::lock_guard<std::mutex> lock(mutex_);
     unavailable_ = std::move(reason);
 }
 
-GrantServiceView SinglePlayerItemGrantService::view() const {
+GrantServiceView ScriptItemGrantService::view() const {
     std::lock_guard<std::mutex> lock(mutex_);
     GrantServiceView v;
     v.local = true;
@@ -115,7 +115,7 @@ GrantServiceView SinglePlayerItemGrantService::view() const {
     return v;
 }
 
-std::string SinglePlayerItemGrantService::submit(ItemGrantRequest r) {
+std::string ScriptItemGrantService::submit(ItemGrantRequest r) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!unavailable_.empty()) return unavailable_;
@@ -124,7 +124,7 @@ std::string SinglePlayerItemGrantService::submit(ItemGrantRequest r) {
     return submit_batch({std::move(r)});
 }
 
-std::string SinglePlayerItemGrantService::submit_batch(std::vector<ItemGrantRequest> requests) {
+std::string ScriptItemGrantService::submit_batch(std::vector<ItemGrantRequest> requests) {
     if (requests.empty()) return "nic nie zaznaczono – zaznacz przedmioty do dodania";
     std::lock_guard<std::mutex> lock(mutex_);
     if (!unavailable_.empty()) return unavailable_;
@@ -155,7 +155,7 @@ std::string SinglePlayerItemGrantService::submit_batch(std::vector<ItemGrantRequ
     return {};
 }
 
-void SinglePlayerItemGrantService::start_next_locked(double now) {
+void ScriptItemGrantService::start_next_locked(double now) {
     pending_ = queue_.front();
     queue_.pop_front();
     last_request_ = pending_;
@@ -173,7 +173,7 @@ void SinglePlayerItemGrantService::start_next_locked(double now) {
     phase_ = Phase::Waiting;
 }
 
-void SinglePlayerItemGrantService::cancel_remaining() {
+void ScriptItemGrantService::cancel_remaining() {
     if (log_) log_("grant(sp): cancel requested");
     std::lock_guard<std::mutex> lock(mutex_);
     batch_.not_sent += static_cast<int>(queue_.size());
@@ -188,13 +188,13 @@ void SinglePlayerItemGrantService::cancel_remaining() {
     }
 }
 
-void SinglePlayerItemGrantService::remember_locked(const GrantResult& g) {
+void ScriptItemGrantService::remember_locked(const GrantResult& g) {
     if (on_result_) on_result_(g);
     history_.insert(history_.begin(), g);
     if (history_.size() > kGrantHistoryMax) history_.resize(kGrantHistoryMax);
 }
 
-void SinglePlayerItemGrantService::finish(GrantState state, const std::string& code, const std::string& message,
+void ScriptItemGrantService::finish(GrantState state, const std::string& code, const std::string& message,
                                           double now) {
     std::string line;
     {
@@ -228,14 +228,14 @@ void SinglePlayerItemGrantService::finish(GrantState state, const std::string& c
     if (log_) log_(line);
 }
 
-std::string SinglePlayerItemGrantService::run(const std::string& chunk) {
+std::string ScriptItemGrantService::run(const std::string& chunk) {
     channel_.write_out("");
     channel_.exec_lua(chunk, "@KCD2Trainer-V2/item_grant");
     return channel_.read_out();
 }
 
-void SinglePlayerItemGrantService::create(const ItemGrantRequest& r, double now) {
-    if (!is_single_player_())
+void ScriptItemGrantService::create(const ItemGrantRequest& r, double now) {
+    if (!scripts_allowed_())
         return finish(GrantState::Refused, "not_single_player", "to sesja KCD:MP – przedmioty dodaje tylko jej serwer", now);
     // Prove the reply channel works BEFORE anything is created, so a silent create cannot happen.
     if (!channel_.ensure_out_cvar() || run("System.SetCVar('kt_out', 'ready')") != "ready")
@@ -264,7 +264,7 @@ void SinglePlayerItemGrantService::create(const ItemGrantRequest& r, double now)
     phase_ = Phase::Confirming;
 }
 
-void SinglePlayerItemGrantService::on_main_tick(double now) {
+void ScriptItemGrantService::on_main_tick(double now) {
     if (in_call_) return;  // the engine re-entered the tick from inside our own script call
     struct Guard {
         bool& flag;
@@ -309,7 +309,7 @@ void SinglePlayerItemGrantService::on_main_tick(double now) {
         started = started_;
     }
     // Confirming: only counts, never creates again.
-    if (!is_single_player_())
+    if (!scripts_allowed_())
         return finish(GrantState::Unknown, "not_single_player", "sesja zmieniła się w KCD:MP przed sprawdzeniem wyniku", now);
     const std::string reply = run(build_sp_count_chunk(r.item_id));
     long long after = -1;

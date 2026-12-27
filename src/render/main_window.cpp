@@ -195,7 +195,7 @@ void MainWindow::draw_window(const UiServices& s, LiveOptions& o, std::uint64_t 
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("KCD2Trainer-V2");
         ImGui::SameLine();
-        ImGui::TextDisabled(KT_VERSION "   %s", s.multiplayer ? "KCD:MP" : "Single Player");
+        ImGui::TextDisabled(KT_VERSION "   %s", s.multiplayer ? "sesja KCD:MP" : "gra podstawowa");
         ImGui::SameLine(ImGui::GetWindowWidth() - 316 * u);
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth(300 * u);
@@ -301,8 +301,6 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
                 if (s.want_inventory) s.want_inventory();
                 s.items->draw_own_inventory(s.multiplayer->get_multiplayer_state(), s.icon_texture);
             });
-    } else if (id == "multiplayer") {
-        draw_multiplayer(s);
     } else if (id == "status") {
         draw_status(s, c, frame_count, status);
     } else if (id == "favourites") {
@@ -322,10 +320,16 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
                 card(c, "Walka", {"sword.combat_stamina", "sword.exhaust_enemies"});
                 next_column();
                 card(c, "Umiejętności", {"sword.max_weapon_skills"});
+            } else if (id == "ranged") {
+                card(c, "Celowanie", {"ranged.steady_aim", "ranged.infinite_ammo"});
+                next_column();
+                card(c, "Umiejętności", {"max_marksmanship"});
             } else if (id == "damage") {
                 card(c, "Otrzymywane", {"damage.ignore_hits", "damage.taken", "player.no_fall_damage"});
                 next_column();
                 card(c, "Zadawane", {"damage.multiplier", "damage.one_hit_kill"});
+                next_column();
+                card(c, "Cel na muszce", {"kill_target", "heal_target"});
             } else if (id == "progress") {
                 draw_values_card(c, player_);
                 card(c, "Rozwój", {"progress.skill_xp", "progress.unlock_abilities"});
@@ -532,24 +536,12 @@ void MainWindow::draw_toast(const OperationHistory* history) {
     ImGui::End();
 }
 
-void MainWindow::draw_multiplayer(const UiServices& s) {
+// The server session and companion live on the Status page now - there is no separate Multiplayer tab
+// (UNIFY-1). The session card shows whatever this session is; the companion settings are always usable.
+void MainWindow::draw_server_section(const UiServices& s) {
     const MultiplayerState state = s.multiplayer ? s.multiplayer->get_multiplayer_state() : MultiplayerState{};
     if (begin_card("Sesja")) draw_multiplayer_panel(state);
     end_card();
-    if (s.multiplayer && begin_card("Funkcje na tym serwerze")) {
-        const auto list = build_mp_functions(state, s.items ? s.items->grant_view() : GrantServiceView{},
-                                             s.items ? s.items->repo_status() : items::RepoStatus{});
-        for (const MpFunction& f : list) {
-            // the note says how a working function works; why one does not is on the Status page (UI-1)
-            row_text(f.name.c_str(), f.note.c_str(), 110);
-            const char* label = availability_label(f.state);
-            if (f.state == Availability::Works) ImGui::TextColored(kGreen, "%s", label);
-            else if (f.state == Availability::Checking) ImGui::TextColored(kBlue, "%s", label);
-            else ImGui::TextDisabled("%s", label);
-            row_end();
-        }
-    }
-    if (s.multiplayer) end_card();
     if (!s.settings) return;
     if (!companion_loaded_) {
         const Settings c = s.settings->get();
@@ -611,6 +603,7 @@ void MainWindow::draw_diagnostics(const UiServices& s, const RowContext& c) {
 
 void MainWindow::draw_status(const UiServices& s, const RowContext& c, std::uint64_t frame_count, RendererStatus status) {
     draw_proof_of_life(frame_count, status);
+    draw_server_section(s);
     if (!s.multiplayer && s.player_state) draw_player_state_panel(s.player_state->get_player_state());
     draw_diagnostics(s, c);
     if (!s.registry) return;

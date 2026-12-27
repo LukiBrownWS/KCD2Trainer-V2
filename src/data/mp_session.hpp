@@ -11,7 +11,7 @@
 
 namespace kt {
 
-enum class GameMode { SinglePlayer, Multiplayer };
+enum class GameMode { Standalone, Multiplayer };
 const char* to_string(GameMode mode);
 
 struct ServerEndpoint {
@@ -20,7 +20,7 @@ struct ServerEndpoint {
 };
 
 struct SessionInfo {
-    GameMode mode = GameMode::SinglePlayer;
+    GameMode mode = GameMode::Standalone;
     bool kcdmp_module_loaded = false;
     std::optional<ServerEndpoint> endpoint;
     // The KCD:MP display name from -KcdMp_name. Personal data: used only in memory to look for

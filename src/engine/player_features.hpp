@@ -27,6 +27,11 @@ struct PlayerPass {
 };
 std::string build_player_pass_chunk(const PlayerPass& pass);
 
+// SP-2 ranged.infinite_ammo: the set of ammo item-class GUIDs the inventory is kept topped up with,
+// pushed into the game's Lua state once as KT2AMMO (a set keyed by the lowercased GUID). The classes
+// come from the Stage 3 item catalogue (ItemCategory::Ammo), never from a guess.
+std::string build_ammo_table_chunk(const std::vector<std::string>& ammo_classes);
+
 struct PlayerFeaturesView {
     bool available = false;
     std::string reason;  // why not available
@@ -38,10 +43,13 @@ struct PlayerFeaturesView {
 
 class PlayerFeatures {
 public:
-    PlayerFeatures(IScriptChannel& channel, std::function<bool()> is_single_player,
+    PlayerFeatures(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                    std::function<void(const std::string&)> log = nullptr);
 
     void set_unavailable(std::string reason);  // "" = ready
+    // SP-2: where ranged.infinite_ammo gets the ammo item-class GUIDs (the item catalogue). Read on the
+    // main thread the first time the toggle runs; empty = catalogue not ready yet, retried next pass.
+    void set_ammo_classes(std::function<std::vector<std::string>()> source);
     PlayerFeaturesView view() const;
     void set_toggle(PlayerToggle t, bool on);
     void set_value(PlayerToggle t, double value);
@@ -54,7 +62,7 @@ private:
     void flush_log();  // main thread: the UI thread only queues lines, it never writes a file
 
     IScriptChannel& channel_;
-    std::function<bool()> is_single_player_;
+    std::function<bool()> scripts_allowed_;
     std::function<void(const std::string&)> log_;
 
     mutable std::mutex mutex_;
@@ -67,6 +75,8 @@ private:
     double buff_next_ = 0;          // next add or removal attempt of the immortality buff
     int buff_errors_ = 0;
     bool buff_remove_ = false;
+    std::function<std::vector<std::string>()> ammo_source_;  // SP-2: ammo item classes (main thread)
+    bool ammo_loaded_ = false;      // main thread only: KT2AMMO pushed into the game's Lua state
     std::vector<std::string> lines_;  // waiting for flush_log()
     bool in_call_ = false;     // main thread only
 };

@@ -1,6 +1,6 @@
 // The menu opens without the companion, without a KCD:MP session and without a working Lua channel, and
 // every page that cannot be used says why (render/menu_model). Stand-in providers: a script channel that
-// never answers (kt_out silent) under the real SinglePlayerGameActions, no ESP provider, a failed
+// never answers (kt_out silent) under the real ScriptGameActions, no ESP provider, a failed
 // catalogue.
 #include "test.hpp"
 
@@ -32,7 +32,7 @@ void check_every_page_explains(const MenuInputs& in) {
         const PageAvailability a = page_availability(p.id, in);
         if (!a.available) CHECK(!a.reason.empty());
         const std::string id = p.id;
-        if (id == "favourites" || id == "settings" || id == "status" || id == "multiplayer") CHECK(a.available);
+        if (id == "favourites" || id == "settings" || id == "status") CHECK(a.available);
     }
 }
 
@@ -49,7 +49,7 @@ TEST(menu_opens_with_no_provider_built_and_every_page_says_why) {
 TEST(menu_without_lua_or_companion_explains_the_player_pages) {
     SilentChannel lua;
     PlayerFeatures toggles(lua, [] { return true; });
-    SinglePlayerGameActions actions(lua, toggles, [] { return true; }, [] { return 0.0; });
+    ScriptGameActions actions(lua, toggles, [] { return true; }, [] { return 0.0; });
     GameActionsView view = actions.view();  // the engine never attached: Lua is not there at all
     MenuInputs in;
     in.actions = &view;
@@ -72,7 +72,7 @@ TEST(menu_with_a_silent_kt_out_stays_usable_and_never_reports_success) {
     SilentChannel lua;
     lua.cvar = true;  // the engine attached and kt_out exists, but Lua never answers
     PlayerFeatures toggles(lua, [] { return true; });
-    SinglePlayerGameActions actions(lua, toggles, [] { return true; }, [] { return 0.0; });
+    ScriptGameActions actions(lua, toggles, [] { return true; }, [] { return 0.0; });
     actions.set_unavailable("");
     CHECK_EQ(actions.submit({ActionKind::Heal, 0, 0, 0, false, {}}), std::string());
     actions.on_main_tick(1.0);
@@ -99,7 +99,7 @@ TEST(menu_in_kcdmp_without_companion_turns_esp_off_with_a_reason) {
     const PageAvailability esp = page_availability("esp", in);
     CHECK(!esp.available);
     CHECK(esp.reason.find("KCD:MP") != std::string::npos);
-    CHECK(page_availability("multiplayer", in).available);  // server status needs no companion
+    CHECK(page_availability("status", in).available);  // server status lives on the Status page now (UNIFY-1)
     CHECK_EQ(page_availability("survival", in).reason, std::string("companion serwera nie odpowiada"));
 }
 

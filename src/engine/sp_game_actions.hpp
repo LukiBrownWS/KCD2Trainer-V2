@@ -31,10 +31,10 @@ std::string build_sp_action_chunk(const GameAction& a);
 std::string build_sp_state_chunk();
 bool parse_sp_state(const std::string& reply, GameStateSnapshot& out);
 
-class SinglePlayerGameActions final : public IGameActions {
+class ScriptGameActions final : public IGameActions {
 public:
     using ResultFn = std::function<void(const GameAction&, const ActionNote&)>;
-    SinglePlayerGameActions(IScriptChannel& channel, PlayerFeatures& toggles, std::function<bool()> is_single_player,
+    ScriptGameActions(IScriptChannel& channel, PlayerFeatures& toggles, std::function<bool()> scripts_allowed,
                             std::function<double()> clock, std::function<void(const std::string&)> log = nullptr,
                             ResultFn on_result = nullptr);
 
@@ -58,7 +58,7 @@ private:
 
     IScriptChannel& channel_;
     PlayerFeatures& toggles_;
-    std::function<bool()> is_single_player_;
+    std::function<bool()> scripts_allowed_;
     std::function<double()> clock_;
     std::function<void(const std::string&)> log_;
     ResultFn on_result_;

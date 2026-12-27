@@ -98,6 +98,42 @@ std::string lua_list(const Table& t) {
     return o + "}";
 }
 
+// SP-2 (ported from KCD2Trainer-SP lua/runtime/14_combat.lua, KT.look_target): the living actor closest
+// to the view direction within `range` metres and a ~20 deg cone (cos >= 0.94). Leaves `best` (the entity)
+// and `name` (its display name) set, or fail()s with a reason. The camera falls back to the player's own
+// position and facing when the view camera is not available.
+std::string look_target(double range) {
+    return "local cpos, cdir\n"
+           "local okp, cp = pcall(System.GetViewCameraPos)\n"
+           "local okd, cd = pcall(System.GetViewCameraDir)\n"
+           "if okp and okd and type(cp) == 'table' and type(cd) == 'table' then cpos, cdir = cp, cd\n"
+           "else cpos, cdir = p:GetWorldPos(), p:GetWorldDir() end\n"
+           "if type(cpos) ~= 'table' or type(cdir) ~= 'table' then return fail('nieznana pozycja kamery') end\n"
+           "local dl = math.sqrt((cdir.x or 0) ^ 2 + (cdir.y or 0) ^ 2 + (cdir.z or 0) ^ 2)\n"
+           "if dl <= 0 then return fail('nieznany kierunek patrzenia') end\n"
+           "local me, best, best_cos = tostring(p.id), nil, nil\n"
+           "for _, e in pairs(System.GetEntitiesInSphere(p:GetWorldPos(), " + num(range) + ") or {}) do\n"
+           "  if type(e) == 'table' and e.soul and e.actor and e.id and tostring(e.id) ~= me then\n"
+           "    local okh, h = pcall(e.soul.GetState, e.soul, 'health')\n"
+           "    h = okh and tonumber(h) or nil\n"
+           "    if h and h > 0 then\n"
+           "      local okp2, ep = pcall(e.GetWorldPos, e)\n"
+           "      if okp2 and type(ep) == 'table' then\n"
+           "        local vx, vy, vz = ep.x - cpos.x, ep.y - cpos.y, (ep.z + 1.2) - cpos.z\n"
+           "        local vl = math.sqrt(vx ^ 2 + vy ^ 2 + vz ^ 2)\n"
+           "        if vl > 0 then\n"
+           "          local c = (vx * cdir.x + vy * cdir.y + vz * cdir.z) / (vl * dl)\n"
+           "          if c >= 0.94 and (best_cos == nil or c > best_cos) then best, best_cos = e, c end\n"
+           "        end\n"
+           "      end\n"
+           "    end\n"
+           "  end\n"
+           "end\n"
+           "if best == nil then return fail('brak celu – wyceluj w postać lub zwierzę') end\n"
+           "local name = tostring(best.class or 'cel')\n"
+           "pcall(function() local n = best:GetName() if type(n) == 'string' and n ~= '' then name = n end end)\n";
+}
+
 // The game does not say which effects are active, so the result is "sent", never "done".
 std::string cure(const std::vector<const char*>& buffs, const std::string& extra) {
     return "local ok, bad = 0, nil\n"
@@ -257,6 +293,34 @@ std::string body(const GameAction& a) {
                    "if known == 0 then fail('gra nie zna umiejętności bojowych')\n"
                    "elseif failed > 0 then fail('podniesiono: ' .. raised .. ', bez zmiany: ' .. failed)\n"
                    "else done('umiejętności bojowe na ' .. cap .. ' (podniesiono ' .. raised .. ')') end\n";
+        // Ranged combat (SP-2, ported from KCD2Trainer-SP lua/runtime/14_combat.lua): marksmanship raised
+        // to the game's own skill cap (RPG.SkillCap, 30 if the game does not expose it).
+        case ActionKind::MaxMarksmanship:
+            return "local cap = 30\n"
+                   "pcall(function() local c = tonumber(RPG and RPG.SkillCap) if c and c > 0 then cap = c end end)\n"
+                   "local ok, before = pcall(s.GetSkillLevel, s, 'marksmanship')\n"
+                   "before = ok and tonumber(before) or nil\n"
+                   "if before == nil then return fail('gra nie zna umiejętności strzelectwa') end\n"
+                   "if before < cap then pcall(s.AdvanceToSkillLevel, s, 'marksmanship', cap) end\n"
+                   "local now = tonumber(s:GetSkillLevel('marksmanship')) or before\n"
+                   "if now >= cap then done('strzelectwo ' .. before .. ' → ' .. now) else fail('poziom się nie zmienił (' .. now .. ')') end\n";
+        // The actor in the crosshair is dealt lethal damage; +1 over its current health so armour does not
+        // leave it standing at 1.
+        case ActionKind::KillTarget:
+            return look_target(50) +
+                   "local before = tonumber(best.soul:GetState('health')) or 100\n"
+                   "best.soul:DealDamage(0, before + 1, p.id)\n"
+                   "local now = tonumber(best.soul:GetState('health'))\n"
+                   "if now and now <= 0 then done('cel pokonany: ' .. name)\n"
+                   "else sent('zadano obrażenia celowi: ' .. name .. (now and ' (zdrowie ' .. num(now) .. ')' or '')) end\n";
+        // Negative damage heals: the game caps it at the target's maximum health and stamina.
+        case ActionKind::HealTarget:
+            return look_target(50) +
+                   "local before = tonumber(best.soul:GetState('health')) or 0\n"
+                   "best.soul:DealDamage(-100, -100, p.id)\n"
+                   "local now = tonumber(best.soul:GetState('health'))\n"
+                   "if now and now > before then done('wyleczono cel: ' .. name .. ' (zdrowie ' .. num(now) .. ')')\n"
+                   "elseif now then done('wyleczono cel: ' .. name) else sent('wysłano leczenie do celu: ' .. name) end\n";
         case ActionKind::Fly:
         case ActionKind::Count: break;
     }
@@ -390,23 +454,23 @@ bool parse_sp_state(const std::string& reply, GameStateSnapshot& out) {
     return true;
 }
 
-SinglePlayerGameActions::SinglePlayerGameActions(IScriptChannel& channel, PlayerFeatures& toggles,
-                                                 std::function<bool()> is_single_player, std::function<double()> clock,
+ScriptGameActions::ScriptGameActions(IScriptChannel& channel, PlayerFeatures& toggles,
+                                                 std::function<bool()> scripts_allowed, std::function<double()> clock,
                                                  std::function<void(const std::string&)> log, ResultFn on_result)
-    : channel_(channel), toggles_(toggles), is_single_player_(std::move(is_single_player)), clock_(std::move(clock)),
+    : channel_(channel), toggles_(toggles), scripts_allowed_(std::move(scripts_allowed)), clock_(std::move(clock)),
       log_(std::move(log)), on_result_(std::move(on_result)) {
     state_.reason = "czekam na silnik gry";
-    state_.supported = ((1u << kActionKinds) - 1u) & ~(1u << static_cast<int>(ActionKind::Fly));
-    state_.toggles_supported = (1u << kPlayerToggles) - 1u;
+    state_.supported = ((1ull << kActionKinds) - 1ull) & ~(1ull << static_cast<int>(ActionKind::Fly));
+    state_.toggles_supported = (1ull << kPlayerToggles) - 1ull;
 }
 
-void SinglePlayerGameActions::set_unavailable(std::string reason) {
+void ScriptGameActions::set_unavailable(std::string reason) {
     std::lock_guard<std::mutex> lock(mutex_);
     state_.available = reason.empty();
     state_.reason = std::move(reason);
 }
 
-GameActionsView SinglePlayerGameActions::view() {
+GameActionsView ScriptGameActions::view() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         last_view_ = clock_();
@@ -414,7 +478,7 @@ GameActionsView SinglePlayerGameActions::view() {
     return peek();
 }
 
-GameActionsView SinglePlayerGameActions::peek() const {
+GameActionsView ScriptGameActions::peek() const {
     const PlayerFeaturesView t = toggles_.view();
     std::lock_guard<std::mutex> lock(mutex_);
     GameActionsView v = state_;
@@ -424,7 +488,7 @@ GameActionsView SinglePlayerGameActions::peek() const {
     return v;
 }
 
-std::string SinglePlayerGameActions::submit(const GameAction& a) {
+std::string ScriptGameActions::submit(const GameAction& a) {
     if (std::string why = validate_action(a); !why.empty()) return why;
     std::lock_guard<std::mutex> lock(mutex_);
     if (!state_.available) return state_.reason;
@@ -434,20 +498,20 @@ std::string SinglePlayerGameActions::submit(const GameAction& a) {
     return {};
 }
 
-void SinglePlayerGameActions::set_toggle(PlayerToggle t, bool on) { toggles_.set_toggle(t, on); }
-void SinglePlayerGameActions::set_toggle_value(PlayerToggle t, double value) { toggles_.set_value(t, value); }
-void SinglePlayerGameActions::set_repairable_items(std::function<std::vector<RepairableItem>()> source) {
+void ScriptGameActions::set_toggle(PlayerToggle t, bool on) { toggles_.set_toggle(t, on); }
+void ScriptGameActions::set_toggle_value(PlayerToggle t, double value) { toggles_.set_value(t, value); }
+void ScriptGameActions::set_repairable_items(std::function<std::vector<RepairableItem>()> source) {
     repairable_ = std::move(source);
 }
 
-std::string SinglePlayerGameActions::run(const std::string& chunk) {
+std::string ScriptGameActions::run(const std::string& chunk) {
     if (!channel_.ensure_out_cvar()) return {};
     channel_.write_out("");
     channel_.exec_lua(chunk, "@KCD2Trainer-V2/game_actions");
     return channel_.read_out();
 }
 
-void SinglePlayerGameActions::finish(const GameAction& a, ActionOutcome outcome, std::string text) {
+void ScriptGameActions::finish(const GameAction& a, ActionOutcome outcome, std::string text) {
     const ActionNote note{outcome, std::move(text)};
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -459,7 +523,7 @@ void SinglePlayerGameActions::finish(const GameAction& a, ActionOutcome outcome,
     if (on_result_) on_result_(a, note);
 }
 
-void SinglePlayerGameActions::on_main_tick(double now) {
+void ScriptGameActions::on_main_tick(double now) {
     if (in_call_) return;
     struct Guard {
         bool& f;
@@ -480,7 +544,7 @@ void SinglePlayerGameActions::on_main_tick(double now) {
         }
     }
     if (!next && !read) return;
-    if (!is_single_player_()) {  // KCD:MP: no client script (DECISIONS.md D7)
+    if (!scripts_allowed_()) {  // KCD:MP: no client script (DECISIONS.md D7)
         next_state_ = now + kSpStateIntervalSeconds;
         // The result is drawn next to the action: short. The reason (the server owns the character and the
         // world) is on the Status page and in the log (set_unavailable).

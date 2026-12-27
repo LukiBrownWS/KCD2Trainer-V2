@@ -32,8 +32,11 @@ const std::vector<Page>& pages() {
             {"esp", "WIZUALNE", "ESP", "Postacie, zwierzęta, łupy i celownik na ekranie", options({"esp.", "cross.", "loot."}), true},
             {"sword", "WALKA", "Walka mieczem", "Wytrzymałość w walce i umiejętności bojowe",
              with(toggles({T::CombatStamina, T::ExhaustEnemies}), {A::MaxWeaponSkills}), true},
-            {"damage", "WALKA", "Obrażenia", "Zadawane i otrzymywane",
-             toggles({T::IgnoreHits, T::DamageTaken, T::NoFallDamage, T::DamageDealt, T::OneHitKills}), true},
+            {"ranged", "WALKA", "Broń dystansowa", "Celność, amunicja i strzelectwo",
+             with(toggles({T::SteadyAim, T::InfiniteAmmo}), {A::MaxMarksmanship}), true},
+            {"damage", "WALKA", "Obrażenia", "Zadawane, otrzymywane i cel na muszce",
+             with(toggles({T::IgnoreHits, T::DamageTaken, T::NoFallDamage, T::DamageDealt, T::OneHitKills}),
+                  {A::KillTarget, A::HealTarget}), true},
             {"survival", "GRACZ", "Przetrwanie", "Zdrowie, potrzeby, dolegliwości i zioła",
              with(toggles({T::GodMode, T::InfiniteStamina, T::NoExhaustion, T::NoHunger, T::NoAlcoholism, T::NeedsRate, T::ImmuneAilments}),
                   {A::Heal, A::RestoreNeeds, A::Wash, A::RepairAll, A::StopBleeding, A::HealInjuries, A::CurePoison, A::SoberUp,
@@ -44,7 +47,6 @@ const std::vector<Page>& pages() {
             {"crafting", "ŚWIAT", "Rzemiosło", "Kowalstwo i ostrzenie", toggles({T::EasySmithing, T::SafeSharpening, T::SharpeningSpeed}), true},
             {"world", "ŚWIAT", "Świat", "Teleportacja, czas, pogoda i mapa",
              with(toggles({T::FastTravel}), {A::TeleportMarker, A::RevealMap, A::SaveGame}), false},
-            {"multiplayer", "SYSTEM", "Multiplayer", "Sesja KCD:MP i companion serwera", {}, false},
             {"settings", "SYSTEM", "Ustawienia", "Klawisze, wygląd i profil", options({"ui."}), true},
             {"status", "SYSTEM", "Status", "Stan trainera i lista funkcji", {}, false},
         };
@@ -65,7 +67,7 @@ PageAvailability no(std::string why, const char* fallback) { return {false, why.
 
 PageAvailability page_availability(const std::string& id, const MenuInputs& in) {
     // Pages that need nothing from the game: they always open.
-    if (id == "favourites" || id == "settings" || id == "status" || id == "multiplayer") return ok();
+    if (id == "favourites" || id == "settings" || id == "status") return ok();
     if (id == "esp") {
         if (in.multiplayer)
             return no("w sesji KCD:MP ESP jest wyłączone – trener nie daje przewagi nad innymi graczami", "");
@@ -79,7 +81,8 @@ PageAvailability page_availability(const std::string& id, const MenuInputs& in) 
             return no(in.catalog.message, "katalog przedmiotów nie wczytał się z plików gry");
         return ok();
     }
-    // The player and world pages: the game actions service (client Lua in Single Player).
+    // The player and world pages: the game actions service (the game's own client Lua channel, which the
+    // KCD:MP client blocks).
     if (!in.actions) return no("uruchamianie", "");
     if (!in.actions->available) return no(in.actions->reason, "gra nie odpowiada");
     return ok();

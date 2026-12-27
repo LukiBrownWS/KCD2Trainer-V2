@@ -135,4 +135,52 @@ check(run("max_weapon_skills"):sub(1, 5) == "done;", "max weapon skills: " .. cv
 check(xp.fencing[1] == 30 and xp.weapon_sword[1] == 30 and xp.weapon_large[1] == 30 and xp.defense[1] == 30, "raised to cap")
 xp = {} check(run("max_weapon_skills"):sub(1, 5) == "fail;", "no combat skills known is a failure: " .. cv.kt_out)
 
+world() -- SP-2 ranged: the steady-aim perk buff is added while on and removed when off
+local steady = "0f8234c4-2128-48d5-954c-34af7d405617"
+run("ranged.steady_aim", 1) run("ranged.steady_aim", 4) check(buffs[steady] == 1, "one steady-aim buff")
+run("ranged.steady_aim.off", 5) check(buffs[steady] == 0, "steady-aim buff gone")
+
+world() -- SP-2 ranged: infinite ammo tops each tracked ammo class back to the count it had when switched on
+local ammoA, other = "11111111-0000-4000-8000-000000000001", "22222222-0000-4000-8000-000000000002"
+local inv = { [1] = { class = ammoA:upper(), health = 1, amount = 20 }, [2] = { class = other, health = 1, amount = 1 } }
+KT2AMMO = { [ammoA] = true }  -- the ammo-class set, keyed by the lowercased guid
+ItemManager = { GetItem = function(h) return inv[h] end }
+player.inventory = {
+  GetInventoryTable = function() local t = {} for k in pairs(inv) do t[#t + 1] = k end return t end,
+  GetCountOfClass = function(_, c) local k = 0 for _, i in pairs(inv) do if i.class:lower() == c:lower() then k = k + i.amount end end return k end,
+  CreateItem = function(_, c, h, m) for _, i in pairs(inv) do if i.class:lower() == c:lower() then i.amount = i.amount + m return end end end }
+check(run("ranged.infinite_ammo", 1) == ok, "ammo snapshot pass: " .. cv.kt_out)
+inv[1].amount = 5 check(run("ranged.infinite_ammo", 1.5) == ok, "ammo top-up pass: " .. cv.kt_out)
+check(inv[1].amount == 20, "ammo topped back to 20: " .. inv[1].amount)
+check(inv[2].amount == 1, "a non-ammo item is left alone: " .. inv[2].amount)
+run("ranged.infinite_ammo.off", 2) -- forgets the snapshot
+inv[1].amount = 7 run("ranged.infinite_ammo", 2.5) inv[1].amount = 3 run("ranged.infinite_ammo", 3)
+check(inv[1].amount == 7, "a re-enable snapshots the new baseline: " .. inv[1].amount)
+KT2AMMO = nil check(run("ranged.infinite_ammo", 4) == ok, "no ammo table yet is a quiet no-op, not an error: " .. cv.kt_out)
+
+world() -- SP-2 ranged: marksmanship raised to the game's skill cap; an unknown skill is a failure
+xp = { marksmanship = { 5, 0 } }
+check(run("max_marksmanship"):sub(1, 5) == "done;", "marksmanship: " .. cv.kt_out)
+check(xp.marksmanship[1] == 30, "raised to cap: " .. xp.marksmanship[1])
+xp = {} check(run("max_marksmanship"):sub(1, 5) == "fail;", "an unknown skill is a failure: " .. cv.kt_out)
+
+world() -- SP-2 damage: the actor in the crosshair is killed, an off-axis actor and the player are spared
+System.GetViewCameraPos = function() return { x = 0, y = 0, z = 1.6 } end
+System.GetViewCameraDir = function() return { x = 1, y = 0, z = 0 } end
+local function target(id, h, px, py, pz)
+  local e = actor(id, h) e.GetWorldPos = function() return { x = px, y = py, z = pz } end e.GetName = function() return id end return e
+end
+near = { target("wrog", 100, 10, 0, 0.4), target("obok", 100, 0, 10, 0.4) }
+check(run("kill_target"):sub(1, 5) == "done;", "kill target: " .. cv.kt_out)
+check(near[1].h == 0 and near[2].h == 100, "the aimed target dies, the off-axis one is spared: " .. near[1].h .. "/" .. near[2].h)
+check(run("kill_target"):sub(1, 5) == "fail;", "no living actor in the cone is a failure: " .. cv.kt_out)
+
+world() -- SP-2 damage: the actor in the crosshair is fully healed; no target is a failure
+System.GetViewCameraPos = function() return { x = 0, y = 0, z = 1.6 } end
+System.GetViewCameraDir = function() return { x = 1, y = 0, z = 0 } end
+near = { (function() local e = actor("ranny", 20) e.GetWorldPos = function() return { x = 10, y = 0, z = 0.4 } end e.GetName = function() return "ranny" end return e end)() }
+check(run("heal_target"):sub(1, 5) == "done;", "heal target: " .. cv.kt_out)
+check(near[1].h == 120, "the target is healed: " .. near[1].h)
+near = {} check(run("heal_target"):sub(1, 5) == "fail;", "no target is a failure: " .. cv.kt_out)
+
 print(string.format("%d checks, %d failures", n, fails)) os.exit(fails == 0 and 0 or 1)

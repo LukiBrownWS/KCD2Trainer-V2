@@ -27,9 +27,9 @@ double sp_item_health(int max_quality, std::optional<int> quality, std::optional
 std::string build_sp_grant_chunk(const std::string& class_guid, double health, int amount);
 std::string build_sp_count_chunk(const std::string& class_guid);
 
-class SinglePlayerItemGrantService final : public IItemGrantService {
+class ScriptItemGrantService final : public IItemGrantService {
 public:
-    SinglePlayerItemGrantService(IScriptChannel& channel, std::function<bool()> is_single_player,
+    ScriptItemGrantService(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                                  std::function<double()> clock, std::function<void(const std::string&)> log = nullptr);
 
     // "" = ready; otherwise why grants are unavailable (engine not attached yet, hook failed, ...).
@@ -53,7 +53,7 @@ private:
     void remember_locked(const GrantResult& g);
 
     IScriptChannel& channel_;
-    std::function<bool()> is_single_player_;
+    std::function<bool()> scripts_allowed_;
     std::function<double()> clock_;
     std::function<void(const std::string&)> log_;
     GrantResultFn on_result_;

@@ -50,15 +50,13 @@ Dwa sprawdzenia w `scripts/test.sh`:
 
 **Przez Lua klienta (`IScriptChannel::exec_lua` = `CScriptSystem::ExecuteBuffer`), tylko SP, główny
 wątek:** zdrowie/wytrzymałość (`PlayerStatePoller`), przełączniki gracza (`PlayerFeatures`), akcje gracza
-i świata (`SinglePlayerGameActions`), dodawanie przedmiotów (`SinglePlayerItemGrantService`), ESP
+i świata (`ScriptGameActions`), dodawanie przedmiotów (`ScriptItemGrantService`), ESP
 (`EspScanner`).
 
 **Przez `kt_out`:** każda z powyższych funkcji Lua odbiera wynik przez CVar `kt_out`
 (`GameEngine::ensure_out_cvar/read_out/write_out`). Jeśli `kt_out` milczy, funkcja zgłasza brak odpowiedzi
 zamiast wyniku — nie blokuje to menu ani funkcji natywnych.
 
-**Przez KCD:MP bez companiona:** status serwera z udokumentowanego `http_status` (`data/mp_status`,
-`MultiplayerPoller`).
 
 **Przez companiona (`kt_vitals`/`kt_grant`, HTTP):** zdrowie/wytrzymałość i ekwipunek z serwera,
 dodawanie przedmiotów (`MultiplayerPoller`, `MultiplayerItemGrantService`). Bez komendy na czacie:
@@ -110,7 +108,7 @@ Usunięte w iteracji 4 (2026-12-24):
   — raz, ze wszystkimi miejscami, których dotyczy — buduje `render/diagnostics_model` (B, bez ImGui) dla strony
   Status; ten sam powód trafia do `trainer.log`. Strona się otwiera, a to, co dostawcy nie potrzebuje
   (celownik, ustawienia), działa. Test
-  `test_menu_model.cpp` z atrapami: milczący `IScriptChannel` pod prawdziwym `SinglePlayerGameActions`,
+  `test_menu_model.cpp` z atrapami: milczący `IScriptChannel` pod prawdziwym `ScriptGameActions`,
   brak companiona i sesji MP, brak dostawcy ESP, nieudany katalog; milczące `kt_out` nie daje „zrobione”.
   Smoke (`dll_smoke.sh`, host bez gry, bez Lua i companiona) dalej dochodzi do `Active`.
 
