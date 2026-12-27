@@ -148,6 +148,20 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   Codex niedostępny (limit do 2027-01-14) — nieprzejrzane przez Codex. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN
   TEST — procedura w `MP_REAL_TEST_REPORT.md`, sekcja SPFIX-1).** Trwałe ograniczenie: przedmioty tylko-modowe działają jedynie
   w sesji KCD:MP (`KNOWN_ISSUES.md` SPFIX-1).
+  **Zadanie 75 kolejki (2026-12-27, STATE-1, D24): stan funkcji z pomiaru, nie z kliknięcia.** Jeden model
+  `FeatureState { Inactive, Pending, Active, Sent, Unavailable, Error }` (`contracts/game_actions`); akcje mapują się przez
+  `state_of(ActionOutcome)`. `PlayerFeatures` ma stan per przełącznik: `set_toggle` daje `Pending`, nigdy `Active`; `Active`
+  powstaje wyłącznie z odczytu po zapisie w `on_main_tick` i tylko dla 12 z 28 przełączników mających sondę
+  (`toggle_has_probe`; god_mode i inf_stamina dostały odczyt zwrotny, pozostałe to najedzenie/energia/alkoholizm i cvary
+  kucia/ostrzenia/HUD); reszta na czystym przebiegu to `Sent` („gra nie daje czym tego potwierdzić”). Błąd sondy → `Error`
+  **od razu** z powodem gry (`try` niesie `|name=reason|`), nie po 20 odmowach — koniec fałszywego „ON” (audyt: przełącznik
+  świecił do 20 odmów, `unlock_abilities` ON ~38 s). `visuals.fov` zgłasza błąd przy braku `GetViewCameraFov`; `heal_target`
+  daje `done` tylko gdy zdrowie celu wzrosło. UI rysuje zmierzony stan (zielone „działa” tylko `Active`); `hotkeys.flip` zwraca
+  `HotkeyNotice` z wynikiem (toggle ON → „włączam…”/Unsure, „niedostępne” → Failed), `main_window` nie koloruje już wszystkiego
+  na zielono. `ScriptDataSource`/`MultiplayerDataSource::status()` wynikają z rzeczywistego stanu (nie stała `NotImplemented`).
+  584 testy (577 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`,
+  **DLL SMOKE PASSED**, build `build-054`. Codex niedostępny (limit do 2027-01-14). **W grze z klientem 0.54.0: nie sprawdzone
+  (NEEDS HUMAN TEST).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

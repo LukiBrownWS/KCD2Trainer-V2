@@ -387,6 +387,82 @@ TEST(player_features_report_the_four_unavailability_states_distinctly) {
     CHECK(!own.view().available && own.view().reason == "gra ciągle odrzuca zmiany");
 }
 
+// STATE-1 acceptance: a click leaves the toggle Pending, never Active - nothing is confirmed until a read.
+TEST(state1_a_click_is_pending_never_active) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::GodMode, true);
+    CHECK(r.f.view().state[0] == FeatureState::Pending);
+    for (int i = 0; i < kPlayerToggles; ++i) CHECK(r.f.view().state[i] != FeatureState::Active);
+}
+
+// STATE-1: Active only after a clean pass of a toggle that actually reads its effect back; a toggle the game
+// gives nothing to confirm with is Sent, never Active.
+TEST(state1_active_after_a_confirming_read_sent_without_a_probe) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::GodMode, true);     // has a probe (health read back)
+    r.f.set_toggle(PlayerToggle::FastTravel, true);  // no probe (EnableFastTravel, no read-back)
+    r.game.reply = "ok;|";
+    r.tick();
+    CHECK(r.f.view().state[static_cast<int>(PlayerToggle::GodMode)] == FeatureState::Active);
+    CHECK(r.f.view().state[static_cast<int>(PlayerToggle::FastTravel)] == FeatureState::Sent);
+}
+
+// STATE-1 acceptance: the game's probe reports falling HP -> god_mode goes to Error at once (not after 20
+// refusals), carrying the game's own reason, while it keeps trying.
+TEST(state1_a_failed_probe_is_error_at_once_with_the_games_reason) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::GodMode, true);
+    r.game.reply = "ok;|player.god_mode=zdrowie spada mimo trybu boga|";
+    r.tick();
+    const int i = static_cast<int>(PlayerToggle::GodMode);
+    CHECK(r.f.view().state[i] == FeatureState::Error);
+    CHECK(r.f.view().on[i]);  // still on, still retrying - just no longer pretending to work
+    CHECK(has(r.f.view().toggle_note[i], "zdrowie spada mimo trybu boga"));
+}
+
+// STATE-1: the unlock_abilities "ON for ~38 s despite only refusals" bug - a refused toggle never reads Active.
+TEST(state1_a_refused_toggle_never_shows_active_while_it_retries) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::AbilitiesUnlocked, true);
+    r.game.reply = "ok;|progress.unlock_abilities=gra nie udostępnia konsoli|";
+    const int idx = static_cast<int>(PlayerToggle::AbilitiesUnlocked);
+    for (int i = 0; i < 10; ++i) {
+        r.tick(0.3);
+        CHECK(r.f.view().state[idx] != FeatureState::Active);
+    }
+    CHECK(r.f.view().state[idx] == FeatureState::Error);
+}
+
+// STATE-1: one toggle's state does not change another's.
+TEST(state1_one_toggles_state_does_not_change_another) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::NoHunger, true);
+    r.f.set_toggle(PlayerToggle::NoExhaustion, true);
+    r.game.reply = "ok;|player.no_hunger=gra odrzuca|";  // only hunger failed
+    r.tick();
+    CHECK(r.f.view().state[static_cast<int>(PlayerToggle::NoHunger)] == FeatureState::Error);
+    CHECK(r.f.view().state[static_cast<int>(PlayerToggle::NoExhaustion)] == FeatureState::Active);
+}
+
+// STATE-1: exactly 12 of the 28 toggles confirm their effect; the rest are Sent-on-success.
+TEST(state1_probe_classification) {
+    int probes = 0;
+    for (int i = 0; i < kPlayerToggles; ++i) probes += toggle_has_probe(static_cast<PlayerToggle>(i)) ? 1 : 0;
+    CHECK_EQ(probes, 12);
+    CHECK(toggle_has_probe(PlayerToggle::GodMode) && toggle_has_probe(PlayerToggle::InfiniteStamina));
+    CHECK(!toggle_has_probe(PlayerToggle::Fov) && !toggle_has_probe(PlayerToggle::AbilitiesUnlocked));
+    CHECK(!toggle_has_probe(PlayerToggle::InfiniteAmmo));  // the "quiet no-op" never claims Active
+}
+
+// STATE-1: ActionOutcome and GrantState read through one model in the UI.
+TEST(state1_action_outcome_maps_onto_the_one_model) {
+    CHECK(state_of(ActionOutcome::Done) == FeatureState::Active);
+    CHECK(state_of(ActionOutcome::Sent) == FeatureState::Sent);
+    CHECK(state_of(ActionOutcome::Failed) == FeatureState::Error);
+    CHECK(state_of(ActionOutcome::Queued) == FeatureState::Pending);
+    CHECK(state_of(ActionOutcome::None) == FeatureState::Inactive);
+}
+
 TEST(sp_repair_needs_the_catalogue_and_sends_it_first) {
     Rig r;
     std::vector<ActionNote> notes;

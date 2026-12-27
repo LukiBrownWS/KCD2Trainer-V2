@@ -40,7 +40,15 @@ struct PlayerFeaturesView {
     std::array<bool, kPlayerToggles> on{};
     std::array<double, kPlayerToggles> value{};
     std::array<std::string, kPlayerToggles> toggle_note;  // e.g. why it was turned off
+    // STATE-1: the measured state of each toggle. Active only after a pass read back the real effect; set_toggle
+    // leaves Pending, never Active. Default Inactive.
+    std::array<FeatureState, kPlayerToggles> state{};
 };
+
+// STATE-1: whether a successful pass of this toggle actually confirms its effect in the game (its Lua asserts
+// the result it just wrote). True -> a clean pass is Active; false -> a clean pass is only Sent (the game
+// offers nothing to confirm it with), never Active. A pass that errors is Error either way.
+bool toggle_has_probe(PlayerToggle t);
 
 class PlayerFeatures {
 public:

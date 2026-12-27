@@ -296,14 +296,21 @@ TEST(mp_data_source_reports_vitals_as_player_state) {
     MultiplayerPoller poller(http, mp_session(), config_with_companion(), "01Z0ZABJPX");
     kt::MultiplayerDataSource src(&poller);
     CHECK(!src.get_player_state().available);  // not polled yet
+    // STATE-1: status() is the real state, not a constant. Before a usable vitals reply it is Unavailable.
+    CHECK(src.status() == kt::DataSourceStatus::Unavailable);
+    CHECK(!src.unavailable_reason().empty());
     poller.tick(0.0);
     const auto ps = src.get_player_state();
     CHECK(ps.available);
     CHECK_EQ(ps.health, 80.0);
     CHECK_EQ(ps.stamina, 50.0);
+    // ... and Available with an empty reason once the companion answers with this player's vitals.
+    CHECK(src.status() == kt::DataSourceStatus::Available);
+    CHECK(src.unavailable_reason().empty());
     CHECK(src.get_multiplayer_state().is_multiplayer);
     kt::MultiplayerDataSource none;
     CHECK(!none.get_player_state().available);
+    CHECK(none.status() == kt::DataSourceStatus::NotImplemented);  // nothing wired up at all
     CHECK(!none.get_multiplayer_state().is_multiplayer);
 }
 

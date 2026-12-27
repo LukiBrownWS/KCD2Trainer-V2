@@ -128,7 +128,9 @@ void MainWindow::frame(const UiServices& s, MenuToggle& toggle, std::uint64_t fr
     const bool was_binding = !binding_.empty();
     if (was_binding) take_binding(o);
     HotkeyResult r = handle_hotkeys(keys_, open || was_binding, o, s.actions);
-    for (std::string& m : r.messages) notify(HistoryResult::Ok, std::move(m));
+    // STATE-1: each hotkey notice carries its own result - a refusal ("niedostępne") or a "włączam…" is no
+    // longer shown as a green success.
+    for (HotkeyNotice& m : r.messages) notify(m.result, std::move(m.text));
     // From the menu's own button the panic waits until the menu is closed: closing gives the game its
     // window focus back, and that must happen while the input hook still works.
     if ((r.panic || (panic_wanted_ && !open)) && s.panic) {

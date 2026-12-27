@@ -44,6 +44,18 @@ inline void draw_note(const ActionNote& n) {
     coloured_text(c, n.text);
 }
 
+// STATE-1: the colour of a measured feature state. Active is the only green - a toggle is green only once a
+// read confirmed its effect, never just because it is switched on.
+inline ImVec4 feature_state_colour(FeatureState s) {
+    switch (s) {
+        case FeatureState::Active: return kGreen;
+        case FeatureState::Error: return kOrange;
+        case FeatureState::Pending:
+        case FeatureState::Sent: return kBlue;
+        default: return kGrey;
+    }
+}
+
 inline ImVec4 grant_colour(GrantState s) {
     switch (s) {
         case GrantState::Granted: return kGreen;

@@ -152,6 +152,29 @@ std::string validate_action(const GameAction& a) {
     return {};
 }
 
+const char* feature_state_label(FeatureState s) {
+    switch (s) {
+        case FeatureState::Inactive: return "";
+        case FeatureState::Pending: return "włączam…";
+        case FeatureState::Active: return "działa";
+        case FeatureState::Sent: return "wysłano – gra nie potwierdza";
+        case FeatureState::Unavailable: return "niedostępne";
+        case FeatureState::Error: return "błąd";
+    }
+    return "";
+}
+
+FeatureState state_of(ActionOutcome o) {
+    switch (o) {
+        case ActionOutcome::None: return FeatureState::Inactive;
+        case ActionOutcome::Queued: return FeatureState::Pending;
+        case ActionOutcome::Done: return FeatureState::Active;
+        case ActionOutcome::Sent: return FeatureState::Sent;
+        case ActionOutcome::Failed: return FeatureState::Error;
+    }
+    return FeatureState::Inactive;
+}
+
 std::string describe_action(const GameAction& a) {
     const std::string label = action_label(a.kind);
     switch (a.kind) {

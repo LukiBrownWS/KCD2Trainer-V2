@@ -66,10 +66,27 @@ TEST(hotkeys_flip_bound_switches_only_with_the_menu_closed) {
     CHECK(a.sent == std::vector<ActionKind>{ActionKind::Heal});
     a.v.available = false;
     a.v.reason = "powód";
-    // the notice says only "niedostępne" (UI-1); the reason is on the Status page and in the log
-    const std::string unavailable = flip("player.god_mode", o, &a);
-    CHECK(unavailable.find("niedostępne") != std::string::npos && unavailable.find("powód") == std::string::npos && a.v.on[kGod]);
-    CHECK(flip("heal", o, &a).find("powód") == std::string::npos);
+    // the notice says only "niedostępne" (UI-1); the reason is on the Status page and in the log. STATE-1:
+    // it is a refusal, so it must not read as a green success.
+    const HotkeyNotice unavailable = flip("player.god_mode", o, &a);
+    CHECK(unavailable.text.find("niedostępne") != std::string::npos && unavailable.text.find("powód") == std::string::npos && a.v.on[kGod]);
+    CHECK(unavailable.result == HistoryResult::Failed);
+    CHECK(flip("heal", o, &a).text.find("powód") == std::string::npos);
+}
+
+// STATE-1: switching a game toggle ON over a hotkey must not claim "włączone" (which reads as confirmed) -
+// it only asks, so the notice is "włączam…" and reads as Unsure, never a green success.
+TEST(hotkeys_game_toggle_on_is_pending_not_a_green_success) {
+    LiveOptions o;
+    FakeActions a;
+    const HotkeyNotice on = flip("player.god_mode", o, &a);
+    CHECK(on.result == HistoryResult::Unsure);
+    CHECK(on.text.find("włączone") == std::string::npos && on.text.find("włączam") != std::string::npos);
+    const HotkeyNotice off = flip("player.god_mode", o, &a);  // now turning it off is a definite local action
+    CHECK(off.result == HistoryResult::Ok && off.text.find("wyłączone") != std::string::npos);
+    // a local UI option (not a game effect) still reads as done at once
+    const HotkeyNotice opt = flip("cross.enabled", o, &a);
+    CHECK(opt.result == HistoryResult::Ok);
 }
 
 TEST(hotkeys_quick_bar_uses_digits_only_while_its_key_is_held) {

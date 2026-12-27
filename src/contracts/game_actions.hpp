@@ -98,6 +98,17 @@ struct ActionNote {
     std::string text;
 };
 
+// STATE-1: one measured state model for toggles, actions and grants. A function is Active only after a read
+// that confirmed its real effect in the game - never because it was clicked. Inactive: off. Pending: switched
+// on (or queued), no confirming read has run yet. Active: the last pass confirmed the effect. Sent: the pass
+// ran but the game offers nothing to confirm it with (so it is never promoted to Active). Error: the game
+// refused, or the confirming probe failed - carrying the game's own reason, never an invented one.
+// Unavailable: the service / gate is closed (KCD:MP, engine not ready, this feature's own failure).
+enum class FeatureState { Inactive, Pending, Active, Sent, Unavailable, Error };
+const char* feature_state_label(FeatureState s);  // the Polish word the UI shows ("" for Inactive)
+// ActionOutcome maps onto the same model so actions and toggles read one way in the UI.
+FeatureState state_of(ActionOutcome o);
+
 struct GameStateSnapshot {
     bool known = false;  // read at least once, and the character is in the world
     std::optional<double> health, max_health, stamina, max_stamina, energy, max_energy, nourishment, max_nourishment;
@@ -124,6 +135,7 @@ struct GameActionsView {
     std::array<bool, kPlayerToggles> on{};
     std::array<double, kPlayerToggles> value{};  // of the toggles that have one
     std::array<std::string, kPlayerToggles> toggle_note;
+    std::array<FeatureState, kPlayerToggles> toggle_state{};  // STATE-1: measured, from a read - not from the click
     std::array<ActionNote, kActionKinds> notes;  // the last result of each action
 
     bool supports(ActionKind k) const { return (supported >> static_cast<int>(k)) & 1ull; }

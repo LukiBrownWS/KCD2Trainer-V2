@@ -15,10 +15,19 @@ class MultiplayerDataSource final : public IMultiplayerSource {
 public:
     explicit MultiplayerDataSource(const MultiplayerPoller* poller = nullptr) : poller_(poller) {}
 
-    DataSourceStatus status() const override { return DataSourceStatus::NotImplemented; }
+    // STATE-1: the real state, not a constant. NotImplemented when nothing is wired; Available when the
+    // kt_vitals companion is answering with this player's vitals; Unavailable (with the reason) otherwise.
+    DataSourceStatus status() const override {
+        if (!poller_) return DataSourceStatus::NotImplemented;
+        return poller_->snapshot().vitals_state == ProbeState::Ok ? DataSourceStatus::Available
+                                                                   : DataSourceStatus::Unavailable;
+    }
     std::string unavailable_reason() const override {
-        return "native multiplayer data source not yet implemented beyond the session status and the "
-               "kt_vitals companion's own health/stamina (Stage 2B MP)";
+        if (!poller_)
+            return "native multiplayer data source not wired up (no poller; inventory/world beyond the "
+                   "session status and kt_vitals are planned for later)";
+        const MultiplayerState s = poller_->snapshot();
+        return s.vitals_state == ProbeState::Ok ? std::string() : s.vitals_reason;
     }
     // The player's own server-authoritative health/stamina, or the honest reason it is unavailable.
     PlayerState get_player_state() const override {

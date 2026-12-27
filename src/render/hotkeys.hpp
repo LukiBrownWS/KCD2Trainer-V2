@@ -8,9 +8,18 @@
 #include <vector>
 
 #include "config/options.hpp"
+#include "config/settings.hpp"  // HistoryResult: a notice carries how it should read (Ok / Unsure / Failed)
 #include "contracts/game_actions.hpp"
 
 namespace kt::render {
+
+// STATE-1: what to tell the player, and how it should read. A game toggle switched on is Unsure ("włączam…"),
+// because turning it on does not yet prove it works; "niedostępne" is Failed, not a green success. An empty
+// text means there is nothing to say.
+struct HotkeyNotice {
+    HistoryResult result = HistoryResult::Ok;
+    std::string text;
+};
 
 class KeyPoller {
 public:
@@ -29,8 +38,8 @@ private:
 std::string key_name(int vk);  // "INSERT", "MOUSE2", "F7", "J"
 
 // The one way to switch something, for the menu, the keys and the quick bar: a game toggle, an option, or
-// a one-shot action. Returns what to tell the player ("" = nothing).
-std::string flip(const std::string& id, LiveOptions& options, IGameActions* actions);
+// a one-shot action. Returns what to tell the player and how it should read (empty text = nothing).
+HotkeyNotice flip(const std::string& id, LiveOptions& options, IGameActions* actions);
 void set_game_toggle(PlayerToggle t, bool on, LiveOptions& options, IGameActions& actions);
 void set_game_value(PlayerToggle t, double value, LiveOptions& options, IGameActions& actions);
 void apply_game_toggles(const LiveOptions& options, IGameActions& actions);  // after loading a profile
@@ -44,7 +53,7 @@ std::vector<std::string> quick_bar(const LiveOptions& options);  // the first te
 struct HotkeyResult {
     bool panic = false;
     bool show_quick_bar = false;
-    std::vector<std::string> messages;
+    std::vector<HotkeyNotice> messages;
 };
 HotkeyResult handle_hotkeys(const KeyPoller& keys, bool menu_open, LiveOptions& options, IGameActions* actions);
 

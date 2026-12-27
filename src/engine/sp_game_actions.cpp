@@ -345,14 +345,16 @@ std::string body(const GameAction& a) {
                    "local now = tonumber(best.soul:GetState('health'))\n"
                    "if now and now <= 0 then done('cel pokonany: ' .. name)\n"
                    "else sent('zadano obrażenia celowi: ' .. name .. (now and ' (zdrowie ' .. num(now) .. ')' or '')) end\n";
-        // Negative damage heals: the game caps it at the target's maximum health and stamina.
+        // Negative damage heals: the game caps it at the target's maximum health and stamina. STATE-1: "done"
+        // means a confirming read saw the health actually rise; a target whose health did not move (already
+        // full, or the heal had no effect) is only "sent", never a false "wyleczono".
         case ActionKind::HealTarget:
             return look_target(50) +
                    "local before = tonumber(best.soul:GetState('health')) or 0\n"
                    "best.soul:DealDamage(-100, -100, p.id)\n"
                    "local now = tonumber(best.soul:GetState('health'))\n"
                    "if now and now > before then done('wyleczono cel: ' .. name .. ' (zdrowie ' .. num(now) .. ')')\n"
-                   "elseif now then done('wyleczono cel: ' .. name) else sent('wysłano leczenie do celu: ' .. name) end\n";
+                   "else sent('wysłano leczenie do celu: ' .. name .. (now and ' – zdrowie bez zmiany (' .. num(now) .. ')' or '')) end\n";
         case ActionKind::Fly:
         case ActionKind::Count: break;
     }
@@ -523,6 +525,7 @@ GameActionsView ScriptGameActions::peek() const {
     v.on = t.on;
     v.toggle_note = t.toggle_note;
     v.value = t.value;
+    v.toggle_state = t.state;  // STATE-1: the measured state of each toggle travels with the view
     if (!g.available) {  // the gate is closed: its reason wins over this feature's own state
         v.available = false;
         v.reason = g.reason;

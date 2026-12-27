@@ -39,11 +39,11 @@ const char* kHelpers =
     // soul:IsInCombatDanger() returns 1 in combat, 0 otherwise (0 is truthy in Lua, so test the number)
     "local function in_combat() local ok, v = pcall(s.IsInCombatDanger, s) return ok and tonumber(v) == 1 end\n"
     "local function cvar(n, want)\n"
-    "  local v = tonumber(System.GetCVar(n)) assert(v)\n"
+    "  local v = tonumber(System.GetCVar(n)) assert(v, 'gra nie zna ustawienia ' .. n)\n"
     "  if F.cv[n] == nil then F.cv[n] = v end\n"
     "  if type(want) == 'function' then want = want(F.cv[n]) end\n"
     "  if math.abs(v - want) > 0.001 then System.SetCVar(n, text(want)) end\n"
-    "  assert(math.abs(tonumber(System.GetCVar(n)) - want) <= 0.001)\n"
+    "  assert(math.abs(tonumber(System.GetCVar(n)) - want) <= 0.001, 'gra odrzuciła zmianę ' .. n)\n"
     "end\n"
     "local function cvar_back(n)\n"
     "  local v = F.cv[n] if v == nil then return end\n"
@@ -215,12 +215,15 @@ std::string on_body(PlayerToggle t, double value) {
         case PlayerToggle::AlwaysClean: return "p.actor:WashDirtAndBlood(1)\n";
         // Field of view as a factor of the game's own value: captured once (the camera resets it, so it is
         // re-applied each pass) and restored on the way out (System.GetViewCameraFov/SetViewCameraFov, V1).
+        // STATE-1: when the game does not answer GetViewCameraFov the toggle must say so (Error), not silently
+        // do nothing - the base is required before the factor can be applied.
         case PlayerToggle::Fov:
             return "if F.fov_base == nil then\n"
                    "  local ok, v = pcall(System.GetViewCameraFov)\n"
                    "  if ok and tonumber(v) and tonumber(v) > 0 then F.fov_base = tonumber(v) end\n"
                    "end\n"
-                   "if F.fov_base then System.SetViewCameraFov(F.fov_base * " + num(value) + ") end\n";
+                   "assert(F.fov_base, 'gra nie podaje pola widzenia kamery (System.GetViewCameraFov)')\n"
+                   "System.SetViewCameraFov(F.fov_base * " + num(value) + ")\n";
         default: return {};
     }
 }
@@ -266,9 +269,42 @@ std::string piece(const std::string& name, const std::string& body) {
     return "try('" + name + "', function()\n" + body + "end)\n";
 }
 bool has_error(const std::string& errors, const std::string& name) {
-    return errors.find("|" + name + "|") != std::string::npos;
+    return errors.find("|" + name + "|") != std::string::npos ||  // the older bare form (and the tests' replies)
+           errors.find("|" + name + "=") != std::string::npos;    // |name=reason|
+}
+// The game's own reason for a failed piece, or "" when none was carried (the bare |name| form).
+std::string error_reason(const std::string& errors, const std::string& name) {
+    const auto at = errors.find("|" + name + "=");
+    if (at == std::string::npos) return {};
+    const auto from = at + name.size() + 2;  // past "|name="
+    const auto end = errors.find('|', from);
+    return errors.substr(from, end == std::string::npos ? std::string::npos : end - from);
 }
 }  // namespace
+
+bool toggle_has_probe(PlayerToggle t) {
+    switch (t) {
+        // These assert the value they just wrote (health/stamina back at max, the needs at the target, the
+        // console variable set to what was asked): a clean pass genuinely confirms the effect -> Active.
+        case PlayerToggle::GodMode:
+        case PlayerToggle::InfiniteStamina:
+        case PlayerToggle::NoHunger:
+        case PlayerToggle::NoExhaustion:
+        case PlayerToggle::NoAlcoholism:
+        case PlayerToggle::EasySmithing:
+        case PlayerToggle::SafeSharpening:
+        case PlayerToggle::SharpeningSpeed:
+        case PlayerToggle::HideHud:
+        case PlayerToggle::HideCompass:
+        case PlayerToggle::HideStats:
+        case PlayerToggle::HideCursorDot:
+            return true;
+        // Everything else only sends a command the game gives nothing to read back (a buff, a console
+        // command, a per-frame refund, topping ammo up): a clean pass is Sent, never Active.
+        default:
+            return false;
+    }
+}
 
 bool PlayerPass::any() const {
     for (int i = 0; i < kPlayerToggles; ++i)
@@ -281,7 +317,16 @@ std::string build_player_pass_chunk(const PlayerPass& p) {
         "local function out(s) System.SetCVar('kt_out', s) end\n"
         "local p, errors = player, '|'\n"
         "local s = type(p) == 'table' and p.soul or nil\n"
-        "local function try(n, f) if not pcall(f) then errors = errors .. n .. '|' end end\n"
+        // STATE-1: carry the game's own reason for a failed piece as |name=reason|. The '|' and '=' are
+        // stripped from the message; the Lua "chunk:line:" position prefix is removed (twice - assert on a
+        // string message adds another one), so only the words remain.
+        "local function try(n, f)\n"
+        "  local ok, e = pcall(f)\n"
+        "  if not ok then\n"
+        "    local r = tostring(e):gsub('[|=]', ' '):gsub('^.-:%d+: ', ''):gsub('^.-:%d+: ', '')\n"
+        "    errors = errors .. n .. '=' .. r .. '|'\n"
+        "  end\n"
+        "end\n"
         "local function get(n) return assert(tonumber(s:GetState(n))) end\n"
         "local mh, ms = 100, 100\n";
     constexpr int kSimple = static_cast<int>(PlayerToggle::FastTravel) + 1;
@@ -301,11 +346,14 @@ std::string build_player_pass_chunk(const PlayerPass& p) {
         c += piece("god_buff", "pcall(s.RemoveAllBuffsByGuid, s, '" + std::string(kGodBuff) + "')\ns:AddBuff('" +
                                    std::string(kGodBuff) + "')\n");
     const std::string bodies[] = {
-        "local h = get('health') if h > 0 and h < mh then s:SetState('health', mh) end\n",
-        "if get('stamina') < ms then s:SetState('stamina', ms) end\n",
-        "s:SetState('hunger', 100) assert(get('hunger') >= 99)\n",
-        "s:SetState('exhaust', 100) assert(get('exhaust') >= 99)\n",
-        "s:SetState('alcoholism', 0) assert(get('alcoholism') <= 1)\n",
+        // STATE-1: god mode and infinite stamina now read the value back and assert it held, so a pass that
+        // did not actually keep health / stamina up is an Error with the game's own reason - not a false ON.
+        "local h = get('health') if h > 0 and h < mh then s:SetState('health', mh) end\n"
+        "if h > 0 then assert(get('health') >= mh - 1, 'zdrowie nie utrzymuje się na maksimum – tryb boga nie działa') end\n",
+        "if get('stamina') < ms then s:SetState('stamina', ms) end assert(get('stamina') >= ms - 1, 'wytrzymałość nie wróciła do maksimum')\n",
+        "s:SetState('hunger', 100) assert(get('hunger') >= 99, 'najedzenie nie wróciło do 100')\n",
+        "s:SetState('exhaust', 100) assert(get('exhaust') >= 99, 'energia nie wróciła do 100')\n",
+        "s:SetState('alcoholism', 0) assert(get('alcoholism') <= 1, 'poziom alkoholizmu nie spadł do zera')\n",
         "p.player:EnableFastTravel(true)\n"};
     static_assert(kSimple == sizeof(bodies) / sizeof(bodies[0]));
     for (int i = 0; i < kPlayerToggles; ++i) {
@@ -384,6 +432,9 @@ void PlayerFeatures::set_toggle(PlayerToggle t, bool on) {
     if (!usable() || state_.on[i] == on) return;
     state_.on[i] = on;
     state_.toggle_note[i].clear();
+    // STATE-1: a click only ever asks - it never confirms. On -> Pending (waiting for a read that proves the
+    // effect); off -> Inactive. Active comes only from on_main_tick after reading the result back.
+    state_.state[i] = on ? FeatureState::Pending : FeatureState::Inactive;
     errors_[i] = 0;
     next_[i] = 0;
     if (on) restore_[i] = false;
@@ -414,6 +465,8 @@ void PlayerFeatures::set_value(PlayerToggle t, double value) {
     const int i = static_cast<int>(t);
     state_.value[i] = clamp_toggle_value(t, value);
     next_[i] = 0;
+    // STATE-1: a new value is not yet confirmed - drop a stale Active back to Pending until a read proves it.
+    if (state_.on[i] && state_.state[i] == FeatureState::Active) state_.state[i] = FeatureState::Pending;
 }
 
 void PlayerFeatures::all_off() {
@@ -430,6 +483,7 @@ void PlayerFeatures::all_off() {
         if (!state_.on[i]) continue;
         state_.on[i] = false;
         state_.toggle_note[i].clear();
+        state_.state[i] = FeatureState::Inactive;  // STATE-1: switched off
         errors_[i] = 0;
         next_[i] = 0;
         if (restore_in_game) switch_off(i);  // queue the game-side put-back (god buff for i==0, cvars/buffs otherwise)
@@ -491,6 +545,7 @@ void PlayerFeatures::on_main_tick(double now) {
             for (int i = 0; i < kPlayerToggles; ++i) {
                 if (!state_.on[i]) continue;
                 state_.on[i] = false;
+                state_.state[i] = FeatureState::Unavailable;  // STATE-1: the server owns these values now
                 state_.toggle_note[i] = "wyłączono: to sesja KCD:MP – te wartości prowadzi serwer";
                 lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
             }
@@ -530,16 +585,33 @@ void PlayerFeatures::on_main_tick(double now) {
         if (no_player) {
             buff_remove_ = false;                       // nonpersistent: gone with the character
             if (state_.on[0]) buff_next_ = now + 0.1;   // add it as soon as one is loaded
+            // STATE-1: nothing was confirmed - every switched-on toggle is Pending (waiting for a character).
+            for (int i = 0; i < kPlayerToggles; ++i)
+                if (state_.on[i]) state_.state[i] = FeatureState::Pending;
             for (int i = 0; menu && i < kPlayerToggles; ++i)
                 if (pass.restore[i] && restores_cvars(static_cast<PlayerToggle>(i)) && !has_error(errors, toggle_id(i) + ".off"))
                     restore_[i] = false;
         } else {
             for (int i = 0; i < kPlayerToggles; ++i) {
                 if (!pass.toggles[i] || !state_.on[i]) continue;
-                errors_[i] = !ok || has_error(errors, toggle_id(i)) ? errors_[i] + 1 : 0;
+                const auto t = static_cast<PlayerToggle>(i);
+                if (ok && !has_error(errors, toggle_id(i))) {
+                    // STATE-1: a clean pass. Active only if the toggle actually read its effect back; a toggle
+                    // the game gives nothing to confirm with is Sent, never Active.
+                    errors_[i] = 0;
+                    state_.state[i] = toggle_has_probe(t) ? FeatureState::Active : FeatureState::Sent;
+                    state_.toggle_note[i].clear();
+                    continue;
+                }
+                // STATE-1: the probe failed or the game refused. Error at once, with the game's own reason -
+                // the switch no longer keeps showing a false ON across the retry window.
+                errors_[i] += 1;
+                const std::string reason = error_reason(errors, toggle_id(i));
+                state_.state[i] = FeatureState::Error;
+                state_.toggle_note[i] = reason.empty() ? why : reason;
                 if (errors_[i] < kPlayerFeatureMaxErrors) continue;
-                switch_off(i);
-                state_.toggle_note[i] = "wyłączono: " + why;
+                switch_off(i);  // too many refusals: give up and turn it off, keeping the reason
+                state_.toggle_note[i] = "wyłączono: " + (reason.empty() ? why : reason);
                 lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
             }
             for (int i = 0; i < kPlayerToggles; ++i) {
@@ -548,6 +620,7 @@ void PlayerFeatures::on_main_tick(double now) {
                     restore_[i] = false;
                 } else if (++restore_errors_[i] >= kPlayerFeatureMaxErrors) {
                     restore_[i] = false;
+                    state_.state[i] = FeatureState::Error;  // STATE-1: the put-back failed - keep it visible
                     state_.toggle_note[i] = "NIE udało się przywrócić ustawień gry – uruchom grę ponownie";
                     lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
                 }
@@ -559,13 +632,19 @@ void PlayerFeatures::on_main_tick(double now) {
                     buff_remove_ = false;
                 } else if (++buff_errors_ >= kPlayerFeatureMaxErrors) {
                     buff_remove_ = false;
+                    state_.state[0] = FeatureState::Error;  // STATE-1
                     state_.toggle_note[0] = "NIE udało się zdjąć nieśmiertelności – wczytaj zapis, żeby zniknęła";
                     lines_.push_back("player.god_mode " + state_.toggle_note[0]);
                 }
             } else if (pass.add_god_buff && state_.on[0]) {
                 buff_errors_ = buff_ok ? 0 : buff_errors_ + 1;
-                if (buff_ok) state_.toggle_note[0].clear();
+                // STATE-1: do not wipe a reason the health probe set this pass - the buff being fine does not
+                // undo health falling.
+                if (buff_ok && state_.state[0] != FeatureState::Error) state_.toggle_note[0].clear();
                 if (buff_errors_ == 3) {
+                    // STATE-1: the immortality buff is refused but health top-up still works - degraded, so
+                    // Sent (not a clean "działa"), with the game's wording.
+                    state_.state[0] = FeatureState::Sent;
                     state_.toggle_note[0] = "gra odrzuciła nieśmiertelność – działa tylko uzupełnianie zdrowia";
                     lines_.push_back("player.god_mode " + state_.toggle_note[0]);
                 }

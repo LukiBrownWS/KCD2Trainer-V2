@@ -120,27 +120,33 @@ void apply_game_toggles(const LiveOptions& options, IGameActions& actions) {
     }
 }
 
-std::string flip(const std::string& id, LiveOptions& options, IGameActions* actions) {
+HotkeyNotice flip(const std::string& id, LiveOptions& options, IGameActions* actions) {
     PlayerToggle t;
     ActionKind k;
     const bool game = find_toggle(id, t);
     if (game || find_action(id, k)) {
         if (!actions) return {};
         const GameActionsView v = actions->peek();
-        if (!v.available) return label_of(id) + ": " + kUnavailableLabel;  // why: the Status page and the log
+        // "niedostępne" is a refusal, not a success - it must not read green (UI-1 keeps the reason off-screen).
+        if (!v.available) return {HistoryResult::Failed, label_of(id) + ": " + kUnavailableLabel};
         if (!game) {
             const std::string why = actions->submit({k, 0, 0, 0, false, {}});
-            return why.empty() ? std::string() : label_of(id) + ": " + why;  // the result arrives as a notice of its own
+            // Accepted: the real result (done/sent/failed) arrives as its own notice. Refused here: Failed.
+            return why.empty() ? HotkeyNotice{} : HotkeyNotice{HistoryResult::Failed, label_of(id) + ": " + why};
         }
         const bool on = !v.on[static_cast<std::size_t>(t)];
         set_game_toggle(t, on, options, *actions);
-        return label_of(id) + (on ? ": włączone" : ": wyłączone");
+        // STATE-1: switching a game toggle ON only asks - it is not yet confirmed, so say "włączam…" (Unsure),
+        // never "włączone". Switching OFF is a definite local action.
+        return on ? HotkeyNotice{HistoryResult::Unsure, label_of(id) + ": włączam…"}
+                  : HotkeyNotice{HistoryResult::Ok, label_of(id) + ": wyłączone"};
     }
     const OptionDef* d = find_option(id);
     if (!d || d->kind != OptionKind::Switch) return {};
     const bool on = !options.on(id);
     options.set(id, on ? 1 : 0);
-    return label_of(id) + (on ? ": włączone" : ": wyłączone");
+    // A local UI option (not a game effect): on/off takes effect at once, so this one may read as done.
+    return {HistoryResult::Ok, label_of(id) + (on ? ": włączone" : ": wyłączone")};
 }
 
 std::vector<std::string> quick_bar(const LiveOptions& options) {
@@ -160,8 +166,8 @@ HotkeyResult handle_hotkeys(const KeyPoller& keys, bool menu_open, LiveOptions& 
         r.panic = true;
         return r;
     }
-    const auto say = [&r](std::string m) {
-        if (!m.empty()) r.messages.push_back(std::move(m));
+    const auto say = [&r](HotkeyNotice m) {
+        if (!m.text.empty()) r.messages.push_back(std::move(m));
     };
     if (options.on("ui.quickbar") && keys.held(static_cast<int>(options.get("ui.quickbar_key")))) {
         r.show_quick_bar = true;

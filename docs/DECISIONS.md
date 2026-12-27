@@ -571,3 +571,28 @@ Naprawa regresji z D22/INDEP-1 (audyt zadania 62: FAIL). Cztery obszary:
   build `build-054`.
 - **Przegląd Codex niedostępny** (limit do 2027-01-14, potwierdzony ponownie 2026-12-27) — tylko własny przegląd diffu.
   **W grze z klientem 0.54.0: nie sprawdzone.**
+
+## D24 — Stan funkcji z pomiaru, nie z kliknięcia; jeden model stanu (2026-12-27, STATE-1, zadanie 75 kolejki)
+
+**Problem (audyt f88f1b5):** przełącznik „świecił ON” niezależnie od tego, czy gra przyjęła zmianę — do 20 kolejnych odmów
+(`kPlayerFeatureMaxErrors` × okres); w prawdziwej grze `progress.unlock_abilities` był ON ~38 s mimo samych odmów. 16 z 28
+przełączników w ogóle nie sprawdzało skutku (`visuals.fov` cichy no-op bez `GetViewCameraFov`, `ranged.infinite_ammo` bez
+katalogu). `heal_target` dawał „wyleczono”, gdy zdrowie nie wzrosło. `ScriptDataSource`/`MultiplayerDataSource::status()`
+zwracały stałą `NotImplemented`.
+
+**Decyzja:** jeden model `FeatureState { Inactive, Pending, Active, Sent, Unavailable, Error }` dla przełączników, akcji i nadań
+(akcje mapują się przez `state_of(ActionOutcome)`). `Active` powstaje **wyłącznie** z odczytu potwierdzającego rzeczywisty skutek
+w grze w tym samym przebiegu skryptu — nigdy z kliknięcia (`set_toggle` daje `Pending`). Każdy przełącznik z sondą
+(`toggle_has_probe`, 12 z 28: god_mode i inf_stamina z odczytem zwrotnym, najedzenie/energia/alkoholizm, cvary
+kucia/ostrzenia/HUD) na czystym przebiegu → `Active`; bez sondy → `Sent` („gra nie daje czym tego potwierdzić”), nigdy `Active`.
+Błąd piece → `Error` **od razu** z powodem od gry, nie po 20 odmowach; `try` w Lua niesie powód jako `|name=reason|` (strip `|`,
+`=` i prefiksu `chunk:line:`). Stan jednej funkcji nie zmienia stanu innej. `status()` warstwy danych wynika z rzeczywistego
+stanu (brak pollera → `NotImplemented`, serwuje → `Available`, inaczej `Unavailable` z powodem).
+
+**Dlaczego nie zmiana nazw `ActionOutcome`/`GrantState`:** te modele już są pomiarowe (Done=potwierdzone, Sent=wysłane bez
+potwierdzenia, Failed; `GrantState::Granted`=przyrost w ekwipunku serwera). Unifikacja przez `state_of` w warstwie prezentacji —
+bez ryzykownego refaktoru potwierdzonych w grze ścieżek akcji/nadań.
+
+**Dowód:** 584 testy (577 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27,
+`check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, build `build-054`.
+- **Przegląd Codex niedostępny** (limit do 2027-01-14) — tylko własny przegląd diffu. **W grze z klientem 0.54.0: nie sprawdzone.**

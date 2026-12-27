@@ -1,4 +1,33 @@
 
+## 2026-12-27 — STATE-1: stan funkcji z pomiaru, nie z kliknięcia (gałąź `ralph/kcd2trainer-v2-054`, zadanie 75)
+
+Cel: jeden model stanu `FeatureState { Inactive, Pending, Active, Sent, Unavailable, Error }` dla przełączników, akcji i nadań;
+`Active` tylko po odczycie potwierdzającym rzeczywisty skutek w grze, nigdy z samego kliknięcia (audyt: przełącznik „świecił ON”
+do 20 kolejnych odmów; `unlock_abilities` ON ~38 s mimo samych odmów).
+
+- **Model stanu** (`src/contracts/game_actions.*`): nowy `FeatureState`, `feature_state_label`, `state_of(ActionOutcome)`
+  (Done→Active, Sent→Sent, Failed→Error, Queued→Pending, None→Inactive). `GameActionsView.toggle_state[]`.
+- **Przełączniki** (`src/engine/player_features.*`): `PlayerFeaturesView.state[]`. `set_toggle(on)` → `Pending`, nigdy `Active`;
+  `set_toggle(off)`/`all_off` → `Inactive`; `set_value` zbija `Active`→`Pending`; gałąź KCD:MP → `Unavailable`; brak postaci →
+  `Pending`. W `on_main_tick`: czysty przebieg → `Active` tylko gdy `toggle_has_probe(t)` (12 z 28: god_mode, inf_stamina,
+  najedzenie/energia/alkoholizm, kucie/ostrzenie, cztery cvary HUD), inaczej `Sent`; błąd piece → `Error` **od razu** (nie po 20),
+  z powodem gry. `try` w Lua niesie powód jako `|name=reason|` (strip `|`/`=` i podwójnego prefiksu `chunk:line:`).
+- **Sondy**: god_mode i inf_stamina czytają wartość z powrotem (`assert`), visuals.fov zgłasza błąd, gdy gra nie podaje
+  `GetViewCameraFov` (było: cichy no-op). Komunikaty do asercji bez wiadomości (najedzenie/energia/alkoholizm, `cvar`).
+- **heal_target** (`src/engine/sp_game_actions.cpp`): `done` tylko gdy zdrowie celu wzrosło; bez zmiany → `sent`, nigdy fałszywe
+  „wyleczono”.
+- **UI**: `ui_widgets.cpp` rysuje zmierzony stan obok przełącznika (zielone „działa” tylko dla `Active`, niebieskie Pending/Sent,
+  pomarańczowy powód przy `Error`); `feature_state_colour` w `ui_common.hpp`. `hotkeys.cpp` `flip()` zwraca `HotkeyNotice`
+  z `HistoryResult` — toggle ON → `Unsure` „włączam…” (nie „włączone”), „niedostępne” → `Failed`; `main_window.cpp` nie pokazuje
+  już każdego komunikatu na zielono.
+- **Warstwa danych** (`sp_data_source.hpp`, `mp_data_source.hpp`, `data_source.hpp`): `status()` z rzeczywistego stanu — brak
+  pollera `NotImplemented`, serwuje `Available`, inaczej `Unavailable` z powodem (było: stała `NotImplemented`).
+- **Testy**: +9 natywnych (STATE-1 w `test_player_features.cpp`, data source w `test_data_source.cpp`/`test_mp_poller.cpp`,
+  hotkeys w `test_hotkeys.cpp`), nowe asercje Lua (fov bez kamery, leczenie bez zmiany), format `|name=reason|` w
+  `test_player_features.lua`/`test_sp_features.lua`. 584 testy (577 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27,
+  `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, build `build-054`. Codex niedostępny
+  (limit do 2027-01-14) — nieprzejrzane przez Codex. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
+
 ## 2026-12-27 — SPFIX-1: trzy usterki potwierdzone w prawdziwej grze (gałąź `ralph/kcd2trainer-v2-054`, zadanie 74)
 
 Cel: naprawa trzech funkcji, które w sesji gry podstawowej 2026-12-27 04:00–04:49 (build f88f1b5, `trainer.log`, `history.json`)

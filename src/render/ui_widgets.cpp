@@ -259,9 +259,14 @@ void toggle_row(RowContext& c, PlayerToggle t) {
     ImGui::EndDisabled();
     row_hit_area(c, info.id);
     row_end();
-    // Why the game turned this off (a script error, a failed restore): kept next to the switch. Not while the
-    // whole service is unavailable - then the row says so, and the Status page has the reason.
-    if (!off && !c.view.toggle_note[i].empty()) coloured_text(kOrange, c.view.toggle_note[i]);
+    // STATE-1: the measured state next to the switch - green "działa" only after a read confirmed the effect,
+    // blue for Pending/Sent, the game's own reason in orange on Error. Not while the whole service is
+    // unavailable - then the row already says "niedostępne" and the Status page has the reason.
+    if (!off) {
+        const FeatureState s = c.view.toggle_state[i];
+        if (!c.view.toggle_note[i].empty()) coloured_text(feature_state_colour(s), c.view.toggle_note[i]);
+        else if (const char* word = feature_state_label(s); *word) coloured_text(feature_state_colour(s), word);
+    }
     ImGui::PopID();
 }
 

@@ -253,8 +253,8 @@ TEST(main_pages_never_carry_a_reason_for_an_unavailable_function) {
             void set_toggle_value(PlayerToggle, double) override {}
         } actions;
         actions.v.reason = kMpReason;
-        drawn.push_back(flip("player.god_mode", options, &actions));
-        drawn.push_back(flip("heal", options, &actions));
+        drawn.push_back(flip("player.god_mode", options, &actions).text);
+        drawn.push_back(flip("heal", options, &actions).text);
     }
     GrantResult refused;
     refused.state = GrantState::Refused;

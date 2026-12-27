@@ -27,9 +27,11 @@ struct PlayerState {
 class IDataSource {
 public:
     virtual ~IDataSource() = default;
-    // Describes the backend AS A WHOLE - most of its surface (inventory, world, combat, ...) may
-    // still be NotImplemented even once one narrow capability below (get_player_state()) works;
-    // this does not flip to Available just because one capability does.
+    // STATE-1: the source's real, current state - not a constant. NotImplemented means nothing is wired up
+    // (no provider at all); Available means the source can serve its data right now; Unavailable means it is
+    // wired but cannot serve right now (no character loaded, the companion is down, ...), with the reason
+    // below. The backends here implement one narrow capability (get_player_state()), so their status tracks
+    // whether that capability is actually serving - never a hard-coded value regardless of the live state.
     virtual DataSourceStatus status() const = 0;
     // Non-empty whenever status() != Available.
     virtual std::string unavailable_reason() const = 0;

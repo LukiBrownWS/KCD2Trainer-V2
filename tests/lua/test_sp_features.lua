@@ -61,7 +61,7 @@ run("damage.multiplier", 1.1) check(near[1].h == 40, "our own damage is not mult
 run("damage.one_hit_kill", 2) near[1].h = 39 run("damage.one_hit_kill", 2.05) check(near[1].h == 0, "one hit kills")
 near[4] = actor("bad", 100) near[4].soul.DealDamage = function() error("x") end
 run("damage.one_hit_kill", 2.1) near[4].h = 90
-check(run("damage.one_hit_kill", 2.15) == "ok;|damage.one_hit_kill|", "a refused DealDamage is an error: " .. cv.kt_out)
+check(run("damage.one_hit_kill", 2.15):find("|damage.one_hit_kill=", 1, true), "a refused DealDamage is an error: " .. cv.kt_out)
 
 world() -- needs at half speed
 run("player.needs_rate", 1) st.hunger, st.exhaust = 50, 80 run("player.needs_rate", 2)
@@ -73,7 +73,7 @@ xp.weapon_sword[2] = 0.15 run("progress.skill_xp", 2)
 check(math.abs(xp.weapon_sword[2] - 0.20) < 1e-6 and xp.strength[2] == 0.50, "doubled experience: " .. xp.weapon_sword[2])
 run("progress.skill_xp", 3) check(math.abs(xp.weapon_sword[2] - 0.20) < 1e-6, "added experience is not doubled again")
 player.soul.GetSkillLevel, player.soul.GetStatLevel = nil, nil
-check(run("progress.skill_xp", 4) == "ok;|progress.skill_xp|", "missing API is an error")
+check(run("progress.skill_xp", 4):find("|progress.skill_xp=", 1, true), "missing API is an error: " .. cv.kt_out)
 
 world() -- console variables (crafting): set, kept, put back
 for _, id in ipairs({ "crafting.easy_smithing", "crafting.safe_sharpening", "crafting.sharpening_speed" }) do
@@ -88,7 +88,7 @@ end
 check(cv.wh_pl_BlacksmithQualityLossMultiplier == 1 and cv.wh_pl_SharpeningEffDecMult == 1.5
   and math.abs(cv.wh_pl_SharpeningEffIncMult - 0.4) < 1e-6, "originals are back")
 System.SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end
-check(run("crafting.easy_smithing", 9) == "ok;|crafting.easy_smithing|", "a protected variable is an error")
+check(run("crafting.easy_smithing", 9):find("|crafting.easy_smithing=", 1, true), "a protected variable is an error: " .. cv.kt_out)
 
 world() -- SPFIX-1: unlock abilities is a console COMMAND (wh_rpg_unlockAll 1), not a cvar; GetCVar returns
         -- nil for it, so the toggle must issue the command through System.ExecuteCommand and not error out.
@@ -99,7 +99,7 @@ check(run("progress.unlock_abilities", 1) == ok, "unlock abilities does not erro
 check(cmd == "wh_rpg_unlockAll 1", "the game's own console command is issued: " .. tostring(cmd))
 check(run("progress.unlock_abilities.off", 5) == ok, "switching off is a local no-op: " .. cv.kt_out)
 System.ExecuteCommand = nil  -- no console at all: an honest, reported error, not a silent pretend-success
-check(run("progress.unlock_abilities", 6) == "ok;|progress.unlock_abilities|", "no console is a reported error: " .. cv.kt_out)
+check(run("progress.unlock_abilities", 6):find("|progress.unlock_abilities=", 1, true), "no console is a reported error: " .. cv.kt_out)
 -- when wh_rpg_UnlockAll IS a readable, writable cvar, the toggle sets and verifies it
 cv.wh_rpg_UnlockAll = 0
 System.ExecuteCommand = function() error("should use the cvar path") end
@@ -197,6 +197,12 @@ near = { (function() local e = actor("ranny", 20) e.GetWorldPos = function() ret
 check(run("heal_target"):sub(1, 5) == "done;", "heal target: " .. cv.kt_out)
 check(near[1].h == 120, "the target is healed: " .. near[1].h)
 near = {} check(run("heal_target"):sub(1, 5) == "fail;", "no target is a failure: " .. cv.kt_out)
+-- STATE-1: a heal that does not raise the target's health (already full / no effect) is "sent", not a false "done"
+local full = actor("pelny", 100) full.GetWorldPos = function() return { x = 10, y = 0, z = 0.4 } end
+full.GetName = function() return "pelny" end full.soul.DealDamage = function() end
+near = { full }
+local rheal = run("heal_target")
+check(rheal:sub(1, 5) == "sent;", "a heal with no change in health is sent, not done: " .. rheal)
 
 world() -- SP-3 visuals: the HUD console variables are set to 0 and put back to what they were
 cv.wh_ui_ShowHud, cv.wh_ui_showCompass, cv.wh_ui_ShowStats, cv.wh_pl_showfirecursor = 1, 1, 1, 1
@@ -224,6 +230,10 @@ check(math.abs(applied - 75) < 1e-6, "fov 60 * 1.25 = 75: " .. tostring(applied)
 System.GetViewCameraFov = function() return 999 end -- the base is captured once, not re-read
 run("visuals.fov") check(math.abs(applied - 75) < 1e-6, "base not re-read: " .. tostring(applied))
 run("visuals.fov.off") check(math.abs(applied - 60) < 1e-6, "fov restored to the base: " .. tostring(applied))
+-- STATE-1: when the game does not answer GetViewCameraFov the toggle reports an error instead of doing nothing
+System.GetViewCameraFov = function() error("brak kamery") end
+local rfov = run("visuals.fov")
+check(rfov:find("visuals.fov=", 1, true) and rfov:find("pola widzenia", 1, true), "fov without a camera is a reported error: " .. rfov)
 
 -- SPFIX-1: set an attribute with a state penalty. GetStatLevel is the EFFECTIVE level, held below the base
 -- that AdvanceToStatLevel sets; GetStatLevelRelative reads the base. A penalty is not a failure; a base that
