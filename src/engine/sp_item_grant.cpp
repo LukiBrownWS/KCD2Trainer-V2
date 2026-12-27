@@ -100,12 +100,15 @@ void ScriptItemGrantService::set_unavailable(std::string reason) {
     unavailable_ = std::move(reason);
 }
 
+void ScriptItemGrantService::set_runtime_ready(std::function<bool()> ready) { runtime_ready_ = std::move(ready); }
+
 GrantServiceView ScriptItemGrantService::view() const {
+    const FeatureAvailability g = game_runtime_availability(runtime_ready_, scripts_allowed_);
     std::lock_guard<std::mutex> lock(mutex_);
     GrantServiceView v;
     v.local = true;
-    v.available = unavailable_.empty();
-    v.unavailable_reason = unavailable_;
+    v.available = unavailable_.empty() && g.available;
+    v.unavailable_reason = g.available ? unavailable_ : g.reason;
     v.max_amount = kSpGrantMaxAmount;
     v.busy = phase_ != Phase::Idle;
     v.current = current_;

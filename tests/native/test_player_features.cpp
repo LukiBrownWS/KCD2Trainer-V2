@@ -55,6 +55,7 @@ TEST(player_features_run_nothing_until_asked) {
     for (int i = 0; i < 20; ++i) r.tick();
     CHECK_EQ(r.game.runs, 0);
     PlayerFeatures not_ready(r.game, [] { return true; });
+    not_ready.set_runtime_ready([] { return false; });  // the engine's script channel is not ready yet
     not_ready.set_toggle(PlayerToggle::GodMode, true);
     CHECK(!not_ready.view().on[0]);
 }

@@ -38,7 +38,10 @@ public:
                             std::function<double()> clock, std::function<void(const std::string&)> log = nullptr,
                             ResultFn on_result = nullptr);
 
-    void set_unavailable(std::string reason);  // "" = ready
+    void set_unavailable(std::string reason);  // this feature's own failure ("" = no own failure)
+    // INDEP-1: whether the game's script channel is ready (engine attached, a tick running). Read at use;
+    // the trainer start does not wait for it. Set once before the feature is used.
+    void set_runtime_ready(std::function<bool()> ready);
     GameActionsView view() override;
     GameActionsView peek() const override;
     std::string submit(const GameAction& a) override;
@@ -59,6 +62,7 @@ private:
     IScriptChannel& channel_;
     PlayerFeatures& toggles_;
     std::function<bool()> scripts_allowed_;
+    std::function<bool()> runtime_ready_;
     std::function<double()> clock_;
     std::function<void(const std::string&)> log_;
     ResultFn on_result_;

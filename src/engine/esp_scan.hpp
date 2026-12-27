@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "engine/script_channel.hpp"
+#include "contracts/availability.hpp"
 #include "contracts/esp.hpp"
 
 namespace kt {
@@ -31,7 +32,10 @@ class EspScanner final : public IEspSource {
 public:
     EspScanner(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                std::function<void(const std::string&)> log = nullptr);
-    void set_unavailable(std::string reason);  // "" = ready
+    void set_unavailable(std::string reason);  // this feature's own failure ("" = no own failure)
+    // INDEP-1: whether the game's script channel is ready (engine attached, a tick running). Read at use;
+    // the trainer start does not wait for it. Set once before the scanner is used.
+    void set_runtime_ready(std::function<bool()> ready);
     std::string unavailable_reason() const override;
     void set_request(const EspRequest& r) override;  // any thread; nothing runs while it asks for nothing
     EspFrame frame() const override;                 // any thread
@@ -40,6 +44,7 @@ public:
 private:
     IScriptChannel& channel_;
     std::function<bool()> scripts_allowed_;
+    std::function<bool()> runtime_ready_;
     std::function<void(const std::string&)> log_;
 
     // main thread only
@@ -50,7 +55,7 @@ private:
     double paused_until_ = 0;
 
     mutable std::mutex mutex_;
-    std::string reason_ = "czekam na silnik gry";
+    std::string reason_;  // this scanner's own failure; the engine/guard gate is separate (INDEP-1)
     EspRequest request_;
     EspFrame frame_;
 };

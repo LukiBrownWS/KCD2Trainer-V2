@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "contracts/availability.hpp"
 #include "contracts/game_actions.hpp"
 #include "engine/script_channel.hpp"
 
@@ -46,7 +47,10 @@ public:
     PlayerFeatures(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                    std::function<void(const std::string&)> log = nullptr);
 
-    void set_unavailable(std::string reason);  // "" = ready
+    void set_unavailable(std::string reason);  // this feature's own failure ("" = no own failure)
+    // INDEP-1: whether the game's script channel is ready (engine attached, a tick running). Read at use
+    // to work out availability; a trainer start does not wait for it. Set once before the feature is used.
+    void set_runtime_ready(std::function<bool()> ready);
     // SP-2: where ranged.infinite_ammo gets the ammo item-class GUIDs (the item catalogue). Read on the
     // main thread the first time the toggle runs; empty = catalogue not ready yet, retried next pass.
     void set_ammo_classes(std::function<std::vector<std::string>()> source);
@@ -60,9 +64,14 @@ public:
 private:
     void switch_off(int i);  // under mutex_
     void flush_log();  // main thread: the UI thread only queues lines, it never writes a file
+    // The shared gate (script channel + the client's script guard), worked out from the callbacks. Combined
+    // with this feature's own failure state (state_.available/reason) by the public methods.
+    FeatureAvailability gate() const;
+    bool usable() const;  // gate is open and this feature has no own failure
 
     IScriptChannel& channel_;
     std::function<bool()> scripts_allowed_;
+    std::function<bool()> runtime_ready_;
     std::function<void(const std::string&)> log_;
 
     mutable std::mutex mutex_;

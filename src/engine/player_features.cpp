@@ -316,7 +316,9 @@ std::string build_ammo_table_chunk(const std::vector<std::string>& ammo_classes)
 PlayerFeatures::PlayerFeatures(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                                std::function<void(const std::string&)> log)
     : channel_(channel), scripts_allowed_(std::move(scripts_allowed)), log_(std::move(log)) {
-    state_.reason = "czekam na silnik gry";
+    // INDEP-1: no own failure by default. Whether the feature can actually be used is the gate's job
+    // (the game's script channel, the client's guard), read at use - not a reason pushed in here.
+    state_.available = true;
     for (int i = 0; i < kPlayerToggles; ++i) state_.value[i] = toggle_info(static_cast<PlayerToggle>(i)).preset;
 }
 
@@ -326,13 +328,24 @@ void PlayerFeatures::set_unavailable(std::string reason) {
     state_.reason = std::move(reason);
 }
 
+void PlayerFeatures::set_runtime_ready(std::function<bool()> ready) { runtime_ready_ = std::move(ready); }
+
+FeatureAvailability PlayerFeatures::gate() const { return game_runtime_availability(runtime_ready_, scripts_allowed_); }
+bool PlayerFeatures::usable() const { return state_.available && gate().available; }
+
 void PlayerFeatures::set_ammo_classes(std::function<std::vector<std::string>()> source) {
     ammo_source_ = std::move(source);
 }
 
 PlayerFeaturesView PlayerFeatures::view() const {
+    const FeatureAvailability g = gate();  // off the lock: the callbacks never touch mutex_
     std::lock_guard<std::mutex> lock(mutex_);
-    return state_;
+    PlayerFeaturesView v = state_;
+    if (!g.available) {  // the gate is closed: its reason wins over this feature's own state
+        v.available = false;
+        v.reason = g.reason;
+    }
+    return v;
 }
 
 void PlayerFeatures::flush_log() {
@@ -348,7 +361,7 @@ void PlayerFeatures::flush_log() {
 void PlayerFeatures::set_toggle(PlayerToggle t, bool on) {
     const int i = static_cast<int>(t);
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!state_.available || state_.on[i] == on) return;
+    if (!usable() || state_.on[i] == on) return;
     state_.on[i] = on;
     state_.toggle_note[i].clear();
     errors_[i] = 0;
@@ -389,7 +402,7 @@ void PlayerFeatures::all_off() {
 
 bool PlayerFeatures::at_rest() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!state_.available) return true;
+    if (!usable()) return true;
     for (int i = 0; i < kPlayerToggles; ++i)
         if (state_.on[i] || restore_[i]) return false;
     return !buff_remove_;
@@ -407,7 +420,9 @@ void PlayerFeatures::on_main_tick(double now) {
     PlayerPass pass;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!state_.available) return;
+        // Own failure or the engine not ready: nothing to do. The KCD:MP guard is handled below (it must
+        // still turn running toggles off), so it is deliberately not part of this early return.
+        if (!state_.available || (runtime_ready_ && !runtime_ready_())) return;
         for (int i = 0; i < kPlayerToggles; ++i)
             if (state_.on[i] && now >= next_[i]) {
                 pass.toggles[i] = true;

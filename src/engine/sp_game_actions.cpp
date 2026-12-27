@@ -459,7 +459,9 @@ ScriptGameActions::ScriptGameActions(IScriptChannel& channel, PlayerFeatures& to
                                                  std::function<void(const std::string&)> log, ResultFn on_result)
     : channel_(channel), toggles_(toggles), scripts_allowed_(std::move(scripts_allowed)), clock_(std::move(clock)),
       log_(std::move(log)), on_result_(std::move(on_result)) {
-    state_.reason = "czekam na silnik gry";
+    // INDEP-1: no own failure by default; the gate (script channel, the client's guard) decides whether
+    // actions can actually run, read at use through the callbacks below.
+    state_.available = true;
     state_.supported = ((1ull << kActionKinds) - 1ull) & ~(1ull << static_cast<int>(ActionKind::Fly));
     state_.toggles_supported = (1ull << kPlayerToggles) - 1ull;
 }
@@ -469,6 +471,8 @@ void ScriptGameActions::set_unavailable(std::string reason) {
     state_.available = reason.empty();
     state_.reason = std::move(reason);
 }
+
+void ScriptGameActions::set_runtime_ready(std::function<bool()> ready) { runtime_ready_ = std::move(ready); }
 
 GameActionsView ScriptGameActions::view() {
     {
@@ -480,11 +484,16 @@ GameActionsView ScriptGameActions::view() {
 
 GameActionsView ScriptGameActions::peek() const {
     const PlayerFeaturesView t = toggles_.view();
+    const FeatureAvailability g = game_runtime_availability(runtime_ready_, scripts_allowed_);
     std::lock_guard<std::mutex> lock(mutex_);
     GameActionsView v = state_;
     v.on = t.on;
     v.toggle_note = t.toggle_note;
     v.value = t.value;
+    if (!g.available) {  // the gate is closed: its reason wins over this feature's own state
+        v.available = false;
+        v.reason = g.reason;
+    }
     return v;
 }
 

@@ -43,8 +43,6 @@
 namespace kt {
 namespace {
 
-constexpr const char* kClientScriptsBlockedReason = "to sesja KCD:MP – postać i świat prowadzi serwer, a nie klient gry";
-
 HANDLE g_mutex = nullptr;
 // Stage 2B: declaration order matters here (all three live in this one translation unit, so this
 // is plain initialization order, not the cross-TU static-init-order fiasco) - g_engine must exist
@@ -62,6 +60,11 @@ MultiplayerPoller* g_mp_poller = nullptr;
 MultiplayerDataSource* g_mp_source = nullptr;
 MultiplayerItemGrantService* g_grant = nullptr;  // Stage 5: KCD:MP "Add to inventory" (heap, never deleted)
 std::atomic<bool> g_stop{false};
+// INDEP-1: the one shared input the game features read, at use, to decide their own availability - true
+// once the engine is attached and the per-frame tick hook is installed. Each feature holds a callback that
+// reads this; there is no bulk switch that pushes a reason onto all of them, so one feature's own failure
+// never disables another, and the renderer/menu/hotkeys never wait on it.
+std::atomic<bool> g_runtime_ready{false};
 TickGate g_sp_tick;  // closed when KCD:MP appears after a single-player start
 // Serialises the init thread's tick-hook install against UnloadTrainerHooksOnly(): unload sets
 // g_stop under this lock, install checks g_stop under it, so a hook can never be installed after
@@ -374,15 +377,6 @@ void start_mp_services(const SessionInfo& session) {
     g_renderer->set_multiplayer_source(g_mp_source);  // the menu switches to the KCD:MP view
 }
 
-void set_game_features_unavailable(const std::string& why) {
-    // The menu only greys these functions out ("niedostępne"); the full reason is on its Status page and here.
-    if (!why.empty()) log::info("session: player, world and ESP functions unavailable - " + why);
-    if (g_sp_grant) g_sp_grant->set_unavailable(why);
-    if (g_player_features) g_player_features->set_unavailable(why);
-    if (g_sp_actions) g_sp_actions->set_unavailable(why);
-    if (g_esp) g_esp->set_unavailable(why);
-}
-
 // KCD:MP's module appeared after the trainer had started as single player. Single Player functions
 // go off first (from here on no client script runs, DECISIONS.md D7), then the MP services start.
 // Init thread; under the hook lock so an unload cannot run between starting the workers.
@@ -398,8 +392,12 @@ void switch_to_multiplayer_if_detected(SessionWatch& watch) {
     }
     std::lock_guard<std::mutex> lock(g_hook_install_mutex);
     if (g_stop.load()) return;
+    // The game features now work out for themselves that this is a KCD:MP session (their scripts_allowed
+    // callback turns false) and report themselves unavailable with the guard's reason - no bulk switch.
+    // Turn off anything that was running first so its game-side changes are put back while scripts still run.
     if (g_player_features) g_player_features->all_off();
-    set_game_features_unavailable(kClientScriptsBlockedReason);
+    log::info("session: now a KCD:MP session - player, world and ESP functions report themselves unavailable "
+              "(the client's script guard; the Status page spells it out)");
     start_mp_services(*now);
 }
 
@@ -513,24 +511,28 @@ void InitializeTrainer(HMODULE module) {
     bool tick_hook_installed = false;
     {
         const auto scripts_allowed = [] { return detect_session().mode == GameMode::Standalone; };
+        // INDEP-1: the game features decide their own availability, at use, from these two inputs - the
+        // client's script guard (scripts_allowed) and whether the script channel is ready (g_runtime_ready,
+        // set true once the tick hook is in). No reason is pushed onto them here, in SP or in KCD:MP.
+        const auto runtime_ready = [] { return g_runtime_ready.load(); };
         const auto to_log = [](const std::string& line) { log::info(line); };
         if (!multiplayer) {
             g_sp_grant = new ScriptItemGrantService(g_engine, scripts_allowed, now_seconds, to_log);
+            g_sp_grant->set_runtime_ready(runtime_ready);
             g_sp_grant->set_result_sink(record_grant);
             if (g_item_browser) g_item_browser->set_grant_service(g_sp_grant);
         }
         g_player_features = new PlayerFeatures(g_engine, scripts_allowed, to_log);
+        g_player_features->set_runtime_ready(runtime_ready);
         g_sp_actions = new ScriptGameActions(g_engine, *g_player_features, scripts_allowed, now_seconds, to_log, record_action);
+        g_sp_actions->set_runtime_ready(runtime_ready);
         g_sp_actions->set_repairable_items(repairable_items);
         g_player_features->set_ammo_classes(ammo_classes);
         g_esp = new EspScanner(g_engine, scripts_allowed, to_log);
-        if (multiplayer) {
-            const std::string why = kClientScriptsBlockedReason;
-            log::info("session: player, world and ESP functions unavailable - " + why);  // the menu says only "niedostępne"
-            g_esp->set_unavailable(why);
-            g_player_features->set_unavailable(why);
-            g_sp_actions->set_unavailable(why);
-        }
+        g_esp->set_runtime_ready(runtime_ready);
+        if (multiplayer)  // the features already report this themselves (the guard); just note it once in the log
+            log::info("session: KCD:MP - player, world and ESP functions report themselves unavailable "
+                      "(the client's script guard; details on the Status page)");
         g_renderer->set_ui_services([](render::UiServices& ui) {
             ui.actions = g_sp_actions;
             ui.esp = g_esp;
@@ -588,11 +590,12 @@ void InitializeTrainer(HMODULE module) {
         }
     }
 
+    // INDEP-1: publish the one shared input (script channel ready) the features read for themselves. No
+    // per-feature push: each works out its own availability from this plus the client's script guard.
+    const bool switched = detect_session().mode == GameMode::Multiplayer;
+    g_runtime_ready.store(tick_hook_installed && !switched);
     if (g_sp_grant) {
-        const bool switched = detect_session().mode == GameMode::Multiplayer;
-        const bool ready = tick_hook_installed && !switched;
-        set_game_features_unavailable(ready ? "" : switched ? kClientScriptsBlockedReason
-                                                 : "nie udało się podłączyć do silnika gry – szczegóły w trainer.log");
+        const bool ready = g_runtime_ready.load();
         if (ready) render::apply_game_toggles(*g_options, *g_sp_actions);  // what the profile had on
         log::info(std::string("grant(sp): Add to inventory ") + (ready ? "ready" : "unavailable"));
     }

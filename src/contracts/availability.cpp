@@ -16,6 +16,14 @@ const char* client_scripts_blocked_reason() {
     return "klient KCD:MP blokuje skrypty klienta (ochrona gry) – trener ich nie używa";
 }
 
+FeatureAvailability game_runtime_availability(const std::function<bool()>& script_channel_ready,
+                                              const std::function<bool()>& scripts_allowed) {
+    RuntimeInputs in;
+    in.script_channel_ready = !script_channel_ready || script_channel_ready();
+    in.client_blocks_scripts = static_cast<bool>(scripts_allowed) && !scripts_allowed();
+    return feature_availability(FeatureProvider::GameRuntime, in);
+}
+
 FeatureAvailability feature_availability(FeatureProvider provider, const RuntimeInputs& in) {
     switch (provider) {
         case FeatureProvider::ClientLocal: return {true, {}};

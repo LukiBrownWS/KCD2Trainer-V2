@@ -111,6 +111,12 @@ Usunięte w iteracji 4 (2026-12-24):
   `test_menu_model.cpp` z atrapami: milczący `IScriptChannel` pod prawdziwym `ScriptGameActions`,
   brak companiona i sesji MP, brak dostawcy ESP, nieudany katalog; milczące `kt_out` nie daje „zrobione”.
   Smoke (`dll_smoke.sh`, host bez gry, bez Lua i companiona) dalej dochodzi do `Active`.
+- Dostępność funkcji gry (INDEP-1, D22): każda funkcja `GameRuntime` (`PlayerFeatures`, `ScriptGameActions`, `EspScanner`,
+  `ScriptItemGrantService`) sama liczy dostępność w momencie użycia przez `contracts/availability.game_runtime_availability`
+  z dwóch callbacków, które trzyma — `scripts_allowed` (ochrona klienta KCD:MP) i `runtime_ready` (kanał skryptowy gotowy).
+  Nie ma zbiorczego wyłącznika; `trainer_entry` publikuje jedno tanie wejście (`g_runtime_ready`, atomic), a nie wpisuje powodu
+  do każdej funkcji. Własna awaria funkcji (`set_unavailable`) dotyczy tylko jej. Start renderera/menu/skrótów nie czeka na
+  HTTP ani companiona.
 
 Pozostaje (kolejne iteracje):
 3. **`GameEngine`** łączy natywny attach (C) z kanałem Lua (D) — rozdzielić, żeby natywny dostawca ESP

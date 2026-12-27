@@ -1,4 +1,29 @@
 
+## 2026-12-27 — INDEP-1: koniec globalnych blokad, start niezależny od usług (gałąź `ralph/kcd2trainer-v2-054`, zadanie 62)
+
+Cel: awaria jednej funkcji nie wyłącza innych; start programu nie zależy od portu, serwera, companiona ani API.
+Decyzja i uzasadnienie: `docs/DECISIONS.md` D22.
+
+- **`src/contracts/availability.hpp/.cpp`:** nowy pomocnik `game_runtime_availability(script_channel_ready, scripts_allowed)`
+  — jedno miejsce liczące dostępność funkcji `GameRuntime` z dwóch callbacków (ponad `feature_availability`). Dodany `<functional>`.
+- **`src/engine/player_features.*`, `sp_game_actions.*`, `esp_scan.*`, `sp_item_grant.*`:** każda funkcja dostała
+  `set_runtime_ready(std::function<bool()>)` + pole `runtime_ready_` i sama liczy dostępność przy użyciu (bramka wspólna +
+  własna awaria). Domyślny stan po konstrukcji: „bez własnej awarii” (zamiast „czekam na silnik gry"); niegotowość zgłasza teraz
+  bramka. `view()`/`peek()`/`unavailable_reason()`/`GrantServiceView` łączą bramkę z własnym powodem (bramka wygrywa, gdy zamknięta).
+  `PlayerFeatures`: `set_toggle`/`at_rest` używają `usable()`; `on_main_tick` wychodzi na własnej awarii lub niegotowym silniku, a
+  ochronę KCD:MP nadal obsługuje blok `scripts_allowed_` niżej (żeby wyłączyć działające przełączniki).
+- **`src/dll/trainer_entry.cpp`:** usunięta funkcja `set_game_features_unavailable` (jeden wyłącznik wszystkiego) i stała
+  `kClientScriptsBlockedReason`. Nowy `std::atomic<bool> g_runtime_ready`, ustawiany raz na `tick_hook_installed && !switched`;
+  każda funkcja czyta go przez `set_runtime_ready`. W MP i przy przełączeniu SP→MP nie wpychamy już powodu — funkcje same go
+  zgłaszają (ochrona klienta); `all_off` przy przełączeniu zostaje. Renderer/menu/skróty bez zmian inicjalizują się przed
+  `start_mp_services` i nie czekają na HTTP/companion. `mp_poller.cpp` bez zmian (opt-in z CLIENT-1 już spełnia wymóg).
+- **Testy:** nowy `tests/native/test_feature_independence.cpp` (5 testów akceptacyjnych INDEP-1). `test_menu_model.cpp` i
+  `test_player_features.cpp` wyrażają „silnik nie podłączony" przez `set_runtime_ready(false)`. Wynik: **558 testów (551 PASS,
+  0 FAIL, 7 SKIP live)**, Lua 0 błędów, kontrakt SDK 27 sygnatur, `check_layers`/`check_targets`/`check_distribution: OK`,
+  build `build-054` (DLL/EXE/ItemGiver/testy przelinkowane). Smoke DLL pominięty (`--no-smoke`: działały `KingdomCome.exe` i
+  `KcdMp_launcher.exe`, nic nie wstrzykiwano). Codex niedostępny (limit do 2027-01-14) — tylko własny przegląd diffu.
+  **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
+
 ## 2026-12-27 — SP-3: Visuals — natywna implementacja funkcji wizualnych (gałąź `ralph/kcd2trainer-v2-054`)
 
 Port z `../KCD2Trainer-SP/lua/runtime/15_visuals.lua` przez istniejący kanał skryptowy gry (wzorzec `PlayerToggle`/

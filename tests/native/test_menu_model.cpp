@@ -50,7 +50,8 @@ TEST(menu_without_lua_or_companion_explains_the_player_pages) {
     SilentChannel lua;
     PlayerFeatures toggles(lua, [] { return true; });
     ScriptGameActions actions(lua, toggles, [] { return true; }, [] { return 0.0; });
-    GameActionsView view = actions.view();  // the engine never attached: Lua is not there at all
+    actions.set_runtime_ready([] { return false; });  // the engine never attached: the channel is not ready
+    GameActionsView view = actions.view();
     MenuInputs in;
     in.actions = &view;
     in.items = true;
@@ -63,6 +64,8 @@ TEST(menu_without_lua_or_companion_explains_the_player_pages) {
     }
     CHECK(page_availability("items", in).available);  // the catalogue comes from the game files, not Lua
 
+    // The engine is ready now, but the service reports its own failure: that reason surfaces, not the gate's.
+    actions.set_runtime_ready([] { return true; });
     actions.set_unavailable("skrypty klienta nie odpowiadają");
     view = actions.view();
     CHECK_EQ(page_availability("world", in).reason, std::string("skrypty klienta nie odpowiadają"));

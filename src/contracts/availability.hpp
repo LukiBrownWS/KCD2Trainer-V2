@@ -2,6 +2,7 @@
 // names what it depends on (its provider); whether that provider works is worked out at run time from the
 // current inputs. Pure: no I/O, no dependency on the feature registry (contracts sit below features).
 #pragma once
+#include <functional>
 #include <string>
 
 namespace kt {
@@ -35,5 +36,14 @@ FeatureAvailability feature_availability(FeatureProvider provider, const Runtime
 // The reason a GameRuntime feature gives while the KCD:MP client's guard blocks client scripts. One text,
 // used wherever that input is reported (menu, Status page, log).
 const char* client_scripts_blocked_reason();
+
+// INDEP-1: a GameRuntime feature works out its own availability, at use, from the two things it can
+// observe through callbacks it holds - whether the game's script channel is ready (engine attached and
+// a tick running) and whether client scripts are allowed (the KCD:MP client's guard). Either callback
+// may be empty: an empty one counts as "yes". This replaces the old bulk switch that pushed one reason
+// onto every feature at once; each feature now calls this itself, so one feature's own failure never
+// touches another, and nothing a server or companion does changes a game feature's answer.
+FeatureAvailability game_runtime_availability(const std::function<bool()>& script_channel_ready,
+                                              const std::function<bool()>& scripts_allowed);
 
 }  // namespace kt

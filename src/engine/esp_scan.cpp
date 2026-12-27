@@ -192,9 +192,11 @@ void EspScanner::set_unavailable(std::string reason) {
     std::lock_guard<std::mutex> lock(mutex_);
     reason_ = std::move(reason);
 }
+void EspScanner::set_runtime_ready(std::function<bool()> ready) { runtime_ready_ = std::move(ready); }
 std::string EspScanner::unavailable_reason() const {
+    const FeatureAvailability g = game_runtime_availability(runtime_ready_, scripts_allowed_);
     std::lock_guard<std::mutex> lock(mutex_);
-    return reason_;
+    return g.available ? reason_ : g.reason;  // the gate's reason wins over this scanner's own
 }
 void EspScanner::set_request(const EspRequest& r) {
     std::lock_guard<std::mutex> lock(mutex_);

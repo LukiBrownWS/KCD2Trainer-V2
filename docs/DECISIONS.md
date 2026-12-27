@@ -493,3 +493,36 @@ albo serwer, którego operator się na to zgodził).
   jest „niedostępna” z tego powodu (jedno wejście), nie przez obejście. Statusy i liczby rejestru bez zmian. Wygląd stron nie był
   oglądany w grze (status najwyżej „wymaga testu w grze”). Launcher KCD:MP działał w czasie builda — smoke DLL pominięty
   (`--no-smoke`), nic nie wstrzykiwano.
+
+## D22 — Koniec zbiorczego wyłącznika; każda funkcja gry ustala dostępność sama, przy użyciu (2026-12-27, INDEP-1, zadanie 62 kolejki)
+
+- **Problem.** `set_game_features_unavailable(why)` w `trainer_entry.cpp` był jednym wyłącznikiem: wpisywał ten sam powód i ten sam
+  stan dostępności naraz do czterech funkcji gry (`PlayerFeatures`, `ScriptGameActions`, `EspScanner`, `ScriptItemGrantService`).
+  Awaria wspólnej infrastruktury i powód były wspólne; nie było mechanizmu „każda funkcja decyduje sama, przy użyciu”.
+- **Decyzja.** `set_game_features_unavailable` **usunięte**. Każda funkcja gry (warstwa `GameRuntime`) sama liczy swoją dostępność w
+  momencie użycia z dwóch rzeczy, które obserwuje przez trzymane callbacki: `scripts_allowed` (ochrona skryptów klienta KCD:MP) i
+  nowy `runtime_ready` (kanał skryptowy gotowy = silnik podłączony i hak ticka zainstalowany). Liczy to wspólny, czysty pomocnik
+  `game_runtime_availability(script_channel_ready, scripts_allowed)` w `contracts/availability.*` (ponad `feature_availability`).
+- **Jeden współdzielony sygnał, czytany przy użyciu, nie wpychany.** `trainer_entry.cpp` trzyma `std::atomic<bool> g_runtime_ready`
+  (domyślnie `false`), ustawiany **raz** na `tick_hook_installed && !switched` po próbie instalacji haka. Każda funkcja dostaje
+  `set_runtime_ready([]{ return g_runtime_ready.load(); })` zaraz po konstrukcji. To nie push powodu do każdej funkcji, lecz jedno
+  tanie wejście, które każda z nich czyta sama w `view()`/`peek()`/`unavailable_reason()`.
+- **Awaria jednej funkcji wyłącza tylko ją.** Pole „własnej awarii” (`set_unavailable` → `state_.available`/`reason`,
+  `unavailable_`, `reason_`) zostaje osobno i dotyczy wyłącznie tej jednej funkcji (np. ESP, któremu skan ciągle się nie udaje; hak
+  grantu, który się nie zainstalował). Zgłaszana dostępność = bramka wspólna (jeśli zamknięta, jej powód wygrywa) **i** brak własnej
+  awarii. Domyślny stan po konstrukcji to „bez własnej awarii”; dawne „czekam na silnik gry” zastąpiła bramka (`runtime_ready`).
+- **KCD:MP i przełączenie SP→MP.** W sesji KCD:MP `scripts_allowed` jest `false`, więc bramka każdej funkcji sama zwraca powód
+  ochrony klienta (`client_scripts_blocked_reason`), bez wpisywania czegokolwiek z `trainer_entry`. Przy przełączeniu SP→MP
+  `switch_to_multiplayer_if_detected` nadal wyłącza działające przełączniki (`all_off`, żeby gra wróciła do swoich wartości, póki
+  skrypty jeszcze działają), ale **nie** wpycha już powodu — funkcje same go zgłaszają. Usunięto stałą `kClientScriptsBlockedReason`.
+- **Start nie zależy od usług.** Renderer, menu i skróty inicjalizują się przed `start_mp_services` i nie czekają na HTTP ani na
+  odpowiedź companiona (workery to osobne wątki). Funkcja wymagająca companiona (`ServerService`) pyta o niego dopiero przy użyciu
+  (`mp_poller` bez zmian: `resolve_companion` opt-in z CLIENT-1, milczący companion tylko zwalnia odpytywanie, nigdy nie rusza
+  funkcji gry). Celownik/overlay/skróty (`ClientLocal`) i katalog przedmiotów (`LocalData`) działają przy martwym kanale skryptów.
+- **Testy.** Nowy `tests/native/test_feature_independence.cpp` (5 testów): funkcja czeka na własny kanał i sama staje się dostępna;
+  sama zgłasza ochronę KCD:MP; awaria jednej nie rusza innej; funkcje gry zależą tylko od gry, nie od serwera/companiona;
+  interfejs i katalog nie potrzebują kanału skryptów. Zaktualizowane `test_menu_model.cpp` i `test_player_features.cpp` wyrażają
+  „silnik nie podłączony” przez `set_runtime_ready(false)` zamiast domyślnej niedostępności. 558 testów (551 PASS, 0 FAIL, 7 SKIP
+  live), Lua 0 błędów, kontrakt SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, build `build-054`.
+- **Przegląd Codex niedostępny** (limit do 2027-01-14, potwierdzone ponownie) — tylko własny przegląd diffu. Gra i launcher działały
+  w czasie builda: smoke DLL pominięty (`--no-smoke`), nic nie wstrzykiwano. **W grze z klientem 0.54.0: nie sprawdzone.**

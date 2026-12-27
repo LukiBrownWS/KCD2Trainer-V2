@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "contracts/availability.hpp"
 #include "contracts/item_grant.hpp"
 #include "engine/script_channel.hpp"
 
@@ -32,8 +33,12 @@ public:
     ScriptItemGrantService(IScriptChannel& channel, std::function<bool()> scripts_allowed,
                                  std::function<double()> clock, std::function<void(const std::string&)> log = nullptr);
 
-    // "" = ready; otherwise why grants are unavailable (engine not attached yet, hook failed, ...).
+    // This service's own failure ("" = none; e.g. the tick hook failed to install). The engine/guard gate
+    // is separate (set_runtime_ready).
     void set_unavailable(std::string reason);
+    // INDEP-1: whether the game's script channel is ready (engine attached, a tick running). Read at use;
+    // the trainer start does not wait for it. Set once before the service is used.
+    void set_runtime_ready(std::function<bool()> ready);
 
     GrantServiceView view() const override;
     std::string submit(ItemGrantRequest r) override;
@@ -54,13 +59,14 @@ private:
 
     IScriptChannel& channel_;
     std::function<bool()> scripts_allowed_;
+    std::function<bool()> runtime_ready_;
     std::function<double()> clock_;
     std::function<void(const std::string&)> log_;
     GrantResultFn on_result_;
 
     bool in_call_ = false;  // main thread only
     mutable std::mutex mutex_;
-    std::string unavailable_ = "czekam na silnik gry";
+    std::string unavailable_;  // this service's own failure; the engine/guard gate is separate (INDEP-1)
     Phase phase_ = Phase::Idle;
     std::deque<ItemGrantRequest> queue_;
     ItemGrantRequest pending_;

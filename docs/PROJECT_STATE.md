@@ -109,6 +109,18 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   57→63. 553 testy natywne (546 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_layers`/`check_targets`/
   `check_distribution: OK`. Build `build-ralph`; smoke DLL pominięty (`--no-smoke`, działały gra i launcher). Codex
   niedostępny. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
+  **Zadanie 62 kolejki (2026-12-27, INDEP-1, D22): koniec zbiorczego wyłącznika; każda funkcja gry ustala dostępność sama,
+  przy użyciu.** Usunięta `set_game_features_unavailable` (jeden wyłącznik czterech funkcji) i stała `kClientScriptsBlockedReason`
+  w `trainer_entry.cpp`. Każda funkcja `GameRuntime` (`PlayerFeatures`, `ScriptGameActions`, `EspScanner`,
+  `ScriptItemGrantService`) dostała `set_runtime_ready(callback)` i liczy dostępność w momencie użycia z bramki wspólnej
+  (`contracts/availability.game_runtime_availability`: kanał skryptowy gotowy + ochrona klienta KCD:MP) oraz własnej awarii
+  (`set_unavailable`). Awaria jednej funkcji wyłącza tylko ją; w MP funkcje same zgłaszają powód ochrony (bez pushu). Jeden
+  współdzielony sygnał `g_runtime_ready` (atomic), ustawiany raz po instalacji haka ticka i czytany przy użyciu. Renderer/menu/
+  skróty bez zmian nie czekają na HTTP ani companiona; celownik (`ClientLocal`) i katalog przedmiotów (`LocalData`) działają przy
+  martwym kanale skryptów; `mp_poller` bez zmian (opt-in z CLIENT-1). Nowy `tests/native/test_feature_independence.cpp` (5
+  testów). 558 testów (551 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_layers`/`check_targets build-054`/
+  `check_distribution: OK`. Build `build-054`; smoke DLL pominięty (`--no-smoke`, działały gra i launcher). Codex niedostępny.
+  **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).
