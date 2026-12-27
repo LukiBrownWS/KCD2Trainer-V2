@@ -1,4 +1,37 @@
 
+## 2026-12-27 — SP-3: Visuals — natywna implementacja funkcji wizualnych (gałąź `ralph/kcd2trainer-v2-054`)
+
+Port z `../KCD2Trainer-SP/lua/runtime/15_visuals.lua` przez istniejący kanał skryptowy gry (wzorzec `PlayerToggle`/
+`engine/player_features`), bez mostka Lua V1. Sześć funkcji → status `Tested` („wymaga testu w grze"). V1 tylko do odczytu.
+
+- **`src/contracts/game_actions.hpp/.cpp`:** sześć nowych `PlayerToggle` (`HideHud`, `HideCompass`, `HideStats`,
+  `HideCursorDot`, `AlwaysClean`, `Fov`) + wpisy w `kToggles` (etykiety PL, `Fov` jako przełącznik z wartością 0.4–2.0,
+  domyślnie 1.25, format `%.2fx`).
+- **`src/engine/player_features.cpp`:** `kPeriods` rozszerzone (22→28; cvary HUD i always-clean co 2 s, FOV 0.5 s);
+  `on_body`: `hide_*` ustawiają cvary gry (`wh_ui_ShowHud`, `wh_ui_showCompass`, `wh_ui_ShowStats`,
+  `wh_pl_showfirecursor`) na 0 przez istniejący helper `cvar`, `always_clean` woła `actor:WashDirtAndBlood(1)`,
+  `fov` zdejmuje bazę raz (`System.GetViewCameraFov`) i stosuje `SetViewCameraFov(base*mnożnik)` co pass;
+  `restore_body`: `hide_*` przez `cvar_back` (oryginał), `fov` przywraca bazę. Wartości i zapamiętanie oryginału
+  korzystają z istniejącego stanu `KT2F`.
+- **`src/features/registry.cpp`:** wpisy `visuals.*` były w `kPorted` jako `NotImplemented` — teraz, gdy są
+  `PlayerToggle`, pętla rejestru nadaje im `Tested` z powodem „native implementation". Doprecyzowany powód
+  `mp.camera_fov` (Unavailable) z cytatem dokumentacji 0.54.0 (`SetCamera`/`SetPlayerCamera`, brak API FOV własnej kamery).
+- **Menu:** nowa strona „Ekran" pod WIZUALNE (`menu_model.cpp`) + rysowanie (`main_window.cpp`): karty „Pole widzenia",
+  „Interfejs", „Postać". Przełączniki/wartość z menu, klawiszy, szybkiego paska, zapisu konfiguracji i ulubionych
+  działają generycznie (`hotkeys.cpp` `find_toggle`/`apply_game_toggles`), bez dodatkowego kodu.
+- **mp.camera_fov:** sprawdzono `C:/Users/lukib/Downloads/kcdmp-054-docs` — jedyny parametr FOV jest na `SetCamera`/
+  `SetPlayerCamera` (sztywna kamera), brak zmiany FOV własnej kamery gracza. Zostaje `Unavailable` z powodem
+  (rejestr + `KNOWN_ISSUES.md` SP-3 + `FEATURE_MATRIX.md`). Granicy (guard KCD:MP) nie obchodzimy.
+- **Testy:** `tests/native/test_player_features.cpp` — budowa chunków (FOV mnoży bazę, cvary HUD set/back, always-clean
+  myje), zakres wartości FOV, przywracanie przez `Rig`. `tests/native/test_feature_registry.cpp` — nowy test SP-3,
+  `Tested` 57→63. `tests/lua/test_sp_features.lua` — cvary HUD 0 i przywrócone, always-clean myje raz, FOV 60*1.25=75,
+  baza zdejmowana raz, przywracana. `FEATURE_MATRIX.md`: 6 wierszy `Tested`, zliczenie `do zbadania` 55→49,
+  `wymaga testu w grze` 54→60.
+- **Build/testy (`build-ralph`, `--no-smoke`):** 553 testy natywne (546 PASS, 0 FAIL, 7 SKIP live), testy Lua 0 błędów,
+  `check_layers`/`check_targets`/`check_distribution: OK`. Smoke DLL pominięty — `KingdomCome.exe` i `KcdMp_launcher.exe`
+  działały, nic nie wstrzykiwano. Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny.
+- **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).** Procedura: `MP_REAL_TEST_REPORT.md`.
+
 ## 2026-12-27 — UNIFY-1: jeden program, bez profili Single Player / Multiplayer (gałąź `ralph/kcd2trainer-v2-054`)
 
 Decyzja właściciela „jeden program" (`DECISIONS.md` D21, zastępuje D7 w części dotyczącej trybów). Usunięty podział na profile

@@ -13,6 +13,31 @@ Procedura: `MP_REAL_TEST_REPORT.md`. Nie oznaczać jako działające bez tego te
 czasie builda — smoke DLL pominięty (`--no-smoke`), zgodnie z zasadami nic nie wstrzykiwano. Codex (niezależny przegląd)
 niedostępny do 2027-01-14 — przegląd tylko własny.
 
+## SP-3 (2026-12-27): wizualne — zaimplementowane natywnie; `mp.camera_fov` niedostępne z udokumentowanego powodu
+
+Sześć funkcji wizualnych z `../KCD2Trainer-SP/lua/runtime/15_visuals.lua` zaimplementowano natywnie przez kanał
+skryptowy gry (wzorzec `PlayerToggle`/`player_features`), status `Tested` („wymaga testu w grze"):
+- `visuals.hide_hud`/`hide_compass`/`hide_stats`/`hide_cursor_dot` — konsolowe zmienne gry `wh_ui_ShowHud`,
+  `wh_ui_showCompass`, `wh_ui_ShowStats`, `wh_pl_showfirecursor` ustawiane na 0; oryginał zapamiętany i przywracany
+  (`cvar`/`cvar_back` z `KT2F.cv`). Nazwy zmiennych pochodzą z działającego runtime V1 (w V1 niepotwierdzone w grze).
+  Jeśli KCD2 0.54.0 je zmienił, `cvar()` zgłosi błąd i po 20 nieudanych próbach przełącznik się wyłączy z powodem —
+  bez cichej atrapy. **Do sprawdzenia w grze.**
+- `visuals.always_clean` — `actor:WashDirtAndBlood(1)` co ~2 s.
+- `visuals.fov` — mnożnik pola widzenia; `System.GetViewCameraFov` zdejmuje bazę raz, `SetViewCameraFov(base*mnożnik)`
+  co klatkę (gra zeruje FOV), przywrócenie bazy przy wyłączeniu. `GetViewCameraFov`/`SetViewCameraFov` pochodzą z
+  runtime V1 (niepotwierdzone w grze) — jeśli ich brak, FOV pozostaje bez zmian (pcall wokół odczytu), a przywrócenie
+  po wielu błędach zgłosi „NIE udało się przywrócić". **Do sprawdzenia w grze.**
+
+Wszystkie sześć są wyłączone w sesji KCD:MP (D7: klient KCD:MP blokuje kanał skryptowy klienta) — to wejście do
+ustalenia dostępności, nie osobny tryb.
+
+`mp.camera_fov`: **Unavailable z udokumentowanego powodu.** Dokumentacja KCD:MP 0.54.0
+(`C:/Users/lukib/Downloads/kcdmp-054-docs`) nie udostępnia zmiany pola widzenia własnej, swobodnej kamery gracza.
+Parametr `fov` istnieje wyłącznie w `SetCamera` (`KcdMp-client.d.lua`) i `SetPlayerCamera` (`c-plugins.txt`), które
+przejmują widok sztywną kamerą ustawioną w punkcie patrzącym na inny punkt (`fov = nil` = własne FOV gracza); nie ma
+wywołania ustawiającego FOV własnej kamery gracza, a skrypty klienta ogranicza guard KCD:MP (sprawdzone 2026-12-27).
+Nie obchodzimy guardu — zgodnie z granicą zakresu to funkcja „niedostępna z udokumentowanego powodu".
+
 ## SP-2 (2026-12-26): `ranged.aim_assist` — brak odpowiednika w V1 i brak udokumentowanego API gry
 
 Status w rejestrze: **NotImplemented** z konkretnym powodem (nie `kPortedReason`). W macierzy: „nie realizowana (brak API gry, KNOWN_ISSUES.md SP-2)”.

@@ -18,6 +18,7 @@ enum class PlayerToggle {
     EasySmithing, SafeSharpening, SharpeningSpeed,                    // crafting
     CombatStamina, ExhaustEnemies,                                    // sword combat (SP-1)
     SteadyAim, InfiniteAmmo,                                           // ranged combat (SP-2)
+    HideHud, HideCompass, HideStats, HideCursorDot, AlwaysClean, Fov,  // visuals (SP-3)
     Count
 };
 constexpr int kPlayerToggles = static_cast<int>(PlayerToggle::Count);

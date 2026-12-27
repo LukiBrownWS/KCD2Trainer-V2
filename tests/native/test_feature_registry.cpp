@@ -25,7 +25,9 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     // + SP-1: sword.combat_stamina, sword.exhaust_enemies (toggles), sword.max_weapon_skills (action)
     // + SP-2: ranged.steady_aim, ranged.infinite_ammo (toggles), ranged.max_marksmanship,
     //   damage.kill_target, damage.heal_target (actions)
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(57));
+    // + SP-3: visuals.fov, visuals.hide_hud, visuals.hide_compass, visuals.hide_stats,
+    //   visuals.hide_cursor_dot, visuals.always_clean (toggles)
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(63));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
@@ -112,6 +114,23 @@ TEST(sp2_ranged_and_target_features_are_tested_or_notimplemented_with_a_concrete
     CHECK(aim->status == FeatureStatus::NotImplemented);
     CHECK(aim->reason.find("no counterpart in V1") != std::string::npos);
     CHECK(aim->reason.find("KNOWN_ISSUES.md SP-2") != std::string::npos);
+}
+
+TEST(sp3_visuals_features_are_tested_through_the_game_script_channel) {
+    FeatureRegistry reg = build_default_registry();
+    for (const char* id : {"visuals.fov", "visuals.hide_hud", "visuals.hide_compass", "visuals.hide_stats",
+                           "visuals.hide_cursor_dot", "visuals.always_clean"}) {
+        const FeatureDescriptor* f = reg.find(id);
+        CHECK(f != nullptr);
+        CHECK(f->status == FeatureStatus::Tested);
+        CHECK(f->provider == FeatureProvider::GameRuntime);
+        CHECK(f->category == Category::Visuals);
+    }
+    // KCD:MP has no documented way to change the player's own field of view: kept Unavailable.
+    const FeatureDescriptor* cam = reg.find("mp.camera_fov");
+    CHECK(cam != nullptr);
+    CHECK(cam->status == FeatureStatus::Unavailable);
+    CHECK(cam->reason.find("field of view") != std::string::npos);
 }
 
 TEST(stage_5_item_grant_is_a_tested_server_provided_entry) {

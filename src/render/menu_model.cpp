@@ -30,6 +30,8 @@ const std::vector<Page>& pages() {
         return std::vector<Page>{
             {"favourites", "", "Ulubione", "Prawy przycisk myszy na funkcji dodaje ją tutaj", {}, true},
             {"esp", "WIZUALNE", "ESP", "Postacie, zwierzęta, łupy i celownik na ekranie", options({"esp.", "cross.", "loot."}), true},
+            {"visuals", "WIZUALNE", "Ekran", "Pole widzenia, interfejs gry i czysta postać",
+             toggles({T::Fov, T::HideHud, T::HideCompass, T::HideStats, T::HideCursorDot, T::AlwaysClean}), true},
             {"sword", "WALKA", "Walka mieczem", "Wytrzymałość w walce i umiejętności bojowe",
              with(toggles({T::CombatStamina, T::ExhaustEnemies}), {A::MaxWeaponSkills}), true},
             {"ranged", "WALKA", "Broń dystansowa", "Celność, amunicja i strzelectwo",

@@ -65,12 +65,12 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `damage.kill_target` | Damage | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (cel w celowniku: kamera + `GetEntitiesInSphere` + `soul:DealDamage`, port z V1) | wymaga testu w grze |
 | `damage.heal_target` | Damage | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (cel w celowniku: `soul:DealDamage(-100,-100)`, port z V1) | wymaga testu w grze |
 | `overlay.esp` | Visuals | Gra | Tested | nie potwierdzone | niedostępna z powodem (D7: w KCD:MP nie ma ESP); wiersze ESP wyszarzone z napisem „niedostępne”, powód na stronie Status (UI-1) | Lua gry, główny wątek (dostawca opcjonalny; natywny — do zbadania); licznik obiektów na ekranie, przy braku — samo „ESP niedostępne” | wymaga testu w grze |
-| `visuals.fov` | Visuals | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `visuals.hide_hud` | Visuals | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `visuals.hide_compass` | Visuals | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `visuals.hide_stats` | Visuals | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `visuals.hide_cursor_dot` | Visuals | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `visuals.always_clean` | Visuals | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `visuals.fov` | Visuals | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`System.GetViewCameraFov`/`SetViewCameraFov`, mnożnik stosowany co klatkę, baza zdjęta raz; port z V1 15_visuals.lua) | wymaga testu w grze |
+| `visuals.hide_hud` | Visuals | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (cvar `wh_ui_ShowHud`=0, oryginał przywracany; port z V1 15_visuals.lua) | wymaga testu w grze |
+| `visuals.hide_compass` | Visuals | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (cvar `wh_ui_showCompass`=0, oryginał przywracany; port z V1) | wymaga testu w grze |
+| `visuals.hide_stats` | Visuals | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (cvar `wh_ui_ShowStats`=0, oryginał przywracany; port z V1) | wymaga testu w grze |
+| `visuals.hide_cursor_dot` | Visuals | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (cvar `wh_pl_showfirecursor`=0, oryginał przywracany; port z V1) | wymaga testu w grze |
+| `visuals.always_clean` | Visuals | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`actor:WashDirtAndBlood(1)` co ~2 s; port z V1 15_visuals.lua) | wymaga testu w grze |
 | `visuals.quest_esp` | Visuals | Gra | NotImplemented | brak implementacji | brak implementacji | do ustalenia | do zbadania |
 | `player.god_mode` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.inf_stamina` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
@@ -168,8 +168,8 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 
 ## Zliczenie
 
-- do zbadania: 55
-- wymaga testu w grze: 54
+- do zbadania: 49
+- wymaga testu w grze: 60
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
 - nie realizowana: 5

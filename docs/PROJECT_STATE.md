@@ -98,6 +98,17 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   (542 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_layers`/`check_targets build-ralph`/`check_distribution: OK`. Build
   `build-ralph` (DLL/EXE/ItemGiver/testy przelinkowane); smoke DLL pominięty `--no-smoke` (działały `KingdomCome.exe` i
   `KcdMp_launcher.exe`). Codex niedostępny. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
+  **Zadanie kolejki (2026-12-27, SP-3: Visuals): natywna implementacja funkcji wizualnych.** Port z V1 `15_visuals.lua`
+  przez kanał skryptowy gry (wzorzec `PlayerToggle`/`player_features`): `visuals.fov` (przełącznik z wartością, mnożnik FOV
+  przez `System.GetViewCameraFov`/`SetViewCameraFov`, baza raz), `visuals.hide_hud`/`hide_compass`/`hide_stats`/
+  `hide_cursor_dot` (cvary gry `wh_ui_ShowHud`/`wh_ui_showCompass`/`wh_ui_ShowStats`/`wh_pl_showfirecursor` = 0, oryginał
+  przywracany), `visuals.always_clean` (`actor:WashDirtAndBlood(1)` co ~2 s) — wszystkie `Tested` („wymaga testu w grze"),
+  wyłączone w KCD:MP (D7). Nowa strona menu „Ekran" (WIZUALNE); przełączniki/wartość z menu, klawiszy, paska, zapisu,
+  ulubionych. `mp.camera_fov` zostaje `Unavailable` z udokumentowanym powodem (dokumentacja 0.54.0 nie daje API FOV
+  własnej kamery gracza — tylko `SetCamera`/`SetPlayerCamera` ze sztywną kamerą; `KNOWN_ISSUES.md` SP-3). Rejestr: Tested
+  57→63. 553 testy natywne (546 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_layers`/`check_targets`/
+  `check_distribution: OK`. Build `build-ralph`; smoke DLL pominięty (`--no-smoke`, działały gra i launcher). Codex
+  niedostępny. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).
@@ -211,7 +222,7 @@ Build po poprawkach: czysty `rm -rf build`, 46/46, **162/162 testów**, `check_d
 
 ## Co NIE jest jeszcze zrobione
 
-- Rejestr ma **117 pozycji: 49 `Tested`, 0 `RealGameVerified`**, reszta `NotImplemented`/`Unavailable`. Aktualna lista:
+- Rejestr ma **117 pozycji: 63 `Tested`, 0 `RealGameVerified`**, reszta `NotImplemented`/`Unavailable`. Aktualna lista:
   `FEATURE_MATRIX.md` (zgodność z rejestrem pilnuje `test_feature_matrix.cpp`).
 - Alt+Tab, wymuszona utrata urządzenia w trakcie otwartego menu — patrz lista wyżej, nie testowane
   jeszcze w realnej grze (nie blokuje niczego — brak dowodu problemu).

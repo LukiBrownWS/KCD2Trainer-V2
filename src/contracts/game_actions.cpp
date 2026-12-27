@@ -29,6 +29,12 @@ constexpr ToggleInfo kToggles[] = {
     {"sword.exhaust_enemies", "Wyczerpuj przeciwników", "W walce przeciwnicy w pobliżu tracą wytrzymałość, co łamie ich gardę i ataki"},
     {"ranged.steady_aim", "Pewna ręka", "Efekt gry stabilizujący celowanie z łuku i kuszy"},
     {"ranged.infinite_ammo", "Nieskończona amunicja", "Strzały i bełty wracają do liczby z chwili włączenia"},
+    {"visuals.hide_hud", "Ukryj interfejs", "Chowa cały interfejs gry (wh_ui_ShowHud)"},
+    {"visuals.hide_compass", "Ukryj kompas", "Chowa kompas (wh_ui_showCompass)"},
+    {"visuals.hide_stats", "Ukryj paski stanu", "Chowa paski zdrowia i wytrzymałości (wh_ui_ShowStats)"},
+    {"visuals.hide_cursor_dot", "Ukryj kropkę celownika", "Chowa kropkę celowania do strzału (wh_pl_showfirecursor)"},
+    {"visuals.always_clean", "Zawsze czysty", "Co chwilę zmywa z postaci brud i krew"},
+    {"visuals.fov", "Pole widzenia", "Mnożnik pola widzenia gry; stosowany co chwilę, bo gra je zeruje", 0.4, 2.0, 1.25, "%.2fx"},
 };
 static_assert(sizeof(kToggles) / sizeof(kToggles[0]) == kPlayerToggles);
 

@@ -6,7 +6,8 @@
 
 namespace kt {
 namespace {
-constexpr double kPeriods[] = {0.1, 0.1, 1.0, 1.0, 1.0, 2.0,  0.05, 0.05, 3.0, 0.05, 0.05,  1.0, 1.0, 1.0, 2.0,  2.0, 2.0, 2.0,  0.1, 0.25,  3.0, 0.5};
+constexpr double kPeriods[] = {0.1, 0.1, 1.0, 1.0, 1.0, 2.0,  0.05, 0.05, 3.0, 0.05, 0.05,  1.0, 1.0, 1.0, 2.0,  2.0, 2.0, 2.0,  0.1, 0.25,  3.0, 0.5,
+                               2.0, 2.0, 2.0, 2.0, 2.0, 0.5};  // visuals (SP-3): hud cvars 2s, always-clean 2s, fov 0.5s
 static_assert(sizeof(kPeriods) / sizeof(kPeriods[0]) == kPlayerToggles);
 // buff.xml: player_immortality_nonpersistent (is_persistent="false": never written into a save)
 constexpr const char* kGodBuff = "44e1ccc9-9252-48a9-922d-2ae4523c69a3";
@@ -189,6 +190,22 @@ std::string on_body(PlayerToggle t, double value) {
                    "    if have < info.want then inv:CreateItem(cls, info.health, info.want - have) end\n"
                    "  end\n"
                    "end\n";
+        // Visuals (SP-3, ported from KCD2Trainer-SP lua/runtime/15_visuals.lua). The HUD elements are the
+        // game's own console variables, set to 0 and remembered so cvar_back puts the original value back.
+        case PlayerToggle::HideHud: return "cvar('wh_ui_ShowHud', 0)\n";
+        case PlayerToggle::HideCompass: return "cvar('wh_ui_showCompass', 0)\n";
+        case PlayerToggle::HideStats: return "cvar('wh_ui_ShowStats', 0)\n";
+        case PlayerToggle::HideCursorDot: return "cvar('wh_pl_showfirecursor', 0)\n";
+        // Washes dirt and blood off the character on a slow interval, like V1's always_clean.
+        case PlayerToggle::AlwaysClean: return "p.actor:WashDirtAndBlood(1)\n";
+        // Field of view as a factor of the game's own value: captured once (the camera resets it, so it is
+        // re-applied each pass) and restored on the way out (System.GetViewCameraFov/SetViewCameraFov, V1).
+        case PlayerToggle::Fov:
+            return "if F.fov_base == nil then\n"
+                   "  local ok, v = pcall(System.GetViewCameraFov)\n"
+                   "  if ok and tonumber(v) and tonumber(v) > 0 then F.fov_base = tonumber(v) end\n"
+                   "end\n"
+                   "if F.fov_base then System.SetViewCameraFov(F.fov_base * " + num(value) + ") end\n";
         default: return {};
     }
 }
@@ -209,6 +226,13 @@ std::string restore_body(PlayerToggle t) {
         }
         case PlayerToggle::SafeSharpening: return "cvar_back('wh_pl_SharpeningEffDecMult')\n";
         case PlayerToggle::SharpeningSpeed: return "cvar_back('wh_pl_SharpeningEffIncMult')\n";
+        // Visuals (SP-3): the HUD cvars go back to the value they had, the field of view to its base.
+        case PlayerToggle::HideHud: return "cvar_back('wh_ui_ShowHud')\n";
+        case PlayerToggle::HideCompass: return "cvar_back('wh_ui_showCompass')\n";
+        case PlayerToggle::HideStats: return "cvar_back('wh_ui_ShowStats')\n";
+        case PlayerToggle::HideCursorDot: return "cvar_back('wh_pl_showfirecursor')\n";
+        case PlayerToggle::Fov:
+            return "if F.fov_base then System.SetViewCameraFov(F.fov_base) F.fov_base = nil end\n";
         default: return {};
     }
 }

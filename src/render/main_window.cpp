@@ -324,6 +324,11 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
                 card(c, "Celowanie", {"ranged.steady_aim", "ranged.infinite_ammo"});
                 next_column();
                 card(c, "Umiejętności", {"max_marksmanship"});
+            } else if (id == "visuals") {
+                card(c, "Pole widzenia", {"visuals.fov"});
+                card(c, "Interfejs", {"visuals.hide_hud", "visuals.hide_compass", "visuals.hide_stats", "visuals.hide_cursor_dot"});
+                next_column();
+                card(c, "Postać", {"visuals.always_clean"});
             } else if (id == "damage") {
                 card(c, "Otrzymywane", {"damage.ignore_hits", "damage.taken", "player.no_fall_damage"});
                 next_column();

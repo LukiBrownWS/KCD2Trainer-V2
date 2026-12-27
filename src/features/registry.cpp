@@ -193,8 +193,11 @@ constexpr std::array<New, 17> kNew = {{
      "KcdMp.Server 0.54.0 (protocol 138; 0.52.0 before); the status was read in real game sessions with client "
      "0.53.0 (2026-12-23) and 0.54.0 (2026-12-25, log only); the panel's values not yet confirmed by the user"},
     {"mp.camera_fov", Category::Visuals, FeatureProvider::ServerService,
-     "KCD:MP documents no way to change the field of view of the player's own camera: SetPlayerCamera only "
-     "places a fixed server camera, and client scripts are limited by the KCD:MP guard"},
+     "KCD:MP 0.54.0 documents no way to change the field of view of the player's own free-look camera: the "
+     "only fov parameter is on SetCamera (KcdMp-client.d.lua) / SetPlayerCamera (c-plugins.txt), which take "
+     "over the view with a fixed camera placed at a point looking at another (fov nil = the player's own); "
+     "there is no documented call to set the player's own camera fov, and client scripts are limited by the "
+     "KCD:MP guard (checked against kcdmp-054-docs, 2026-12-27)"},
     {"mp.function_availability_diagnostics", Category::System, FeatureProvider::ClientLocal,
      "the Status page lists why each unavailable function is unavailable, every reason once "
      "(render/diagnostics_model, UI-1); unit-tested, not yet confirmed in a game session"},

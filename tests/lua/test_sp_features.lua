@@ -183,4 +183,31 @@ check(run("heal_target"):sub(1, 5) == "done;", "heal target: " .. cv.kt_out)
 check(near[1].h == 120, "the target is healed: " .. near[1].h)
 near = {} check(run("heal_target"):sub(1, 5) == "fail;", "no target is a failure: " .. cv.kt_out)
 
+world() -- SP-3 visuals: the HUD console variables are set to 0 and put back to what they were
+cv.wh_ui_ShowHud, cv.wh_ui_showCompass, cv.wh_ui_ShowStats, cv.wh_pl_showfirecursor = 1, 1, 1, 1
+for _, id in ipairs({ "visuals.hide_hud", "visuals.hide_compass", "visuals.hide_stats", "visuals.hide_cursor_dot" }) do
+  check(run(id) == ok, id .. ": " .. cv.kt_out)
+end
+check(cv.wh_ui_ShowHud == 0 and cv.wh_ui_showCompass == 0 and cv.wh_ui_ShowStats == 0 and cv.wh_pl_showfirecursor == 0, "hud cvars off")
+for _, id in ipairs({ "visuals.hide_hud", "visuals.hide_compass", "visuals.hide_stats", "visuals.hide_cursor_dot" }) do
+  check(run(id .. ".off") == ok, id .. " off: " .. cv.kt_out)
+end
+check(cv.wh_ui_ShowHud == 1 and cv.wh_ui_showCompass == 1 and cv.wh_ui_ShowStats == 1 and cv.wh_pl_showfirecursor == 1, "hud cvars restored")
+
+world() -- SP-3 visuals: always-clean washes the character once per pass
+local washed = 0
+player.actor.WashDirtAndBlood = function() washed = washed + 1 end
+check(run("visuals.always_clean") == ok, "always clean: " .. cv.kt_out)
+check(washed == 1, "character washed once per pass: " .. washed)
+
+world() -- SP-3 visuals: field of view captured once and re-applied as a factor, restored when off
+local applied
+System.GetViewCameraFov = function() return 60 end
+System.SetViewCameraFov = function(v) applied = v end
+check(run("visuals.fov") == ok, "fov reply: " .. cv.kt_out)
+check(math.abs(applied - 75) < 1e-6, "fov 60 * 1.25 = 75: " .. tostring(applied))
+System.GetViewCameraFov = function() return 999 end -- the base is captured once, not re-read
+run("visuals.fov") check(math.abs(applied - 75) < 1e-6, "base not re-read: " .. tostring(applied))
+run("visuals.fov.off") check(math.abs(applied - 60) < 1e-6, "fov restored to the base: " .. tostring(applied))
+
 print(string.format("%d checks, %d failures", n, fails)) os.exit(fails == 0 and 0 or 1)

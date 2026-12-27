@@ -163,6 +163,48 @@ TEST(player_features_dump_chunk_when_requested) {
     dump("repair_table", build_sp_repair_table_chunk(items.data(), items.size(), true));
 }
 
+TEST(visuals_toggles_build_the_expected_chunks) {
+    // SP-3 fov: the base is captured once and the value applied as a factor.
+    PlayerPass fov;
+    fov.toggles[static_cast<int>(PlayerToggle::Fov)] = true;
+    fov.value[static_cast<int>(PlayerToggle::Fov)] = 1.25;
+    const std::string c = build_player_pass_chunk(fov);
+    CHECK(has(c, "GetViewCameraFov"));
+    CHECK(has(c, "SetViewCameraFov(F.fov_base * 1.2500)"));
+    // the four HUD elements are the game's own console variables, set and put back.
+    for (const auto t : {PlayerToggle::HideHud, PlayerToggle::HideCompass, PlayerToggle::HideStats, PlayerToggle::HideCursorDot}) {
+        PlayerPass on, off;
+        on.toggles[static_cast<int>(t)] = true;
+        off.restore[static_cast<int>(t)] = true;
+        CHECK(has(build_player_pass_chunk(on), "cvar('wh_"));
+        CHECK(has(build_player_pass_chunk(off), "cvar_back('wh_"));
+    }
+    // always clean washes the character.
+    PlayerPass clean;
+    clean.toggles[static_cast<int>(PlayerToggle::AlwaysClean)] = true;
+    CHECK(has(build_player_pass_chunk(clean), "WashDirtAndBlood(1)"));
+}
+
+TEST(visuals_cvar_toggle_is_put_back_but_always_clean_leaves_nothing) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::HideHud, true);
+    r.f.set_toggle(PlayerToggle::AlwaysClean, true);
+    r.tick();
+    CHECK(has(r.game.last, "cvar('wh_ui_ShowHud'") && has(r.game.last, "WashDirtAndBlood(1)"));
+    r.f.all_off();
+    r.game.reply = "ok;|";  // the put-back runs cleanly
+    r.tick(1);
+    CHECK(has(r.game.last, "cvar_back('wh_ui_ShowHud')"));  // the HUD cvar comes back
+    CHECK(r.f.at_rest());  // always-clean had nothing to restore; the hud cvar is back
+}
+
+TEST(visuals_fov_value_stays_in_range) {
+    CHECK_EQ(clamp_toggle_value(PlayerToggle::Fov, 10), 2.0);
+    CHECK_EQ(clamp_toggle_value(PlayerToggle::Fov, 0), 0.4);
+    CHECK_EQ(clamp_toggle_value(PlayerToggle::Fov, std::nan("")), 1.25);
+    CHECK(toggle_info(PlayerToggle::Fov).has_value());
+}
+
 TEST(player_god_mode_failed_removal_is_retried_and_reported) {
     Rig r;
     r.f.set_toggle(PlayerToggle::GodMode, true);
