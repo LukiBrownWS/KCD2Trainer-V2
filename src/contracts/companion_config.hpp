@@ -10,7 +10,7 @@ namespace kt {
 
 struct MpConfig {
     std::uint16_t companion_port = 0;  // 0 = no companion (the settings' default is kDefaultCompanionPort)
-    std::string companion_host;        // empty = the KCD:MP server's own host
+    std::string companion_host;        // empty = no companion (CLIENT-1: opt-in only, no server-address fallback)
     double status_interval_seconds = 10.0;
     double vitals_interval_seconds = 1.0;
     double inventory_interval_seconds = 5.0;

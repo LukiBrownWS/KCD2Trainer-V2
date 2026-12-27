@@ -46,8 +46,10 @@ const std::string kInv = "/kt/v1/inventory";
 const std::string kVit = "/kt/v1/vitals";
 
 SessionInfo mp_session() { return classify_session(true, L"x.exe -KcdMp_connect 203.0.113.7:7777 -KcdMp_name Henry"); }
+// CLIENT-1: the companion is opt-in; an explicit host is what "configured" means (no server-address fallback).
 MpConfig companion() {
     MpConfig c;
+    c.companion_host = "203.0.113.7";
     c.companion_port = 27880;
     return c;
 }

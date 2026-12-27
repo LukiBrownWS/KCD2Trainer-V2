@@ -88,6 +88,16 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   kolumna „Dostawca" zamiast „Profil". Naprawiony uszkodzony przez przerwaną iterację `registry.cpp` i `CMakeLists.txt`.
   549 testów (542 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_layers`/`check_targets`/`check_distribution: OK`, grep
   akceptacji pusty. Build `build-ralph`; smoke DLL pominięty (działał launcher KCD:MP). **Wygląd w grze: nie sprawdzony (NEEDS HUMAN TEST).**
+  **Zadanie 42 kolejki (2026-12-27, CLIENT-1): companion opcjonalny i domyślnie wyłączony.** `resolve_companion`
+  (`src/data/mp_poller.cpp`) nie podstawia już adresu serwera z `-KcdMp_connect`: adres companiona pochodzi wyłącznie z
+  ustawienia `companion_host`. Puste `companion_host` (domyślne) → `vitals_state = NotConfigured` → brak sondy `kt_vitals`,
+  zero połączeń z portem 27880 i zero linii „mp: vitals" w logu; usługa `kt_grant` też nie łączy się (przycisk wyszarzony,
+  „niedostępne"). Status serwera KCD:MP (`http_status` na porcie gry, nie 27880) zostaje. Komentarze konfiguracji, log workera i
+  podpowiedź pola adresu w UI zaktualizowane; rejestr i zliczenie bez zmian. Testy sondy przeniesione na jawną konfigurację,
+  martwy test fallbacku usunięty, nowy test akceptacyjny `mp_poller_default_config_does_not_probe_any_companion`. 549 testów
+  (542 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_layers`/`check_targets build-ralph`/`check_distribution: OK`. Build
+  `build-ralph` (DLL/EXE/ItemGiver/testy przelinkowane); smoke DLL pominięty `--no-smoke` (działały `KingdomCome.exe` i
+  `KcdMp_launcher.exe`). Codex niedostępny. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

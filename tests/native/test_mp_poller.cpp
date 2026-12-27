@@ -55,8 +55,12 @@ kt::SessionInfo mp_session(const wchar_t* cmd = L"x.exe -KcdMp_connect 203.0.113
     return kt::classify_session(true, cmd);
 }
 
+// CLIENT-1: the companion is opt-in - its address must be set explicitly (there is no server-address
+// fallback). These probe tests are the explicit-configuration case: the user set the companion host to the
+// server the trainer also connects to, which is how a self-hosted companion is reached.
 MpConfig config_with_companion() {
     MpConfig c;
+    c.companion_host = "203.0.113.7";
     c.companion_port = 27880;
     return c;
 }
@@ -154,20 +158,29 @@ TEST(mp_poller_self_listed_states) {
     CHECK_EQ(p3.snapshot().self_listed, -1);
 }
 
-TEST(mp_poller_no_companion_port_means_not_configured_and_no_request) {
+// CLIENT-1 acceptance: with no companion host set (the default), the trainer still reads the KCD:MP server's
+// own status but never asks any companion - no request to port 27880 and no "vitals unavailable" log line.
+TEST(mp_poller_default_config_does_not_probe_any_companion) {
     FakeHttp http;
     http.status_replies.push_back(ok(kStatus));
-    MultiplayerPoller poller(http, mp_session(), MpConfig{}, "01Z0ZABJPX");
-    poller.tick(0.0);
-    CHECK_EQ(http.requests.size(), static_cast<std::size_t>(1));
+    MpConfig c;  // default: companion_host empty (port may carry its 27880 default)
+    c.companion_port = 27880;
+    std::vector<std::string> lines;
+    MultiplayerPoller poller(http, mp_session(), c, "01Z0ZABJPX", [&](const std::string& l) { lines.push_back(l); });
+    for (int i = 0; i < 30; ++i) poller.tick(static_cast<double>(i));
+    for (const auto& r : http.requests) {
+        CHECK(r.port != 27880u);  // never the companion port
+        CHECK_EQ(r.path, std::string("/"));  // only the server's own status endpoint
+    }
     const auto s = poller.snapshot();
     CHECK(s.vitals_state == ProbeState::NotConfigured);
-    CHECK(s.vitals_reason.find("port companiona") != std::string::npos);
+    CHECK(s.vitals_reason.find("nie jest skonfigurowany") != std::string::npos);
+    for (const auto& l : lines) CHECK(l.find("mp: vitals") != 0u);  // nothing about vitals in the log
 }
 
 TEST(mp_poller_unknown_endpoint_is_not_configured) {
     FakeHttp http;
-    MultiplayerPoller poller(http, kt::classify_session(true, L"KingdomCome.exe"), config_with_companion(), "01Z0ZABJPX");
+    MultiplayerPoller poller(http, kt::classify_session(true, L"KingdomCome.exe"), MpConfig{}, "01Z0ZABJPX");
     poller.tick(0.0);
     CHECK(http.requests.empty());
     const auto s = poller.snapshot();
@@ -552,9 +565,9 @@ TEST(mp_poller_every_cause_has_its_own_code_and_a_description_with_host_and_port
         CHECK(s.vitals_state == ProbeState::Failed);
         CHECK_EQ(s.vitals_cause, std::string(c.code));
         CHECK(s.vitals_reason.find(c.words) != std::string::npos);
-        CHECK(s.vitals_reason.find("203.0.113.7") != std::string::npos);     // the host that was asked
-        CHECK(s.vitals_reason.find("-KcdMp_connect") != std::string::npos);  // ... and where it came from
-        CHECK(s.vitals_reason.find("27880") != std::string::npos);           // ... and the port
+        CHECK(s.vitals_reason.find("203.0.113.7") != std::string::npos);  // the host that was asked
+        CHECK(s.vitals_reason.find("ustawienie") != std::string::npos);    // ... from the settings (CLIENT-1)
+        CHECK(s.vitals_reason.find("27880") != std::string::npos);         // ... and the port
         CHECK(s.vitals_reason.find("01Z0ZABJPX") == std::string::npos);      // the link code is never in a reason
         CHECK_EQ(s.inventory_cause, s.vitals_cause);
         CHECK_EQ(s.inventory_reason, s.vitals_reason);
@@ -580,11 +593,19 @@ TEST(mp_poller_the_reason_says_when_the_host_comes_from_the_settings) {
     CHECK(s.vitals_reason.find("203.0.113.7") == std::string::npos);  // the server's address was not the one asked
 }
 
-TEST(mp_poller_target_remembers_where_its_host_came_from) {
-    MpConfig c = config_with_companion();
-    CHECK(kt::resolve_companion(mp_session(), c, "x").host_source == kt::CompanionHostSource::ServerAddress);
+// CLIENT-1: the companion host only ever comes from the setting. An empty host is "not configured", not a
+// fallback to the server's address; a set host is used as given and remembered as coming from the setting.
+TEST(mp_poller_target_only_ever_comes_from_the_setting) {
+    MpConfig c;
+    c.companion_port = 27880;
+    const auto none = kt::resolve_companion(mp_session(), c, "x");  // host empty
+    CHECK(!none.unavailable.empty());
+    CHECK(none.unavailable.find("nie jest skonfigurowany") != std::string::npos);
     c.companion_host = "companion.example";
-    CHECK(kt::resolve_companion(mp_session(), c, "x").host_source == kt::CompanionHostSource::Setting);
+    const auto set = kt::resolve_companion(mp_session(), c, "x");
+    CHECK(set.unavailable.empty());
+    CHECK(set.host_source == kt::CompanionHostSource::Setting);
+    CHECK_EQ(set.host, std::string("companion.example"));
 }
 
 TEST(mp_poller_a_companion_that_answers_has_no_cause) {

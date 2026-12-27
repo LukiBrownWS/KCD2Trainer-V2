@@ -363,7 +363,10 @@ void start_mp_services(const SessionInfo& session) {
     if (!start_worker(grant_worker, g_grant_worker_done))
         log::error("grant: worker not started (" + std::to_string(GetLastError()) + ") - items cannot be added");
     if (start_worker(mp_worker, g_mp_worker_done)) {
-        log::info("mp: worker started (server status every 10 s, companion every 1 s)");
+        // CLIENT-1: the companion is only asked once the user sets its address in the settings; with none set
+        // the worker only reads the KCD:MP server's own status and never connects to a companion port.
+        log::info("mp: worker started (server status every 10 s; the companion is asked only when its address "
+                  "is set in the settings)");
     } else {
         log::error("mp: worker not started (" + std::to_string(GetLastError()) +
                    ") - the Multiplayer panel stays pending");

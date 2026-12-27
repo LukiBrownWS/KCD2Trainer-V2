@@ -26,7 +26,7 @@ namespace kt {
 // Where the server operator's companion is, or why there is none to ask.
 struct CompanionTarget {
     std::string host;
-    CompanionHostSource host_source = CompanionHostSource::ServerAddress;  // where `host` came from
+    CompanionHostSource host_source = CompanionHostSource::Setting;  // where `host` came from (CLIENT-1: only the setting)
     std::uint16_t port = 0;
     std::string unavailable;  // empty = usable
     CompanionWhere where() const { return {host, host_source, port}; }

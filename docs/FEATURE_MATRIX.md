@@ -36,6 +36,16 @@ co działa w danej chwili: gotowy kanał skryptowy, gotowy dostawca danych. Klie
 to wejście do ustalenia dostępności (stąd „wyłączona" w kolumnie „W sesji KCD:MP"), nie osobny tryb. Statusy i
 zliczenie bez zmian. Zastępuje D7 w części dotyczącej trybów (`DECISIONS.md`, UNIFY-1).
 
+**Companion opcjonalny i domyślnie wyłączony (CLIENT-1, 2026-12-27):** program działa w pełni bez companiona
+`kt_vitals`/`kt_grant` i bez serwera użytkownika. Domyślnie (`companion_host` puste) trener **nie odpytuje żadnego adresu
+companiona** — nie ma już przełączania adresu companiona na adres serwera z `-KcdMp_connect`. Sonda `mp.own_character_info`/
+`mp.own_inventory_browser` i usługa `mp.item_grant` łączą się z companionem dopiero, gdy użytkownik jawnie wpisze jego adres
+w ustawieniach (`resolve_companion` w `src/data/mp_poller.cpp`). Dostawca `Serwer` jest więc dostawcą opcjonalnym; nadawanie
+przedmiotów używa gotowego kanału skryptowego (`sp_item_grant`), gdy jest dostępny, a companiona tylko gdy skonfigurowany —
+w przeciwnym razie przycisk jest wyszarzony („niedostępne”, UI-1). Status serwera KCD:MP (publiczny `http_status`) jest nadal
+czytany, bo dotyczy serwera, z którym gra jest już połączona, i nie dotyczy portu companiona. To zmiana domyślnego zachowania,
+nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLIENT-1).
+
 | Funkcja | Kategoria | Dostawca | Rejestr | W grze podstawowej | W sesji KCD:MP | Dane / interfejs | Status |
 |---|---|---|---|---|---|---|---|
 | `sword.combat_stamina` | Sword | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`soul:IsInCombatDanger`/`SetState('stamina')`, port z V1 14_combat.lua) | wymaga testu w grze |

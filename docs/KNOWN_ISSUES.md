@@ -617,3 +617,17 @@ do inicjalizacji silnika. To nie jest niezgodność modelu init z MP ani zły of
 - **Niezależny przegląd Codex:** niedostępny (limit użycia do 2027-01-14, D17) — zmiana przejrzana tylko własnym przeglądem
   diffu (poprawność parsowania/zapisu, bezpieczna nazwa pliku z hasha FNV bez path traversal, zgodność klucza serwera
   trener↔Item Giver, brak kodu w logu, granice warstw A–E). Oznaczona jako nieprzejrzana przez Codex.
+
+## Companion opcjonalny — co zostaje odpytywane przy pustym `companion_host` (2026-12-27, CLIENT-1)
+
+- **Decyzja, nie brak funkcji.** Od CLIENT-1 companion jest w pełni opcjonalny i domyślnie wyłączony: przy pustym
+  `companion_host` trener **nie łączy się z żadnym companionem** (`resolve_companion` nie podstawia już adresu serwera z
+  `-KcdMp_connect`). Sonda `kt_vitals` i usługa `kt_grant` ruszają dopiero po jawnym wpisaniu adresu companiona w ustawieniach.
+- **Co nadal jest odpytywane:** status serwera KCD:MP (`http_status`) na porcie **gry** (np. 7777), gdy gra wystartowała z
+  `-KcdMp_connect`. To nie jest port companiona (27880) i dotyczy serwera, z którym gra jest już połączona — informacyjny,
+  tylko do odczytu, na stronie Status. Jeśli kiedyś uznamy i to za niepożądane, trzeba będzie osobnej decyzji; CLIENT-1 tego
+  nie obejmuje (zadanie dotyczyło companiona/27880).
+- **`mp.item_grant` w sesji KCD:MP bez skonfigurowanego companiona:** niedostępne z podanym powodem („companion nie jest
+  skonfigurowany…"), przycisk wyszarzony (UI-1). Kanał skryptowy klienta w KCD:MP jest zablokowany (D7/UNIFY-1), więc w tej
+  sesji nadawanie przez `sp_item_grant` nie jest dostępne — to wejście do ustalenia dostępności, nie osobny tryb.
+- **Niezależny przegląd Codex:** niedostępny (limit do 2027-01-14, D17) — zmiana przejrzana tylko własnym przeglądem diffu.

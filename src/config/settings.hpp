@@ -40,7 +40,7 @@ struct SavedPlace {
 constexpr int kOptionProfiles = 3;
 
 struct Settings {
-    std::string companion_host;  // empty = the server's own host
+    std::string companion_host;  // empty = no companion configured (CLIENT-1: the probe stays off, no fallback)
     std::uint16_t companion_port = kDefaultCompanionPort;
     std::vector<ItemPreset> presets;
     std::vector<SavedPlace> places;

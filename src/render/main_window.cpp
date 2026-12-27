@@ -551,7 +551,7 @@ void MainWindow::draw_server_section(const UiServices& s) {
     }
     if (begin_card("Companion serwera (kt_vitals)")) {
         ImGui::SetNextItemWidth(280);
-        ImGui::InputTextWithHint("Adres", "taki sam jak adres serwera", companion_host_, sizeof(companion_host_));
+        ImGui::InputTextWithHint("Adres", "puste = companion wyłączony", companion_host_, sizeof(companion_host_));
         ImGui::SetNextItemWidth(140);
         ImGui::InputInt("Port TCP", &companion_port_, 0);
         if (ImGui::Button("Zapisz i połącz")) {

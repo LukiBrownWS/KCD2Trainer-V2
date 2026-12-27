@@ -35,6 +35,16 @@ TEST(live_kcdmp_status_endpoint_parses_when_requested) {
 
 namespace {
 bool player_at_test_address() { return std::getenv("KT_LIVE_ADDRESS_LINK") || std::getenv("KT_LIVE_SHIPPED_POLICY"); }
+
+// CLIENT-1: the companion is opt-in now - there is no server-address fallback. In the live harness the
+// companion runs on the same host as the server (127.0.0.1), so the explicit companion host is the
+// server's own host, parsed from KT_LIVE_KCDMP_STATUS=host:port.
+kt::MpConfig live_config(const char* target, const char* vport) {
+    kt::MpConfig c = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    const std::string t = target;
+    c.companion_host = t.substr(0, t.rfind(':'));
+    return c;
+}
 }  // namespace
 
 // Opt-in end-to-end: the real MultiplayerPoller + WinHttpClient against a real KcdMp.Server running
@@ -49,7 +59,7 @@ TEST(live_poller_end_to_end_when_requested) {
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     kt::net::WinHttpClient http;
-    kt::MpConfig config = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    kt::MpConfig config = live_config(target, vport);
     kt::MultiplayerPoller poller(http, kt::classify_session(false, cmd), config, "01Z0ZABJPX");
     poller.tick(0.0);
     const auto s = poller.snapshot();
@@ -78,7 +88,7 @@ TEST(live_item_grant_service_against_a_real_companion_when_requested) {
     std::wstring cmd = L"x.exe -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     kt::net::WinHttpClient http;
-    kt::MpConfig config = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    kt::MpConfig config = live_config(target, vport);
     int n = 0;
     double now = 1000.0;
     kt::MultiplayerItemGrantService svc(http, kt::classify_session(false, cmd), config, "01Z0ZABJPX",
@@ -115,7 +125,7 @@ TEST(live_linked_player_vitals_and_confirmed_grant_when_requested) {
     std::wstring cmd = L"x.exe -KcdMp_name KtTester -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     const kt::SessionInfo session = kt::classify_session(false, cmd);
-    const kt::MpConfig config = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    const kt::MpConfig config = live_config(target, vport);
     kt::net::WinHttpClient http;
 
     kt::MultiplayerPoller poller(http, session, config, code);
@@ -170,7 +180,7 @@ TEST(live_address_linked_ordinary_player_grant_when_requested) {
     std::wstring cmd = L"x.exe -KcdMp_name KtTester -KcdMp_connect ";
     for (const char* p = target; *p; ++p) cmd += static_cast<wchar_t>(*p);
     const kt::SessionInfo session = kt::classify_session(false, cmd);
-    const kt::MpConfig config = kt::parse_mp_config(std::string("companion_port = ") + vport);
+    const kt::MpConfig config = live_config(target, vport);
     kt::net::WinHttpClient http;
     const char* code = "01Z0ZABJPX";  // the trainer's own per-run code; nobody types it anywhere
 

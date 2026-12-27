@@ -22,18 +22,19 @@ const char* state_name(ProbeState s) {
 }  // namespace
 
 CompanionTarget resolve_companion(const SessionInfo& session, const MpConfig& config, const std::string& link_code) {
+    // CLIENT-1: the companion is strictly opt-in. Its address is only ever the one the user typed in the
+    // settings; there is no fallback to the game server's own address. An empty companion_host therefore
+    // means "no companion configured" - the probe and the item-grant service stay off, and the trainer
+    // never connects to anyone's port 27880 on its own.
     CompanionTarget t;
     t.port = config.companion_port;
-    t.host = !config.companion_host.empty() ? config.companion_host
-             : session.endpoint             ? session.endpoint->host
-                                            : std::string();
-    t.host_source = config.companion_host.empty() ? CompanionHostSource::ServerAddress : CompanionHostSource::Setting;
+    t.host = config.companion_host;
+    t.host_source = CompanionHostSource::Setting;
     if (session.mode != GameMode::Multiplayer) t.unavailable = "to nie jest sesja KCD:MP";
-    else if (t.port == 0) t.unavailable = "port companiona nie jest ustawiony – podaj go w zakładce Multiplayer";
+    else if (config.companion_host.empty())
+        t.unavailable = "companion nie jest skonfigurowany – podaj jego adres w ustawieniach, żeby go włączyć";
+    else if (t.port == 0) t.unavailable = "port companiona nie jest ustawiony – podaj go w ustawieniach";
     else if (link_code.empty()) t.unavailable = "brak kodu połączenia (błąd systemowego generatora losowego)";
-    else if (t.host.empty())
-        t.unavailable = "adres companiona jest nieznany – gra nie została uruchomiona z -KcdMp_connect; podaj go w "
-                        "zakładce Multiplayer";
     return t;
 }
 

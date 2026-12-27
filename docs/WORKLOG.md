@@ -1185,3 +1185,30 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
 - **Nie sprawdzone:** test w prawdziwej grze z klientem 0.54.0 (gracz wirtualny to regresja, nie dowód w grze). Rzadka wyścigowa
   skrajność (dwa jednoczesne zimne starty przy pustym magazynie — każdy losuje inny kod) opisana w `KNOWN_ISSUES.md`. Niezależny
   przegląd Codex: niedostępny (limit do 2027-01-14, D17); zmiana przejrzana tylko własnym przeglądem diffu.
+
+## 2026-12-27 — Zadanie 42 kolejki: CLIENT-1, companion opcjonalny i domyślnie wyłączony
+
+- **Problem:** przy pustym `companion_host` `resolve_companion` podstawiała adres serwera gry z `-KcdMp_connect`, przez co trener
+  co sekundę łączył się z portem 27880 cudzego serwera (sonda `kt_vitals`), mimo że użytkownik nigdy nie włączył companiona.
+- **Zmiana rdzenia (`src/data/mp_poller.cpp`, `resolve_companion`):** adres companiona pochodzi **wyłącznie** z ustawienia
+  (`config.companion_host`); zero fallbacku na adres serwera. Puste `companion_host` → `unavailable = "companion nie jest
+  skonfigurowany…"` → `vitals_state = NotConfigured` → `tick()` nie woła `poll_vitals()` (brak połączeń z 27880, brak linii
+  logu „mp: vitals …"). `MultiplayerItemGrantService::tick()` i tak zwraca od razu przy `target_.unavailable`, więc i usługa
+  nadawania nie łączy się, dopóki companion nie jest skonfigurowany; `view().available` = false → przycisk wyszarzony
+  („niedostępne", UI-1). `host_source` jest teraz zawsze `Setting`.
+- **Spójność:** komentarze `companion_host` w `src/config/settings.hpp` i `src/contracts/companion_config.hpp` („puste = brak
+  companiona, bez fallbacku"); honestny log workera w `trainer_entry.cpp` („companion jest odpytywany tylko gdy jego adres jest
+  ustawiony"); podpowiedź pola adresu w `src/render/main_window.cpp` zmieniona z „taki sam jak adres serwera" na „puste =
+  companion wyłączony". Status serwera KCD:MP (`http_status` na porcie gry, nie 27880) zostaje — dotyczy serwera, z którym gra
+  jest już połączona. Rejestr i jego zliczenie bez zmian (zmiana domyślnego zachowania, nie funkcji).
+- **Testy (TDD):** martwy test fallbacku usunięty; testy sondy zostają dla jawnej konfiguracji. `config_with_companion()` /
+  `Rig::config()` / `companion()` / live `live_config()` ustawiają teraz jawny `companion_host`; nowy test
+  `mp_poller_default_config_does_not_probe_any_companion` (kryterium akceptacji: 30 ticków, 0 żądań na port 27880, same żądania
+  statusu „/", `vitals_state == NotConfigured`, 0 linii „mp: vitals" w logu); `mp_poller_target_only_ever_comes_from_the_setting`
+  (puste = niedostępne, ustawione = `Setting`); `grant_service_unavailable_without_configuration` rozróżnia brak hosta / brak kodu.
+- **Wyniki:** testy natywne 549: **542 PASS, 0 FAIL, 7 SKIP** (live, `KT_LIVE_*`); testy Lua 0 błędów; kontrakt SDK 27 sygnatur;
+  `check_layers`/`check_targets build-ralph`/`check_distribution`: **OK**. Build `build-ralph` — DLL/EXE/ItemGiver/testy
+  przelinkowane (loader użytkownika nie działał). Smoke DLL pominięty `--no-smoke` (działały `KingdomCome.exe` i
+  `KcdMp_launcher.exe`; nic nie wstrzykiwano, nic nie zamykano).
+- **Nie sprawdzone (NEEDS HUMAN TEST):** zachowanie w prawdziwej grze z klientem 0.54.0 (procedura: `MP_REAL_TEST_REPORT.md`).
+  Codex niedostępny (limit do 2027-01-14) — zmiana przejrzana tylko własnym przeglądem diffu.

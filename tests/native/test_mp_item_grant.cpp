@@ -84,8 +84,11 @@ struct Rig {
         : svc(http, classify_session(true, cmd), cfg, std::move(code),
               [this] { return "00000000000000a" + std::to_string(++ids); },
               [this](const std::string& l) { logs.push_back(l); }, [this] { return now; }) {}
+    // CLIENT-1: the companion is opt-in - an explicit host (here the server the trainer also talks to) is
+    // what "configured" means now; there is no server-address fallback.
     static MpConfig config() {
         MpConfig c;
+        c.companion_host = "203.0.113.7";
         c.companion_port = 27880;
         return c;
     }
@@ -331,21 +334,26 @@ TEST(grant_service_server_refusals_are_shown_with_the_reason) {
 
 TEST(grant_service_unavailable_without_configuration) {
     FakeCompanion http;
-    MultiplayerItemGrantService no_port(http, classify_session(true, L"x.exe -KcdMp_connect h:1"), MpConfig{}, "01Z0ZABJPX",
+    // CLIENT-1: no companion host set (the default) -> not configured, nothing sent, button greyed out.
+    MultiplayerItemGrantService no_host(http, classify_session(true, L"x.exe -KcdMp_connect h:1"), MpConfig{}, "01Z0ZABJPX",
                                         [] { return std::string("0000000000000001"); });
-    CHECK(!no_port.view().available);
-    CHECK(no_port.view().unavailable_reason.find("port companiona") != std::string::npos);
-    CHECK(no_port.submit(req()).find("port companiona") != std::string::npos);
-    MpConfig c;
+    CHECK(!no_host.view().available);
+    CHECK(no_host.view().unavailable_reason.find("nie jest skonfigurowany") != std::string::npos);
+    CHECK(no_host.submit(req()).find("nie jest skonfigurowany") != std::string::npos);
+    no_host.tick(1);
+    CHECK(http.sent.empty());
+
+    MpConfig c;  // host and port set, but the random generator failed to make a link code
+    c.companion_host = "198.51.100.2";
     c.companion_port = 27880;
     MultiplayerItemGrantService no_code(http, classify_session(true, L"x.exe -KcdMp_connect h:1"), c, "",
                                         [] { return std::string("0000000000000001"); });
     CHECK(!no_code.view().available);
+    CHECK(no_code.view().unavailable_reason.find("kodu połączenia") != std::string::npos);
+
     MultiplayerItemGrantService sp(http, classify_session(false, L"x.exe"), c, "01Z0ZABJPX",
                                    [] { return std::string("0000000000000001"); });
     CHECK(!sp.view().available);
-    no_port.tick(1);
-    CHECK(http.sent.empty());
 }
 
 TEST(grant_service_the_server_decides_not_the_trainer) {
