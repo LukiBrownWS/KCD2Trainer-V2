@@ -94,9 +94,10 @@ std::string label_of(const std::string& id) {
     return d ? d->label : id;
 }
 
-bool is_on(const std::string& id, const LiveOptions& options, const GameActionsView& v) {
+FeatureState quick_bar_state(const std::string& id, const LiveOptions& options, const GameActionsView& v) {
     PlayerToggle t;
-    return find_toggle(id, t) ? v.on[static_cast<std::size_t>(t)] : options.on(id);
+    if (find_toggle(id, t)) return v.toggle_state[static_cast<std::size_t>(t)];  // measured, green only when Active
+    return options.on(id) ? FeatureState::Active : FeatureState::Inactive;       // a local switch is on or off
 }
 
 void set_game_toggle(PlayerToggle t, bool on, LiveOptions& options, IGameActions& actions) {

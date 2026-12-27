@@ -321,4 +321,49 @@ do
   check(r:sub(1, 5) == "sent;", "one stuck combat skill makes max-weapon-skills Sent, not a false done: " .. r)
 end
 
+-- B: god mode and infinite stamina treat a max the game caps below the declared one (wounds, overload,
+-- fatigue) as working - a SOFT note carried as |name:reason| (Sent), the toggle staying on - and a value that
+-- keeps falling despite the write as a hard error |name=reason|.
+do
+  local cap, hp = 80, 50
+  player = { id = "me", soul = {
+    GetState = function(_, k) if k == 'health' then return hp else return 100 end end,
+    SetState = function(_, k, v) if k == 'health' then hp = math.min(v, cap) end end,
+    GetDerivedStat = function() return 100 end },
+    actor = { GetMaxHealth = function() return 100 end } }
+  System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
+  cv = { kt_out = "" } KT2F = nil
+  local r = run("player.god_mode", 1)
+  check(r:find("|player.god_mode:", 1, true) and not r:find("|player.god_mode=", 1, true),
+    "a capped health max is a soft note (Sent), not an error: " .. r)
+  check(r:find("ogranicza maksimum", 1, true), "the soft note explains the limit: " .. r)
+end
+do  -- the write does nothing and health keeps falling: a real error (which the C++ side auto-offs after 20)
+  local hp = 50
+  player = { id = "me", soul = {
+    GetState = function(_, k) if k == 'health' then return hp else return 100 end end,
+    SetState = function() end, GetDerivedStat = function() return 100 end },
+    actor = { GetMaxHealth = function() return 100 end } }
+  System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
+  cv = { kt_out = "" } KT2F = nil
+  local r1 = run("player.god_mode", 1)
+  check(not r1:find("|player.god_mode=", 1, true), "the first pass alone is not an error: " .. r1)
+  hp = 40
+  local r2 = run("player.god_mode", 2)
+  check(r2:find("|player.god_mode=", 1, true), "falling health despite the write is an error: " .. r2)
+end
+do  -- infinite stamina: the game caps the max below the derived one -> soft note (Sent), not an error
+  local cap, sp = 60, 30
+  player = { id = "me", soul = {
+    GetState = function(_, k) if k == 'stamina' then return sp else return 100 end end,
+    SetState = function(_, k, v) if k == 'stamina' then sp = math.min(v, cap) end end,
+    GetDerivedStat = function() return 100 end },
+    actor = { GetMaxHealth = function() return 100 end } }
+  System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
+  cv = { kt_out = "" } KT2F = nil
+  local r = run("player.inf_stamina", 1)
+  check(r:find("|player.inf_stamina:", 1, true) and not r:find("|player.inf_stamina=", 1, true),
+    "a capped stamina max is a soft note (Sent), not an error: " .. r)
+end
+
 print(string.format("%d checks, %d failures", n, fails)) os.exit(fails == 0 and 0 or 1)

@@ -5,7 +5,7 @@
 namespace kt::render {
 
 void draw_player_state_panel(const PlayerState& state) {
-    ImGui::SeparatorText("Odczyt postaci (Single Player)");
+    ImGui::SeparatorText("Odczyt postaci");
     if (state.available) {
         ImGui::Text("Zdrowie: %.1f", state.health);
         ImGui::Text("Wytrzymałość: %.1f", state.stamina);

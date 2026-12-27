@@ -172,6 +172,20 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   (`sp_features` 125 checks), SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED**, czysty build
   Release `build-054`. Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny. **W grze z klientem 0.54.0: nie sprawdzone
   (NEEDS HUMAN TEST — procedura w `MP_REAL_TEST_REPORT.md`, sekcja SPFIX-1).**
+  **Zadanie 87 kolejki (2026-12-27, UI-2): pusty przycisk i resztki nazw trybu + poprawki audytu STATE-1.** (Problem 1) karta
+  „Umiejętności" na stronie Walka mieczem rysowała id `sword.max_weapon_skills` zamiast `max_weapon_skills` i cicho nie
+  rysowała przycisku — id kart przeniesione do jednego źródła `menu_cards()`/`card_ids()` (`render/menu_model`), `draw_page`
+  czyta stamtąd (`page_card`), id poprawione; nowy test `test_menu_model` pilnuje, że każde id karty i `pages().ids` się
+  rozwiązuje. (Problem 2) `build_mp_panel` mówiło „trainer działa w trybie Single Player" na stronie Status (wbrew D21) →
+  „Nie wykryto serwera KCD:MP – status serwera niedostępny"; poprawione też `companion_diagnosis` (BadHost → „ustawienia", nie
+  „zakładka Multiplayer"), `player_state_panel`, dwa teksty `sp_game_actions`; nowy `test_ui_no_mode_wording` pilnuje, że żaden
+  model UI nie zawiera „Single Player"/„Multiplayer"/„w trybie". (A) szybki pasek koloruje `feature_state_colour(quick_bar_state(...))`
+  jak menu (zielony tylko Active), nie według `on`. (B) `god_mode`/`inf_stamina` przy maksimum ograniczonym stanem postaci →
+  `Sent` z uwagą (miękka notatka `|name:reason|`), bez auto-off; Error/auto-off tylko gdy zapis nic nie daje, a wartość spada.
+  (C) `infinite_ammo` bez katalogu → `Pending` („czekam na katalog przedmiotów"), po awarii katalogu `Error` (nie cichy Sent).
+  597 testów (590 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`,
+  **DLL SMOKE PASSED**, build `build-054`. Codex niedostępny (limit do 2027-01-14). **Wygląd w grze z klientem 0.54.0: nie
+  sprawdzony (NEEDS HUMAN TEST).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

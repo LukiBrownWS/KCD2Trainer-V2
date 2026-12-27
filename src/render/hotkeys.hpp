@@ -43,7 +43,10 @@ HotkeyNotice flip(const std::string& id, LiveOptions& options, IGameActions* act
 void set_game_toggle(PlayerToggle t, bool on, LiveOptions& options, IGameActions& actions);
 void set_game_value(PlayerToggle t, double value, LiveOptions& options, IGameActions& actions);
 void apply_game_toggles(const LiveOptions& options, IGameActions& actions);  // after loading a profile
-bool is_on(const std::string& id, const LiveOptions& options, const GameActionsView& v);
+// STATE-1: the quick bar colours an entry by its measured state, exactly like the menu - green only when the
+// game confirmed the effect (Active), not merely because the switch is on. A game toggle takes its state from
+// the view (toggle_state); a local UI switch is Active when on, Inactive when off (it takes effect at once).
+FeatureState quick_bar_state(const std::string& id, const LiveOptions& options, const GameActionsView& v);
 std::string label_of(const std::string& id);
 bool find_toggle(const std::string& id, PlayerToggle& out);
 bool find_action(const std::string& id, ActionKind& out);  // only actions that need no value

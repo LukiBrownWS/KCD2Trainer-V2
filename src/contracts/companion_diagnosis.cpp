@@ -103,7 +103,7 @@ std::string companion_cause_text(CompanionCause cause, const CompanionWhere& whe
             break;
         case CompanionCause::BadHost:
             text = "companion niedostępny – nie da się ustalić adresu: " + w +
-                   ". Nazwa hosta nie istnieje albo jest błędna – popraw adres w zakładce Multiplayer";
+                   ". Nazwa hosta nie istnieje albo jest błędna – popraw adres companiona w ustawieniach";
             break;
         case CompanionCause::ConnectionLost:
             text = "companion zerwał połączenie w trakcie zapytania: " + w +

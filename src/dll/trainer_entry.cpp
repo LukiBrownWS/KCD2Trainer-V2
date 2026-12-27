@@ -569,6 +569,7 @@ void InitializeTrainer(HMODULE module) {
         g_sp_actions->set_runtime_failed(runtime_failed);
         g_sp_actions->set_repairable_items(repairable_items);
         g_player_features->set_ammo_classes(ammo_classes);
+        g_player_features->set_ammo_failed([] { return g_items && g_items->status().state == items::RepoState::Failed; });
         g_esp = new EspScanner(g_engine, scripts_allowed, to_log);
         g_esp->set_runtime_ready(runtime_ready);
         g_esp->set_runtime_failed(runtime_failed);

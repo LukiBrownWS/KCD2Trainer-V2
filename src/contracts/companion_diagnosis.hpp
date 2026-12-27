@@ -31,7 +31,7 @@ enum class CompanionCause {
 
 // Where the host that was asked comes from.
 enum class CompanionHostSource {
-    Setting,        // typed in the trainer's settings (Multiplayer tab)
+    Setting,        // typed in the trainer's settings (the companion field on the Status page)
     ServerAddress,  // the server's own address from -KcdMp_connect
     Argument,       // a command-line argument of the standalone Item Giver
 };

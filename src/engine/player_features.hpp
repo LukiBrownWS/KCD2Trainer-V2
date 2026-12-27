@@ -65,6 +65,9 @@ public:
     // SP-2: where ranged.infinite_ammo gets the ammo item-class GUIDs (the item catalogue). Read on the
     // main thread the first time the toggle runs; empty = catalogue not ready yet, retried next pass.
     void set_ammo_classes(std::function<std::vector<std::string>()> source);
+    // C: whether the item catalogue failed to load (optional). Lets ranged.infinite_ammo report Error when the
+    // catalogue failed, vs Pending ("czekam na katalog przedmiotów") while it is still loading. Empty = never.
+    void set_ammo_failed(std::function<bool()> failed);
     PlayerFeaturesView view() const;
     void set_toggle(PlayerToggle t, bool on);
     void set_value(PlayerToggle t, double value);
@@ -97,6 +100,7 @@ private:
     int buff_errors_ = 0;
     bool buff_remove_ = false;
     std::function<std::vector<std::string>()> ammo_source_;  // SP-2: ammo item classes (main thread)
+    std::function<bool()> ammo_failed_;  // C: the item catalogue failed to load (optional)
     bool ammo_loaded_ = false;      // main thread only: KT2AMMO pushed into the game's Lua state
     std::vector<std::string> lines_;  // waiting for flush_log()
     bool in_call_ = false;     // main thread only

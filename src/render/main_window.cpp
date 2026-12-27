@@ -54,11 +54,14 @@ bool game_in_front() {
     return w && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId();
 }
 
-void card(RowContext& c, const char* title, std::initializer_list<const char*> ids, const char* status = nullptr) {
+void card(RowContext& c, const char* title, const std::vector<std::string>& ids, const char* status = nullptr) {
     if (begin_card(title, status))
-        for (const char* id : ids) any_row(c, id);
+        for (const std::string& id : ids) any_row(c, id);
     end_card();
 }
+// Draws the card (page, title) from the shared menu_cards() table - the ids live there, not in a literal
+// here, so a card id is checked by the UI-2 test (an unknown id is a test failure, not a silent empty card).
+void page_card(RowContext& c, const char* page, const char* title) { card(c, title, card_ids(page, title)); }
 
 // What page_availability() needs to know about the providers - for a page and for search hits alike.
 MenuInputs menu_inputs(const UiServices& s, const RowContext& c) {
@@ -319,34 +322,34 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
         else if (begin_columns("columns")) {
             next_column();
             if (id == "sword") {
-                card(c, "Walka", {"sword.combat_stamina", "sword.exhaust_enemies"});
+                page_card(c, "sword", "Walka");
                 next_column();
-                card(c, "Umiejętności", {"sword.max_weapon_skills"});
+                page_card(c, "sword", "Umiejętności");
             } else if (id == "ranged") {
-                card(c, "Celowanie", {"ranged.steady_aim", "ranged.infinite_ammo"});
+                page_card(c, "ranged", "Celowanie");
                 next_column();
-                card(c, "Umiejętności", {"max_marksmanship"});
+                page_card(c, "ranged", "Umiejętności");
             } else if (id == "visuals") {
-                card(c, "Pole widzenia", {"visuals.fov"});
-                card(c, "Interfejs", {"visuals.hide_hud", "visuals.hide_compass", "visuals.hide_stats", "visuals.hide_cursor_dot"});
+                page_card(c, "visuals", "Pole widzenia");
+                page_card(c, "visuals", "Interfejs");
                 next_column();
-                card(c, "Postać", {"visuals.always_clean"});
+                page_card(c, "visuals", "Postać");
             } else if (id == "damage") {
-                card(c, "Otrzymywane", {"damage.ignore_hits", "damage.taken", "player.no_fall_damage"});
+                page_card(c, "damage", "Otrzymywane");
                 next_column();
-                card(c, "Zadawane", {"damage.multiplier", "damage.one_hit_kill"});
+                page_card(c, "damage", "Zadawane");
                 next_column();
-                card(c, "Cel na muszce", {"kill_target", "heal_target"});
+                page_card(c, "damage", "Cel na muszce");
             } else if (id == "progress") {
                 draw_values_card(c, player_);
-                card(c, "Rozwój", {"progress.skill_xp", "progress.unlock_abilities"});
+                page_card(c, "progress", "Rozwój");
                 draw_attributes_card(c, player_);
                 next_column();
                 draw_skills_card(c, player_);
             } else {
-                card(c, "Kowalstwo", {"crafting.easy_smithing"});
+                page_card(c, "crafting", "Kowalstwo");
                 next_column();
-                card(c, "Ostrzenie", {"crafting.safe_sharpening", "crafting.sharpening_speed"});
+                page_card(c, "crafting", "Ostrzenie");
             }
             ImGui::EndTable();
         }
@@ -396,9 +399,9 @@ void MainWindow::draw_esp_page(const UiServices& s, RowContext& c) {
         ImGui::TextWrapped("%s", esp_status_.c_str());
     if (!begin_columns("columns")) return;
     next_column();
-    card(c, "ESP postaci", {"esp.enabled", "esp.max_distance", "esp.hidden", "esp.relations", "esp.enemy.colour", "esp.wall_check"});
-    card(c, "Styl", {"esp.box", "esp.name", "esp.distance", "esp.snapline"});
-    card(c, "Cele", {"esp.people", "esp.predators", "esp.animals", "esp.horses"});
+    page_card(c, "esp", "ESP postaci");
+    page_card(c, "esp", "Styl");
+    page_card(c, "esp", "Cele");
     if (begin_card("Celownik")) {
         for (const char* id : {"cross.enabled", "cross.style", "cross.size", "cross.colour"}) option_row(c, id);
         bind_row(c, "cross.enabled", "Klawisz");
@@ -411,8 +414,7 @@ void MainWindow::draw_esp_page(const UiServices& s, RowContext& c) {
         for (const char* id : {"loot.range", "loot.chests", "loot.bodies", "loot.items", "loot.herbs", "loot.locks", "loot.doors"}) option_row(c, id);
     }
     end_card();
-    card(c, "Opis i filtry", {"loot.names", "loot.distance", "loot.hidden", "loot.legal_only", "loot.pickable_only", "loot.mark_stealing",
-                              "loot.hide_searched", "loot.hide_empty"});
+    page_card(c, "esp", "Opis i filtry");
     ImGui::EndTable();
 }
 

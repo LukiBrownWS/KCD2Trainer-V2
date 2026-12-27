@@ -62,6 +62,38 @@ const Page& find_page(const std::string& id) {
     return pages()[1];
 }
 
+const std::vector<MenuCard>& menu_cards() {
+    static const std::vector<MenuCard> k = {
+        {"sword", "Walka", {"sword.combat_stamina", "sword.exhaust_enemies"}},
+        {"sword", "Umiejętności", {"max_weapon_skills"}},
+        {"ranged", "Celowanie", {"ranged.steady_aim", "ranged.infinite_ammo"}},
+        {"ranged", "Umiejętności", {"max_marksmanship"}},
+        {"visuals", "Pole widzenia", {"visuals.fov"}},
+        {"visuals", "Interfejs", {"visuals.hide_hud", "visuals.hide_compass", "visuals.hide_stats", "visuals.hide_cursor_dot"}},
+        {"visuals", "Postać", {"visuals.always_clean"}},
+        {"damage", "Otrzymywane", {"damage.ignore_hits", "damage.taken", "player.no_fall_damage"}},
+        {"damage", "Zadawane", {"damage.multiplier", "damage.one_hit_kill"}},
+        {"damage", "Cel na muszce", {"kill_target", "heal_target"}},
+        {"progress", "Rozwój", {"progress.skill_xp", "progress.unlock_abilities"}},
+        {"crafting", "Kowalstwo", {"crafting.easy_smithing"}},
+        {"crafting", "Ostrzenie", {"crafting.safe_sharpening", "crafting.sharpening_speed"}},
+        {"esp", "ESP postaci", {"esp.enabled", "esp.max_distance", "esp.hidden", "esp.relations", "esp.enemy.colour", "esp.wall_check"}},
+        {"esp", "Styl", {"esp.box", "esp.name", "esp.distance", "esp.snapline"}},
+        {"esp", "Cele", {"esp.people", "esp.predators", "esp.animals", "esp.horses"}},
+        {"esp", "Opis i filtry",
+         {"loot.names", "loot.distance", "loot.hidden", "loot.legal_only", "loot.pickable_only", "loot.mark_stealing",
+          "loot.hide_searched", "loot.hide_empty"}},
+    };
+    return k;
+}
+
+const std::vector<std::string>& card_ids(const char* page, const char* title) {
+    static const std::vector<std::string> none;
+    for (const MenuCard& card : menu_cards())
+        if (std::string_view(card.page) == page && std::string_view(card.title) == title) return card.ids;
+    return none;
+}
+
 namespace {
 PageAvailability ok() { return {true, {}}; }
 PageAvailability no(std::string why, const char* fallback) { return {false, why.empty() ? fallback : std::move(why)}; }

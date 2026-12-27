@@ -1,4 +1,45 @@
 
+## 2026-12-27 — UI-2: pusty przycisk na stronie Walka mieczem, resztki nazw trybu, kolor szybkiego paska, B/C stanu funkcji (gałąź `ralph/kcd2trainer-v2-054`, zadanie 87)
+
+Cel: dwa błędy widoczne dla użytkownika z audytu commita `e8efecd`, plus poprawki po audycie STATE-1 (`6aae816`).
+
+- **Problem 1 — pusta karta „Umiejętności” na stronie Walka mieczem.** `draw_page` rysowała kartę z id
+  `sword.max_weapon_skills`, a `action_id(MaxWeaponSkills)` to `max_weapon_skills` (`contracts/game_actions.cpp`) — `any_row`
+  nie trafiał w `find_action`, spadał do `option_row`, który przy nieznanym id cicho wychodził. Teraz wszystkie id kart żyją w
+  jednym miejscu: nowe `menu_cards()`/`card_ids()` (`render/menu_model`), z których czyta `draw_page`/`draw_esp_page`
+  (`render/main_window.cpp`, nowy helper `page_card`). Id karty „Umiejętności" poprawione na `max_weapon_skills` (id rejestru
+  `sword.max_weapon_skills` zostaje — to osobna przestrzeń, ID-1). Pozostałe id kart (`ranged`/`damage`/`visuals`/`crafting`/
+  `progress`/`esp`) przeniesione bez zmian.
+- **Problem 2 — tekst o trybie Single Player na stronie Status.** `build_mp_panel` (`render/mp_panel_model.cpp`) zwracało „To
+  nie jest sesja KCD:MP – trainer działa w trybie Single Player"; `draw_server_section` woła je bezwarunkowo (UNIFY-1), więc w
+  zwykłej grze strona Status mówiła o trybie wbrew D21. Zastąpione: „Nie wykryto serwera KCD:MP – status serwera niedostępny".
+  Poprawiony też komentarz w tym pliku i w `companion_diagnosis` reason `BadHost` kierujący do nieistniejącej „zakładki
+  Multiplayer" → „popraw adres companiona w ustawieniach". Mode-neutralne też `player_state_panel` („Odczyt postaci") i dwa
+  teksty `sp_game_actions` („ta funkcja jest niedostępna" zamiast „niedostępne w Single Player").
+- **A — kolor szybkiego paska (`render/overlay.cpp` `draw_quick_bar`).** Koloro­wał funkcje gry na zielono według `on`, nie
+  zmierzonego stanu. Nowe `quick_bar_state` (`render/hotkeys`) zwraca `FeatureState` (toggle gry → `toggle_state`; lokalny
+  przełącznik → Active/Inactive), pasek rysuje `feature_state_colour(...)` jak menu — zielony tylko `Active`. (`is_on` usunięte.)
+- **B — `player.god_mode`/`player.inf_stamina` a ograniczony maksymalny stan** (`engine/player_features.cpp`). Dotąd Error, gdy
+  odczyt < pełnego maksimum, i auto-off po 20 przebiegach. Teraz: odczyt ≥ mh/ms → `Active`; zapis utrzymał/podniósł wartość,
+  ale gra ogranicza maksimum (rany, przeciążenie) → miękka notatka `|name:reason|` niesiona przez `try` → `Sent` z uwagą, bez
+  auto-off; Error (i auto-off) tylko gdy zapis nic nie daje, a wartość dalej spada, albo wywołanie rzuca błąd. Gałąź god-buffa
+  nie kasuje już miękkiej notatki Sent.
+- **C — `ranged.infinite_ammo` bez katalogu amunicji** (`engine/player_features.cpp`, `dll/trainer_entry.cpp`). Dotąd cichy
+  `Sent`. Teraz `Pending` („czekam na katalog przedmiotów") póki katalog się ładuje, `Error` po jego awarii (nowy opcjonalny
+  `set_ammo_failed`, podpięty do `g_items->status().state == Failed`).
+- **Testy (RED→GREEN):** `test_menu_model` — każde id w `menu_cards()` i `pages().ids` rozwiązuje się do przełącznika/akcji/
+  opcji (nieznane = FAIL z nazwą), karta „Umiejętności" sword trzyma akcję MaxWeaponSkills; `test_ui_no_mode_wording` (nowy) —
+  żaden tekst `build_mp_panel`/`build_mp_functions`/`build_diagnostics`/`esp_status_text`/`availability_label`/
+  `companion_cause_text` nie zawiera „Single Player"/„Multiplayer"/„w trybie" w obu stanach (z serwerem i bez); `test_hotkeys`
+  — kolor paska idzie za zmierzonym stanem; `test_player_features` — god/stamina z ograniczonym maksimum → Sent i zostaje
+  włączony po 100 przebiegach, spadająca wartość → Error, ammo bez katalogu → Pending, po awarii Error; `test_sp_features.lua`
+  — god/stamina capped → miękka notatka, spadek → błąd.
+- **Wyniki:** 597 testów (590 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów (`sp_features` 186 checks), kontrakt SDK 27 sygnatur,
+  `check_layers`/`check_targets`/`check_distribution: OK`, **DLL SMOKE PASSED** (gra i launcher nie działały). Build
+  `build-054` (inkrementalny; DLL/EXE/ItemGiver/testy przelinkowane). Pliki: patrz `git diff --stat` commita UI-2.
+- **Przegląd Codex niedostępny** (limit do 2027-01-14) — tylko własny przegląd diffu. **Wygląd w grze z klientem 0.54.0: nie
+  sprawdzony (NEEDS HUMAN TEST — `MP_REAL_TEST_REPORT.md`, kroki 7a/7b).**
+
 ## 2026-12-27 — SPFIX-2: poprawki audytu SPFIX-1 — poziomy i odblokowanie zdolności (gałąź `ralph/kcd2trainer-v2-054`, zadanie 76)
 
 Cel: usunąć z SPFIX-1 (commit `afb55f5`) dwa założenia bez dowodu i jeden fałszywy sukces. Część o przedmiotach z modów

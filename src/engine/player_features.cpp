@@ -289,6 +289,14 @@ std::string error_reason(const std::string& errors, const std::string& name) {
     const auto end = errors.find('|', from);
     return errors.substr(from, end == std::string::npos ? std::string::npos : end - from);
 }
+// B: the soft caveat for a piece that succeeded with a limit, carried as |name:reason| (not a hard error).
+std::string soft_note(const std::string& errors, const std::string& name) {
+    const auto at = errors.find("|" + name + ":");
+    if (at == std::string::npos) return {};
+    const auto from = at + name.size() + 2;  // past "|name:"
+    const auto end = errors.find('|', from);
+    return errors.substr(from, end == std::string::npos ? std::string::npos : end - from);
+}
 }  // namespace
 
 bool toggle_has_probe(PlayerToggle t) {
@@ -329,11 +337,16 @@ std::string build_player_pass_chunk(const PlayerPass& p) {
         // STATE-1: carry the game's own reason for a failed piece as |name=reason|. The '|' and '=' are
         // stripped from the message; the Lua "chunk:line:" position prefix is removed (twice - assert on a
         // string message adds another one), so only the words remain.
+        // A piece that fails carries its reason as |name=reason| (a hard error). A piece that RETURNS a
+        // non-empty string succeeded but with a caveat, carried as |name:reason| (a soft note, B): the pass
+        // worked - the game just limits what it can reach - so it must not count as a failure or auto-off.
         "local function try(n, f)\n"
         "  local ok, e = pcall(f)\n"
         "  if not ok then\n"
         "    local r = tostring(e):gsub('[|=]', ' '):gsub('^.-:%d+: ', ''):gsub('^.-:%d+: ', '')\n"
         "    errors = errors .. n .. '=' .. r .. '|'\n"
+        "  elseif type(e) == 'string' and e ~= '' then\n"
+        "    errors = errors .. n .. ':' .. (e:gsub('[|=]', ' ')) .. '|'\n"
         "  end\n"
         "end\n"
         "local function get(n) return assert(tonumber(s:GetState(n))) end\n"
@@ -341,6 +354,9 @@ std::string build_player_pass_chunk(const PlayerPass& p) {
     constexpr int kSimple = static_cast<int>(PlayerToggle::FastTravel) + 1;
     bool helpers = false;
     for (int i = 0; i < kPlayerToggles; ++i) helpers |= p.restore[i] || (i >= kSimple && p.toggles[i]);
+    // B: god mode and infinite stamina now keep a per-pass memory (F.god / F.stam) and format values, so they
+    // need the helpers (KT2F and text()) even though they are among the first six "simple" toggles.
+    helpers = helpers || p.toggles[static_cast<int>(PlayerToggle::GodMode)] || p.toggles[static_cast<int>(PlayerToggle::InfiniteStamina)];
     if (helpers) c += "local now = " + num(p.now) + "\n" + kHelpers;
     // console variables need no character: they come back in the main menu and on a loading screen too
     for (int i = 0; i < kPlayerToggles; ++i)
@@ -355,11 +371,27 @@ std::string build_player_pass_chunk(const PlayerPass& p) {
         c += piece("god_buff", "pcall(s.RemoveAllBuffsByGuid, s, '" + std::string(kGodBuff) + "')\ns:AddBuff('" +
                                    std::string(kGodBuff) + "')\n");
     const std::string bodies[] = {
-        // STATE-1: god mode and infinite stamina now read the value back and assert it held, so a pass that
-        // did not actually keep health / stamina up is an Error with the game's own reason - not a false ON.
+        // STATE-1 + B: god mode and infinite stamina read the value back after writing it. The game may cap the
+        // achievable max below mh/ms (wounds, overload, fatigue), so a read below mh is NOT automatically a
+        // failure: it is an Error (and eventual auto-off) only when the write does nothing AND the value keeps
+        // falling pass to pass. When the write held or raised the value but could not reach mh, the feature is
+        // working at the game's limit - a soft note (returned string -> Sent), never a false ON and never off.
         "local h = get('health') if h > 0 and h < mh then s:SetState('health', mh) end\n"
-        "if h > 0 then assert(get('health') >= mh - 1, 'zdrowie nie utrzymuje się na maksimum – tryb boga nie działa') end\n",
-        "if get('stamina') < ms then s:SetState('stamina', ms) end assert(get('stamina') >= ms - 1, 'wytrzymałość nie wróciła do maksimum')\n",
+        "if h > 0 then\n"
+        "  local hn = get('health')\n"
+        "  if hn >= mh - 1 then F.god = nil return end\n"
+        "  local falling = F.god ~= nil and hn < F.god - 0.001\n"
+        "  F.god = hn\n"
+        "  if falling and hn <= h + 0.001 then error('zdrowie dalej spada mimo ustawiania – tryb boga nie działa') end\n"
+        "  return 'gra ogranicza maksimum zdrowia do ' .. text(hn) .. ' – tryb boga działa w tym limicie'\n"
+        "end\n",
+        "local sv = get('stamina') if sv < ms then s:SetState('stamina', ms) end\n"
+        "local sn = get('stamina')\n"
+        "if sn >= ms - 1 then F.stam = nil return end\n"
+        "local falling = F.stam ~= nil and sn < F.stam - 0.001\n"
+        "F.stam = sn\n"
+        "if falling and sn <= sv + 0.001 then error('wytrzymałość dalej spada mimo ustawiania') end\n"
+        "return 'gra ogranicza maksimum wytrzymałości do ' .. text(sn) .. ' – funkcja działa w tym limicie'\n",
         "s:SetState('hunger', 100) assert(get('hunger') >= 99, 'najedzenie nie wróciło do 100')\n",
         "s:SetState('exhaust', 100) assert(get('exhaust') >= 99, 'energia nie wróciła do 100')\n",
         "s:SetState('alcoholism', 0) assert(get('alcoholism') <= 1, 'poziom alkoholizmu nie spadł do zera')\n",
@@ -413,6 +445,8 @@ bool PlayerFeatures::usable() const { return state_.available && gate().availabl
 void PlayerFeatures::set_ammo_classes(std::function<std::vector<std::string>()> source) {
     ammo_source_ = std::move(source);
 }
+
+void PlayerFeatures::set_ammo_failed(std::function<bool()> failed) { ammo_failed_ = std::move(failed); }
 
 PlayerFeaturesView PlayerFeatures::view() const {
     const FeatureAvailability g = gate();  // off the lock: the callbacks never touch mutex_
@@ -566,14 +600,31 @@ void PlayerFeatures::on_main_tick(double now) {
 
     // SP-2: push the ammo-class set once, the first time ranged.infinite_ammo actually runs. Empty means
     // the item catalogue is not ready yet; it is retried on the next pass (the toggle no-ops until then).
-    if (pass.toggles[static_cast<int>(PlayerToggle::InfiniteAmmo)] && !ammo_loaded_ && ammo_source_) {
-        const std::vector<std::string> classes = ammo_source_();
-        if (!classes.empty() && channel_.ensure_out_cvar()) {
-            channel_.write_out("");
-            channel_.exec_lua(build_ammo_table_chunk(classes), "@KCD2Trainer-V2/ammo");
-            if (channel_.read_out() == "loaded") ammo_loaded_ = true;
+    const int ammo_i = static_cast<int>(PlayerToggle::InfiniteAmmo);
+    if (pass.toggles[ammo_i] && !ammo_loaded_) {
+        if (ammo_source_) {
+            const std::vector<std::string> classes = ammo_source_();
+            if (!classes.empty() && channel_.ensure_out_cvar()) {
+                channel_.write_out("");
+                channel_.exec_lua(build_ammo_table_chunk(classes), "@KCD2Trainer-V2/ammo");
+                if (channel_.read_out() == "loaded") ammo_loaded_ = true;
+            }
+        }
+        if (!ammo_loaded_) {
+            // C: the ammo catalogue is not ready. Do not run the top-up this pass and do not let it read as a
+            // quiet Sent (which claims it is working): Pending while the catalogue is still loading, Error if it
+            // failed to load.
+            pass.toggles[ammo_i] = false;
+            const bool failed = ammo_failed_ && ammo_failed_();
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (state_.on[ammo_i]) {
+                state_.state[ammo_i] = failed ? FeatureState::Error : FeatureState::Pending;
+                state_.toggle_note[ammo_i] = failed ? "nie udało się wczytać katalogu przedmiotów"
+                                                    : "czekam na katalog przedmiotów";
+            }
         }
     }
+    if (!pass.any()) return flush_log();  // nothing left to run (e.g. only infinite-ammo, still waiting)
 
     std::string reply;
     if (channel_.ensure_out_cvar()) {
@@ -608,8 +659,15 @@ void PlayerFeatures::on_main_tick(double now) {
                     // STATE-1: a clean pass. Active only if the toggle actually read its effect back; a toggle
                     // the game gives nothing to confirm with is Sent, never Active.
                     errors_[i] = 0;
-                    state_.state[i] = toggle_has_probe(t) ? FeatureState::Active : FeatureState::Sent;
-                    state_.toggle_note[i].clear();
+                    if (const std::string soft = soft_note(errors, toggle_id(i)); !soft.empty()) {
+                        // B: the pass worked but the game limits the achievable max - Sent with the caveat,
+                        // never a false Active and never the auto-off path.
+                        state_.state[i] = FeatureState::Sent;
+                        state_.toggle_note[i] = soft;
+                    } else {
+                        state_.state[i] = toggle_has_probe(t) ? FeatureState::Active : FeatureState::Sent;
+                        state_.toggle_note[i].clear();
+                    }
                     continue;
                 }
                 // STATE-1: the probe failed or the game refused. Error at once, with the game's own reason -
@@ -648,8 +706,9 @@ void PlayerFeatures::on_main_tick(double now) {
             } else if (pass.add_god_buff && state_.on[0]) {
                 buff_errors_ = buff_ok ? 0 : buff_errors_ + 1;
                 // STATE-1: do not wipe a reason the health probe set this pass - the buff being fine does not
-                // undo health falling.
-                if (buff_ok && state_.state[0] != FeatureState::Error) state_.toggle_note[0].clear();
+                // undo health falling (Error) nor the capped-max caveat (B: a soft-note Sent).
+                if (buff_ok && state_.state[0] != FeatureState::Error && state_.state[0] != FeatureState::Sent)
+                    state_.toggle_note[0].clear();
                 if (buff_errors_ == 3) {
                     // STATE-1: the immortality buff is refused but health top-up still works - degraded, so
                     // Sent (not a clean "działa"), with the game's wording.

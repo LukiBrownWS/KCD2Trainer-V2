@@ -127,6 +127,59 @@ TEST(player_toggle_turns_off_after_repeated_errors_but_survives_loading) {
     CHECK(has(r.f.view().toggle_note[1], "wyłączono"));
 }
 
+// B: god mode reads a capped max as working - a soft note (Sent) with a caveat - and stays on across many
+// passes. A real refusal would auto-off after 20 passes (2 s); this must not.
+TEST(player_god_mode_capped_max_is_sent_and_stays_on) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::GodMode, true);
+    r.game.reply = "ok;|player.god_mode:gra ogranicza maksimum zdrowia do 80.0000 – tryb boga działa w tym limicie|";
+    const int i = static_cast<int>(PlayerToggle::GodMode);
+    for (int k = 0; k < 100; ++k) r.tick(0.1);  // 10 s: far past the 2 s auto-off window
+    CHECK(r.f.view().on[i]);
+    CHECK(r.f.view().state[i] == FeatureState::Sent);
+    CHECK(has(r.f.view().toggle_note[i], "ogranicza maksimum"));
+}
+
+TEST(player_infinite_stamina_capped_max_is_sent_and_stays_on) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::InfiniteStamina, true);
+    r.game.reply = "ok;|player.inf_stamina:gra ogranicza maksimum wytrzymałości do 60.0000 – funkcja działa w tym limicie|";
+    const int i = static_cast<int>(PlayerToggle::InfiniteStamina);
+    for (int k = 0; k < 100; ++k) r.tick(0.1);
+    CHECK(r.f.view().on[i] && r.f.view().state[i] == FeatureState::Sent);
+    CHECK(has(r.f.view().toggle_note[i], "ogranicza maksimum"));
+}
+
+// B: a write that does nothing while the value keeps falling is a real Error (and will eventually auto-off).
+TEST(player_god_mode_falling_despite_the_write_is_an_error) {
+    Rig r;
+    r.f.set_toggle(PlayerToggle::GodMode, true);
+    r.game.reply = "ok;|player.god_mode=zdrowie dalej spada mimo ustawiania – tryb boga nie działa|";
+    r.tick();
+    const int i = static_cast<int>(PlayerToggle::GodMode);
+    CHECK(r.f.view().state[i] == FeatureState::Error);
+    CHECK(has(r.f.view().toggle_note[i], "zdrowie dalej spada"));
+}
+
+// C: ranged.infinite_ammo without the catalogue is Pending ("czekam na katalog przedmiotów"), never a quiet
+// Sent; once the catalogue has failed to load it is Error.
+TEST(player_infinite_ammo_is_pending_until_the_catalogue_then_error_on_failure) {
+    Rig r;
+    bool failed = false;
+    r.f.set_ammo_classes([] { return std::vector<std::string>{}; });  // catalogue not ready
+    r.f.set_ammo_failed([&failed] { return failed; });
+    r.f.set_toggle(PlayerToggle::InfiniteAmmo, true);
+    r.game.reply = "ok;|";
+    r.tick();
+    const int i = static_cast<int>(PlayerToggle::InfiniteAmmo);
+    CHECK(r.f.view().state[i] == FeatureState::Pending);
+    CHECK(has(r.f.view().toggle_note[i], "czekam na katalog"));
+    failed = true;
+    r.tick(0.6);  // past the toggle's own period, so it is re-evaluated
+    CHECK(r.f.view().state[i] == FeatureState::Error);
+    CHECK(has(r.f.view().toggle_note[i], "nie udało się wczytać"));
+}
+
 TEST(player_features_dump_chunk_when_requested) {
     const char* dir = std::getenv("KT_DUMP_SP_GRANT");
     if (!dir || !*dir) SKIP("needs KT_DUMP_SP_GRANT=<folder> (scripts/test.sh sets it)");

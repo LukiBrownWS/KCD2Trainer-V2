@@ -23,6 +23,20 @@ struct Page {
 const std::vector<Page>& pages();
 const Page& find_page(const std::string& id);  // unknown id = the ESP page
 
+// A card on a column page, with the exact option / toggle / action ids it holds. This is the single source
+// of truth for those ids, shared by the window (main_window draw_page / draw_esp_page) and the test that
+// checks every card id resolves to a toggle, action or option (UI-2) - so a mistyped id (the empty "Walka
+// mieczem" card bug) is a test failure, never a silent empty card. Pages that draw themselves without id
+// cards (survival, world, items, status, the attribute/skill cards of progress) are not listed here.
+struct MenuCard {
+    const char* page;
+    const char* title;
+    std::vector<std::string> ids;
+};
+const std::vector<MenuCard>& menu_cards();
+// The ids of the card (page, title); an empty, never-null vector when there is no such card.
+const std::vector<std::string>& card_ids(const char* page, const char* title);
+
 // What the window knows about its providers this frame. Everything may be missing.
 struct MenuInputs {
     bool multiplayer = false;                 // a KCD:MP session

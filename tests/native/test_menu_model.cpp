@@ -4,15 +4,25 @@
 // catalogue.
 #include "test.hpp"
 
+#include "config/options.hpp"
 #include "engine/player_features.hpp"
 #include "engine/script_channel.hpp"
 #include "engine/sp_game_actions.hpp"
+#include "render/hotkeys.hpp"
 #include "render/menu_model.hpp"
 
 using namespace kt;
 using namespace kt::render;
 
 namespace {
+
+// UI-2: an id resolves when it is a game toggle, a one-shot action, or an option (the same three that
+// any_row draws). The resolution is replicated here instead of calling can_show (which pulls in ImGui).
+bool resolves(const std::string& id) {
+    PlayerToggle t;
+    ActionKind k;
+    return find_toggle(id, t) || find_action(id, k) || find_option(id) != nullptr;
+}
 
 struct SilentChannel final : IScriptChannel {
     int calls = 0;
@@ -130,6 +140,26 @@ TEST(menu_knows_which_options_need_the_esp_provider) {
         CHECK(!option_needs_esp(id));
     // every option the ESP page lists, except the crosshair, needs it
     for (const std::string& id : find_page("esp").ids) CHECK(option_needs_esp(id) == (id.rfind("cross.", 0) != 0));
+}
+
+// UI-2: every id drawn as a card (menu_cards) and every id a page declares (pages().ids) resolves to a
+// toggle, action or option. A mistyped id - the "sword.max_weapon_skills" bug that drew an empty
+// "Umiejętności" card with no button - is a named failure here, never a silent empty card.
+TEST(every_card_and_page_id_resolves) {
+    for (const MenuCard& card : menu_cards())
+        for (const std::string& id : card.ids)
+            if (!resolves(id)) kt_test::fail(__FILE__, __LINE__, std::string("card ") + card.page + "/" + card.title + ": unknown id " + id);
+    for (const Page& p : pages())
+        for (const std::string& id : p.ids)
+            if (!resolves(id)) kt_test::fail(__FILE__, __LINE__, std::string("page ") + p.id + ": unknown id " + id);
+}
+
+// UI-2: the sword page's "Umiejętności" card really holds the "max it out" action, so its button is drawn.
+TEST(sword_skills_card_holds_the_max_weapon_skills_action) {
+    const std::vector<std::string>& ids = card_ids("sword", "Umiejętności");
+    CHECK(ids == std::vector<std::string>{action_id(ActionKind::MaxWeaponSkills)});
+    ActionKind k;
+    CHECK(find_action(action_id(ActionKind::MaxWeaponSkills), k) && k == ActionKind::MaxWeaponSkills);
 }
 
 TEST(menu_with_everything_working_has_every_page_available) {

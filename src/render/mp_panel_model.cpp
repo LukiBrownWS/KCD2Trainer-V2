@@ -43,7 +43,7 @@ std::vector<PanelLine> build_mp_panel(const MultiplayerState& s) {
     using K = PanelLine::Kind;
     std::vector<PanelLine> out;
     if (!s.is_multiplayer) {
-        out.push_back({K::Unavailable, "To nie jest sesja KCD:MP – trainer działa w trybie Single Player"});
+        out.push_back({K::Unavailable, "Nie wykryto serwera KCD:MP – status serwera niedostępny"});
         return out;
     }
 
@@ -101,7 +101,7 @@ GrantAvailability grant_availability(const GrantServiceView& g) {
     if (!g.available) {
         a.reason = g.unavailable_reason.empty() ? "uruchamianie" : g.unavailable_reason;
     } else if (g.local) {
-        a.state = A::Works;  // Single Player: no server rules to wait for
+        a.state = A::Works;  // local grant (the game itself): no server rules to wait for
     } else if (!g.caps.known) {
         a.state = g.caps_error.empty() ? A::Checking : A::Unavailable;
         a.reason = g.caps_error.empty() ? "pytam serwer o zasady" : g.caps_error;

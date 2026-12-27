@@ -107,6 +107,26 @@ TEST(hotkeys_quick_bar_uses_digits_only_while_its_key_is_held) {
     CHECK(handle_hotkeys(k.p, false, o, &a).show_quick_bar && a.v.on[kGod] && !o.on("esp.enabled"));
 }
 
+// STATE-1 (UI-2 A): the quick bar colours an entry by its measured state, exactly like the menu - green only
+// for Active, not merely because the switch is on. A game toggle reads toggle_state; a local UI switch is
+// Active when on, Inactive when off.
+TEST(quick_bar_colour_follows_the_measured_state_not_the_switch) {
+    LiveOptions o;
+    FakeActions a;
+    const std::size_t i = static_cast<std::size_t>(PlayerToggle::GodMode);
+    for (const FeatureState s : {FeatureState::Pending, FeatureState::Sent, FeatureState::Active, FeatureState::Error}) {
+        a.v.toggle_state[i] = s;
+        CHECK(quick_bar_state("player.god_mode", o, a.v) == s);  // the game toggle follows the measurement
+    }
+    a.v.on[i] = true;  // even switched on, an unmeasured (Inactive) toggle is not green
+    a.v.toggle_state[i] = FeatureState::Inactive;
+    CHECK(quick_bar_state("player.god_mode", o, a.v) == FeatureState::Inactive);
+    // a local UI switch takes effect at once: on -> Active, off -> Inactive
+    CHECK(quick_bar_state("cross.enabled", o, a.v) == FeatureState::Inactive);
+    o.set("cross.enabled", 1);
+    CHECK(quick_bar_state("cross.enabled", o, a.v) == FeatureState::Active);
+}
+
 TEST(hotkeys_panic_key_wins) {
     Keys k;
     LiveOptions o;

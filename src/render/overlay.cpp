@@ -72,7 +72,8 @@ void draw_quick_bar(const LiveOptions& o, const GameActionsView& v) {
                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
     if (ids.empty()) ImGui::TextUnformatted("Szybki pasek jest pusty – dodaj przełączniki do ulubionych (prawy przycisk myszy w menu)");
     for (std::size_t i = 0; i < ids.size(); ++i)
-        ImGui::TextColored(is_on(ids[i], o, v) ? kGreen : kGrey, "%d  %s", static_cast<int>((i + 1) % 10), label_of(ids[i]).c_str());
+        ImGui::TextColored(feature_state_colour(quick_bar_state(ids[i], o, v)), "%d  %s", static_cast<int>((i + 1) % 10),
+                           label_of(ids[i]).c_str());
     ImGui::End();
 }
 

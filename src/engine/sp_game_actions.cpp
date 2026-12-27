@@ -350,7 +350,7 @@ std::string body(const GameAction& a) {
         case ActionKind::Fly:
         case ActionKind::Count: break;
     }
-    return "fail('niedostępne w Single Player')\n";
+    return "fail('ta funkcja jest niedostępna')\n";
 }
 
 std::vector<std::string> split(const std::string& s, char sep) {
@@ -529,7 +529,7 @@ std::string ScriptGameActions::submit(const GameAction& a) {
     if (std::string why = validate_action(a); !why.empty()) return why;
     std::lock_guard<std::mutex> lock(mutex_);
     if (!state_.available) return state_.reason;
-    if (!state_.supports(a.kind)) return "niedostępne w Single Player";
+    if (!state_.supports(a.kind)) return "ta funkcja jest niedostępna";
     queue_.push_back({a, clock_()});
     state_.notes[static_cast<std::size_t>(a.kind)] = {ActionOutcome::Queued, "czeka na grę…"};
     return {};

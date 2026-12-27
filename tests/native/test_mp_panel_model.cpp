@@ -198,7 +198,8 @@ TEST(mp_panel_marks_a_dead_character) {
 TEST(mp_panel_outside_multiplayer_says_so) {
     kt::MultiplayerState s;
     const auto lines = build_mp_panel(s);
-    CHECK(has(lines, PanelLine::Kind::Unavailable, "nie jest sesja KCD:MP"));
+    // UI-2: a mode-neutral line (no "Single Player") - there is one program now (D21).
+    CHECK(has(lines, PanelLine::Kind::Unavailable, "Nie wykryto serwera KCD:MP"));
 }
 
 TEST(mp_panel_number_formatting_ignores_the_crt_locale) {
