@@ -1,7 +1,7 @@
 // UI-2: no text a UI model returns names a product mode. After UNIFY-1 / D21 there is one program, so no line
 // the menu draws may say "Single Player", the mode name "Multiplayer", or the phrase "w trybie". This walks
-// every UI model (build_mp_panel, build_mp_functions, build_diagnostics, esp_status_text, availability_label)
-// and the companion diagnosis that feeds the diagnostics, in a session with a server and without one.
+// the UI models (build_mp_functions, esp_status_text, availability_label) and the companion diagnosis that
+// feeds them, in a session with a server and without one. (UI-3 removed build_mp_panel and build_diagnostics.)
 #include "test.hpp"
 
 #include <memory>
@@ -11,7 +11,6 @@
 #include "contracts/companion_diagnosis.hpp"
 #include "contracts/item_grant.hpp"
 #include "contracts/multiplayer_state.hpp"
-#include "render/diagnostics_model.hpp"
 #include "render/esp_view.hpp"
 #include "render/menu_model.hpp"
 #include "render/mp_panel_model.hpp"
@@ -66,11 +65,6 @@ MultiplayerState silent_companion() {
 
 }  // namespace
 
-TEST(mp_panel_model_never_names_a_mode) {
-    for (const MultiplayerState& s : {with_server(), no_session(), silent_companion()})
-        for (const PanelLine& l : build_mp_panel(s)) check_clean("build_mp_panel", l.text);
-}
-
 TEST(mp_functions_model_never_names_a_mode) {
     GrantServiceView grant;
     items::RepoStatus catalog;
@@ -79,16 +73,6 @@ TEST(mp_functions_model_never_names_a_mode) {
             check_clean("build_mp_functions.name", f.name);
             check_clean("build_mp_functions.note", f.note);
             check_clean("build_mp_functions.reason", f.reason);
-        }
-}
-
-TEST(diagnostics_model_never_names_a_mode) {
-    GrantServiceView grant;
-    MenuInputs menu;  // nothing built: the player pages explain themselves, none names a mode
-    for (const MultiplayerState& s : {with_server(), no_session(), silent_companion()})
-        for (const DiagnosticLine& l : build_diagnostics(menu, s, grant)) {
-            check_clean("build_diagnostics.area", l.area);
-            check_clean("build_diagnostics.reason", l.reason);
         }
 }
 

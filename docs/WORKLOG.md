@@ -1,5 +1,34 @@
 
-## 2026-12-28 — INDEP-3: prawdziwy test zapisu ustawień i izolacja błędów ESP (gałąź `ralph/kcd2trainer-v2-054`, zadanie 95)
+## 2026-12-28 — UI-3: usunięcie diagnostyki, listy funkcji i companiona z menu (gałąź `ralph/kcd2trainer-v2-054`, zadanie 96)
+
+Decyzja właściciela po obejrzeniu menu w grze: „To miało być skasowane. Nie życzę sobie takich funkcji.” Implementacja +
+testy (TDD, RED→GREEN), nie analiza. HEAD przed: `a8ac235`. Szczegóły decyzji: `DECISIONS.md` D27 (zastępuje część D20).
+
+- **Strona Status → dokładnie trzy linie** (wersja, stan trainera, sesja). Nowy pełny model treści strony
+  `src/render/status_page_model.{hpp,cpp}` (`status_page_lines()`, bez ImGui, warstwa B); `MainWindow::draw_status` tylko
+  wypisuje te linie. Przykładowy narysowany tekst strony:
+  - poza KCD:MP: `Wersja: 0.1.0` / `Stan trainera: działa` / `Sesja: gra podstawowa`
+  - w sesji KCD:MP 0.54.0: `Wersja: 0.1.0` / `Stan trainera: działa` / `Sesja: KCD:MP 0.54.0`
+- **Usunięte ze strony Status (realnie):** sekcja „Diagnostyka: dlaczego coś jest niedostępne” (tabela Gdzie/Powód), tabela
+  „Funkcje”, karta „Companion serwera (kt_vitals)” (Adres, Port TCP, Zapisz i połącz), panel „Sesja” z danymi serwera/postaci,
+  odczyt postaci, licznik klatek, stan renderera. Podpis strony „Stan trainera i lista funkcji” → „Stan trainera”.
+- **Usunięty martwy kod po tych sekcjach:** `render/diagnostics_model.{hpp,cpp}`, `render/mp_panel.{hpp,cpp}`,
+  `render/proof_of_life.{hpp,cpp}`, `render/player_state_panel.{hpp,cpp}`, `build_mp_panel`/`PanelLine`, `status_label`, pola
+  `companion_*` w `MainWindow`. Testy usuniętego kodu zniknęły razem z nim: `test_diagnostics_model.cpp`,
+  `test_mp_panel_model.cpp`, dwa testy z `test_ui_no_mode_wording.cpp`.
+- **Nowe testy:** `test_status_page.cpp` (4: dokładnie 3 linie poza i w sesji KCD:MP, linia sesji z wersją klienta, stan
+  trainera przy błędzie — i brak każdego usuniętego napisu: „Diagnostyka”, „Companion”, „companion”, „Port TCP”, „przewagi”,
+  „blokuje skrypty”, „niezaimplementowana”, „Renderer D3D12”, „Klatki”, „Funkcje”). `test_main_window_status.cpp` (2: headless
+  `MainWindow::frame()` rysuje z sesją KCD:MP i bez). Powód w logu raz na zmianę stanu: `test_mp_poller_logs_only_state_changes`
+  (bez zmian). `companion_host` przez `settings.json` round-trip: `test_settings` (bez zmian).
+- **Bez zmian:** logika dostępności (`contracts/availability`, `page_availability`, `build_mp_functions`), dane rejestru,
+  protokół, nadawanie przedmiotów, `settings.cpp` (companion_host dalej wczytywany/zapisywany). Companion dalej konfigurowalny
+  przez `mp.ini`/`settings.json`, tylko bez pola w menu.
+- **Wynik:** czysty build Release `build-054`; **587 testów (580 PASS, 0 FAIL, 7 SKIP live)**, Lua 0 błędów (`sp_features`
+  211, kontrakt SDK 27), `check_layers`/`check_targets`/`check_distribution: OK`. Smoke DLL pominięty (`--no-smoke`: działał
+  `KcdMp_launcher.exe` PID 30816 — nic nie wstrzyknięto, nic nie zamknięto). Codex niedostępny (limit do 2027-01-14) — tylko
+  własny przegląd diffu. SHA256: DLL `49ce7c7b…4566`, EXE `72fac7ec…1edb`, ItemGiver `16f5f6fe…7d3e`. **Wygląd w grze 0.54.0:
+  nie sprawdzony (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`).**
 
 Domknięcie dwóch braków po INDEP-2 (zadanie 63, `bdff72c`). Implementacja + testy, nie sama analiza. HEAD przed: `3afe3df`.
 

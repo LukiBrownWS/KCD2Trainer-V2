@@ -55,7 +55,7 @@ const std::vector<Page>& pages() {
             {"world", "ŚWIAT", "Świat", "Teleportacja, czas, pogoda i mapa",
              with(toggles({T::FastTravel}), {A::TeleportMarker, A::RevealMap, A::SaveGame}), false},
             {"settings", "SYSTEM", "Ustawienia", "Klawisze, wygląd i profil", options({"ui."}), true},
-            {"status", "SYSTEM", "Status", "Stan trainera i lista funkcji", {}, false},
+            {"status", "SYSTEM", "Status", "Stan trainera", {}, false},
         };
     }();
     return k;

@@ -123,7 +123,7 @@ std::string describe_grant_result(const GrantResult& g) {
             const std::string known = g.code == kAddressLinkReadOnly ? address_link_read_only_text() : refusal_text(g.code);
             const std::string text = !known.empty() ? known : g.message.empty() ? g.code : g.message;
             // The result of what the player just did stays short. For a missing grant module the longer "only the
-            // server's operator can change this" hint is on the Status page (render/diagnostics_model).
+            // server's operator can change this" hint is in trainer.log (UI-3), not shown in the menu.
             return "Odmowa: " + text + (g.code.empty() ? "" : " [" + g.code + "]");
         }
         case GrantState::NotDelivered:

@@ -9,30 +9,17 @@
 #include "catalog/item_search.hpp"
 #include "core/guard.hpp"
 #include "core/log.hpp"
-#include "render/diagnostics_model.hpp"
 #include "render/draw_guard.hpp"
 #include "render/item_browser_panel.hpp"
 #include "render/menu_model.hpp"
-#include "render/mp_panel.hpp"
 #include "render/mp_panel_model.hpp"
 #include "render/overlay.hpp"
-#include "render/player_state_panel.hpp"
-#include "render/proof_of_life.hpp"
+#include "render/status_page_model.hpp"
 #include "render/ui_common.hpp"
 #include "render/ui_widgets.hpp"
 
 namespace kt::render {
 namespace {
-const char* status_label(FeatureStatus s) {
-    switch (s) {
-        case FeatureStatus::Implemented: return "zaimplementowana";
-        case FeatureStatus::Tested: return "przetestowana (testy)";
-        case FeatureStatus::RealGameVerified: return "potwierdzona w grze";
-        case FeatureStatus::Unavailable: return "niedostępna";
-        case FeatureStatus::NotImplemented: return "niezaimplementowana";
-    }
-    return "?";
-}
 bool is_colour(const std::string& id) {
     const OptionDef* d = find_option(id);
     return d && d->kind == OptionKind::Colour && id != "esp.enemy.colour" && id != "cross.colour";  // the rest sit next to a switch
@@ -371,8 +358,8 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
     const PageAvailability avail = page_availability(id, menu_inputs(s, c));
     ImGui::BeginChild(p.id);  // each page scrolls on its own
     // The page still opens: what does not need the missing provider (the crosshair, settings) stays usable.
-    // What cannot be used is greyed out and says "niedostępne" in its own row; why is spelled out once, on
-    // the Status page (draw_diagnostics) and in the log - never as a block at the top of a page (UI-1).
+    // What cannot be used is greyed out and says "niedostępne" in its own row; the reason is in trainer.log
+    // (logged once per state change), never shown in the menu (UI-1/UI-3).
     // The item browser shows its catalogue's state itself.
     if (id == "items") {
         if (!s.items) ImGui::TextUnformatted("Uruchamianie…");
@@ -383,7 +370,7 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
                 s.items->draw_own_inventory(s.multiplayer->get_multiplayer_state(), s.icon_texture);
             });
     } else if (id == "status") {
-        draw_status(s, c, frame_count, status);
+        draw_status(s, status);
     } else if (id == "favourites") {
         draw_favourites(c);
     } else if (id == "settings") {
@@ -471,8 +458,8 @@ void MainWindow::draw_favourites(RowContext& c) {
 }
 
 void MainWindow::draw_esp_page(const UiServices& s, RowContext& c) {
-    // Unavailable: the ESP rows are greyed out and say "niedostępne" (c.esp_unavailable); the reason is on the
-    // Status page. The crosshair is drawn locally and keeps working.
+    // Unavailable: the ESP rows are greyed out and say "niedostępne" (c.esp_unavailable); the reason is in
+    // trainer.log. The crosshair is drawn locally and keeps working.
     if (s.esp && esp_reason_safe(s.esp).empty() && !s.multiplayer && !esp_status_.empty())
         ImGui::TextWrapped("%s", esp_status_.c_str());
     if (!begin_columns("columns")) return;
@@ -659,94 +646,15 @@ void MainWindow::draw_toast(const OperationHistory* history) {
     ImGui::End();
 }
 
-// The server session and companion live on the Status page now - there is no separate Multiplayer tab
-// (UNIFY-1). The session card shows whatever this session is; the companion settings are always usable.
-void MainWindow::draw_server_section(const UiServices& s) {
+// UI-3: the Status page is exactly three short lines - version, trainer state, session - and nothing else.
+// The diagnostics table, the feature table, the companion card, the server data and the player read were
+// removed by owner decision; a function that is unavailable says "niedostępne" on its own page, and the
+// reason for it is in trainer.log (logged once per state change), not in the menu. status_page_lines() is
+// the whole content as data, so the UI-3 test can insist nothing else is drawn here.
+void MainWindow::draw_status(const UiServices& s, RendererStatus status) {
     const MultiplayerState state = s.multiplayer ? s.multiplayer->get_multiplayer_state() : MultiplayerState{};
-    if (begin_card("Sesja")) draw_multiplayer_panel(state);
-    end_card();
-    if (!s.settings) return;
-    if (!companion_loaded_) {
-        const Settings c = s.settings->get();
-        std::snprintf(companion_host_, sizeof(companion_host_), "%s", c.companion_host.c_str());
-        companion_port_ = c.companion_port;
-        companion_loaded_ = true;
-    }
-    if (begin_card("Companion serwera (kt_vitals)")) {
-        ImGui::SetNextItemWidth(280);
-        ImGui::InputTextWithHint("Adres", "puste = companion wyłączony", companion_host_, sizeof(companion_host_));
-        ImGui::SetNextItemWidth(140);
-        ImGui::InputInt("Port TCP", &companion_port_, 0);
-        if (ImGui::Button("Zapisz i połącz")) {
-            const std::string host = companion_host_;
-            if (!host.empty() && !valid_companion_host(host)) companion_note_ = "nieprawidłowy adres";
-            else if (companion_port_ < 1 || companion_port_ > 65535) companion_note_ = "port musi być w zakresie 1–65535";
-            else {
-                s.settings->update([&](Settings& c) {
-                    c.companion_host = host;
-                    c.companion_port = static_cast<std::uint16_t>(companion_port_);
-                });
-                if (s.apply_companion) s.apply_companion(s.settings->get().mp_config());
-                companion_note_ = "zapisano";
-            }
-        }
-        if (!companion_note_.empty()) {
-            ImGui::SameLine();
-            ImGui::TextUnformatted(companion_note_.c_str());
-        }
-    }
-    end_card();
-}
-
-// The one place where the reason a function is unavailable is spelled out (UI-1); every other page only
-// greys the function out and says "niedostępne". The same reasons are in trainer.log.
-void MainWindow::draw_diagnostics(const UiServices& s, const RowContext& c) {
-    ImGui::SeparatorText("Diagnostyka: dlaczego coś jest niedostępne");
-    const std::vector<DiagnosticLine> lines =
-        build_diagnostics(menu_inputs(s, c), s.multiplayer ? s.multiplayer->get_multiplayer_state() : MultiplayerState{},
-                          s.items ? s.items->grant_view() : GrantServiceView{});
-    if (lines.empty()) {
-        ImGui::TextDisabled("Nic nie jest niedostępne.");
-        return;
-    }
-    if (!ImGui::BeginTable("diagnostics", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp))
-        return;
-    ImGui::TableSetupColumn("Gdzie", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    ImGui::TableSetupColumn("Powód", ImGuiTableColumnFlags_WidthStretch, 4.0f);
-    ImGui::TableHeadersRow();
-    for (const DiagnosticLine& l : lines) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextWrapped("%s", l.area.c_str());
-        ImGui::TableSetColumnIndex(1);
-        ImGui::TextWrapped("%s", l.reason.c_str());
-    }
-    ImGui::EndTable();
-}
-
-void MainWindow::draw_status(const UiServices& s, const RowContext& c, std::uint64_t frame_count, RendererStatus status) {
-    draw_proof_of_life(frame_count, status);
-    draw_server_section(s);
-    if (!s.multiplayer && s.player_state) draw_player_state_panel(s.player_state->get_player_state());
-    draw_diagnostics(s, c);
-    if (!s.registry) return;
-    ImGui::SeparatorText("Funkcje");
-    if (!ImGui::BeginTable("features", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp))
-        return;
-    ImGui::TableSetupColumn("Funkcja", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    ImGui::TableSetupColumn("Stan", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableSetupColumn("Uwagi", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-    ImGui::TableHeadersRow();
-    for (const auto& f : s.registry->all()) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted(f.id.c_str());
-        ImGui::TableSetColumnIndex(1);
-        ImGui::TextUnformatted(status_label(f.status));
-        ImGui::TableSetColumnIndex(2);
-        ImGui::TextWrapped("%s", f.reason.c_str());
-    }
-    ImGui::EndTable();
+    for (const std::string& line : status_page_lines(KT_VERSION, status, s.multiplayer ? &state : nullptr))
+        ImGui::TextUnformatted(line.c_str());
 }
 
 }  // namespace kt::render

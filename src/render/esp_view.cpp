@@ -113,7 +113,7 @@ std::string metres(double v) { return std::to_string(static_cast<long long>(std:
 std::string esp_status_text(bool has_source, const std::string& reason, const EspRequest& request, const EspFrame& frame,
                             std::size_t drawn) {
     if (!request.any()) return {};
-    // Drawn over the game: only the short status. Why is on the Status page (render/diagnostics_model).
+    // Drawn over the game: only the short status, one word when unavailable. The reason is in trainer.log.
     if (!has_source || !reason.empty()) return std::string("ESP ") + kUnavailableLabel;
     if (!frame.valid) return "ESP: czekam na dane z gry (brak aktualnego odczytu kamery – np. menu, wczytywanie albo gra nie odpowiada)";
     if (!frame.entities) return "ESP: kamera odczytana, lista obiektów jeszcze nie gotowa";

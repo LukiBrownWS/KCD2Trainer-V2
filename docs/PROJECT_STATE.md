@@ -233,6 +233,21 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`. Smoke DLL pominięty (`--no-smoke`: działały
   `KingdomCome.exe` i `KcdMp_launcher.exe`; nic nie wstrzyknięto, nic nie zamknięto). Codex niedostępny (limit do
   2027-01-14) — przegląd tylko własny. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`).**
+  **Zadanie 96 kolejki (2026-12-28, UI-3, D27): usunięcie diagnostyki, listy funkcji i companiona z menu (decyzja właściciela).**
+  Strona Status to teraz **dokładnie trzy linie** (wersja, stan trainera, sesja) przez nowy `render/status_page_model.{hpp,cpp}`
+  (`status_page_lines()`, bez ImGui); `MainWindow::draw_status` tylko je wypisuje. Narysowany tekst: poza KCD:MP `Wersja: 0.1.0`
+  / `Stan trainera: działa` / `Sesja: gra podstawowa`; w sesji KCD:MP `… / Sesja: KCD:MP 0.54.0`. Usunięte realnie ze strony
+  Status: sekcja Diagnostyka (tabela Gdzie/Powód), tabela Funkcje, karta Companion (Adres/Port TCP/Zapisz i połącz), panel Sesja
+  z danymi serwera i postaci, odczyt postaci, licznik klatek, stan renderera. Usunięty martwy kod: `diagnostics_model`,
+  `mp_panel`, `proof_of_life`, `player_state_panel`, `build_mp_panel`/`PanelLine`, `status_label`, pola `companion_*` w
+  `MainWindow`. Powód niedostępności nie jest już pokazywany w menu nigdzie — wyłącznie w `trainer.log`, raz na zmianę stanu
+  (`mp_poller::publish_change`, silnik/`trainer_entry`); strony dalej pokazują jedno słowo „niedostępne”. `companion_host` dalej
+  w `settings.json` (bez pola w menu). Logika dostępności, `build_mp_functions`, dane rejestru, protokół i nadawanie bez zmian.
+  Nowe testy: `test_status_page` (4), `test_main_window_status` (2, headless `frame()` z sesją i bez). Usunięte testy razem z
+  kodem: `test_diagnostics_model`, `test_mp_panel_model`, dwa z `test_ui_no_mode_wording`. 587 testów (580 PASS, 0 FAIL, 7 SKIP
+  live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, czysty build `build-054`. Smoke DLL
+  pominięty (`--no-smoke`: działał `KcdMp_launcher.exe`). Codex niedostępny (limit do 2027-01-14). **Wygląd w grze 0.54.0: nie
+  sprawdzony (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

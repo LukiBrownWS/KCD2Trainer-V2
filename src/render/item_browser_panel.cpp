@@ -253,8 +253,8 @@ void ItemBrowserPanel::draw_grant_status(const GrantServiceView& v) {
         ImGui::TextUnformatted("Uruchamianie…");
         return;
     }
-    // Whether adding works: one word. Why not (the companion is silent, the server turned it off, ...) is on the
-    // Status page and in the log (UI-1). What the player just did (error_, the result below) stays.
+    // Whether adding works: one word. Why not (the server turned it off, no answer, ...) is in trainer.log
+    // (UI-1/UI-3), never in the menu. What the player just did (error_, the result below) stays.
     const GrantAvailability can = grant_availability(v);
     if (can.state != Availability::Works) ImGui::TextDisabled("%s", availability_label(can.state));
     if (!error_.empty()) coloured_text(kOrange, error_);

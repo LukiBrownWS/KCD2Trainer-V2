@@ -70,9 +70,8 @@ private:
     void draw_movement(RowContext& c);  // SP-4: speed, noclip, super jump
     void draw_stealth(RowContext& c);   // SP-4: invisibility, stealth boost, clear wanted
     void draw_settings(const UiServices& s, RowContext& c);
-    void draw_server_section(const UiServices& s);
-    void draw_status(const UiServices& s, const RowContext& c, std::uint64_t frame_count, RendererStatus status);
-    void draw_diagnostics(const UiServices& s, const RowContext& c);  // the one place that spells a reason out
+    // UI-3: the Status page is exactly three short lines (version, trainer state, session) and nothing else.
+    void draw_status(const UiServices& s, RendererStatus status);
     void draw_toast(const OperationHistory* history);  // the newest result, for a few seconds
     void notify(HistoryResult result, std::string text);
 
@@ -94,10 +93,6 @@ private:
 
     PlayerTabState player_;
     WorldTabState world_;
-    bool companion_loaded_ = false;
-    char companion_host_[254] = {};
-    int companion_port_ = 0;
-    std::string companion_note_;
     std::uint64_t history_seen_ = 0;
     HistoryEntry toast_;
     double toast_until_ = 0;

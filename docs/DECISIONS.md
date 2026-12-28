@@ -661,3 +661,36 @@ z nim samym.
 `check_distribution: OK`, **DLL SMOKE PASSED**, czysty build Release `build-054`. Przegląd Codex niedostępny (limit do
 2027-01-14) — tylko własny przegląd diffu. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST — ESP przez 10 min
 i po wczytaniu zapisu, `MP_REAL_TEST_REPORT.md`, sekcja ESP-1).**
+
+## D27 — Strona Status to trzy linie; powody niedostępności tylko w logu (2026-12-28, UI-3, decyzja właściciela, zadanie 96)
+
+Decyzja właściciela po obejrzeniu menu w grze: „To miało być skasowane. Nie życzę sobie takich funkcji.” **Zastępuje część
+D20**: powody niedostępności **nie są już pokazywane w menu nigdzie** (ani na stronie Status) — są wyłącznie w `trainer.log`.
+Strona Status nie jest już miejscem, w którym cokolwiek się „tłumaczy”.
+
+- **Strona Status = dokładnie trzy krótkie linie:** wersja, stan trainera, sesja. Nowy model `render/status_page_model.{hpp,cpp}`
+  (`status_page_lines()`, bez ImGui, warstwa B) jest całą treścią strony; `MainWindow::draw_status` tylko wypisuje te linie,
+  po jednej na wiersz. Dzięki temu test może zażądać, że nie rysuje się tam nic więcej (`test_status_page.cpp`, 4 testy).
+  „Stan trainera” to jedno słowo z `RendererStatus` (`działa`/`błąd`/`uruchamianie…`), nie techniczna linia „Renderer D3D12”.
+  „Sesja” to `gra podstawowa` albo `KCD:MP <wersja klienta>` — bez trybu produktu (D21), bez danych serwera, bez companiona.
+- **Usunięte ze strony Status (realnie, nie zwinięte/przeniesione):** sekcja „Diagnostyka: dlaczego coś jest niedostępne”
+  (tabela Gdzie/Powód), tabela „Funkcje” (id/stan/uwagi), karta „Companion serwera (kt_vitals)” (Adres, Port TCP, Zapisz i
+  połącz), panel „Sesja” z danymi serwera i postaci, odczyt postaci (`draw_player_state_panel`), licznik klatek i stan
+  renderera (`draw_proof_of_life`).
+- **Usunięty martwy kod po tych sekcjach:** `render/diagnostics_model.{hpp,cpp}` (model diagnostyki), `render/mp_panel.{hpp,cpp}`
+  (`draw_multiplayer_panel`), `render/proof_of_life.{hpp,cpp}`, `render/player_state_panel.{hpp,cpp}`, `build_mp_panel`/`PanelLine`
+  i funkcja `status_label` oraz pola `companion_*` w `MainWindow`. Testy usuniętego kodu znikają razem z nim
+  (`test_diagnostics_model.cpp`, `test_mp_panel_model.cpp`; dwa testy z `test_ui_no_mode_wording.cpp`).
+- **Zachowane (kontrakt/dane bez zmian):** logika dostępności (`contracts/availability`, `scripts_allowed`, `page_availability`),
+  `build_mp_functions`/`grant_availability`/`own_inventory_availability` (logika dostępności MP, testowana w `test_mp_inventory`),
+  dane rejestru funkcji, protokół, logika nadawania. `companion_host`/`companion_port` dalej wczytywane i zapisywane w
+  `settings.json` (`test_settings` round-trip) — tylko bez pola w menu. Companion dalej konfigurowalny przez `mp.ini`/`settings.json`.
+- **„niedostępne” i powody.** Funkcja/strona bez dostępu dalej pokazuje jedno słowo „niedostępne” (`kUnavailableLabel`, UI-1,
+  `ui_widgets`). Powód jest tylko w logu, raz na zmianę stanu: companion/sesja przez `mp_poller::publish_change`
+  (`test_mp_poller_logs_only_state_changes`), funkcje gry przez `trainer_entry`/silnik. Żaden tekst UI nie odsyła do companiona.
+  Zostaje: wynik akcji użytkownika (krótki powód przy funkcji) i działający status ESP (liczby obiektów).
+
+**Dowód:** czysty build Release `build-054`; 587 testów (580 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów (`sp_features` 211,
+kontrakt SDK 27), `check_layers`/`check_targets`/`check_distribution: OK`. Smoke DLL pominięty (`--no-smoke`: działał
+`KcdMp_launcher.exe`, PID 30816 — nie wstrzyknięto, nie zamknięto). Przegląd Codex niedostępny (limit do 2027-01-14) — tylko
+własny przegląd diffu. **Wygląd w grze z klientem 0.54.0: nie sprawdzony (NEEDS HUMAN TEST — `MP_REAL_TEST_REPORT.md`).**

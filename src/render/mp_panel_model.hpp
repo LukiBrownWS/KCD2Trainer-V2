@@ -1,5 +1,6 @@
-// What the "Multiplayer (KCD:MP)" panel shows, as plain data - so every line (and every honest
-// "Unavailable" reason) is unit-testable without ImGui. mp_panel.cpp only draws these lines.
+// The multiplayer availability models, as plain data - so every "Unavailable" reason is unit-testable
+// without ImGui. UI-3 removed the on-screen session panel; what stays here is the availability logic the
+// item browser and the function list rely on.
 #pragma once
 #include <string>
 #include <vector>
@@ -10,15 +11,6 @@
 #include "render/status_label.hpp"
 
 namespace kt::render {
-
-struct PanelLine {
-    // Unavailable: kUnavailableLabel, never a reason. Checking: the probe has not answered yet ("sprawdzam…").
-    enum class Kind { Heading, Text, Unavailable, Checking, Note };
-    Kind kind;
-    std::string text;
-};
-
-std::vector<PanelLine> build_mp_panel(const MultiplayerState& state);
 
 // Which multiplayer functions work on the current server, and why the others do not.
 enum class Availability { Works, Checking, Unavailable };

@@ -97,7 +97,7 @@ bool is_mouse_type_raw_input_header(DWORD dw_type);
 // mechanism this comment warns against.) Pure logic over a bool, host-testable without a live
 // ImGui context (same pattern as should_swallow() above). Wired into production by
 // Dx12Renderer::draw_frame() (dx12_renderer.cpp), in the same Present-thread per-frame flow that
-// already reads menu_toggle_.is_open() (for draw_proof_of_life()) and calls
+// already reads menu_toggle_.is_open() (for the menu window) and calls
 // publish_want_capture_flags() right after ImGui::Render().
 bool desired_mouse_draw_cursor(bool menu_open);
 

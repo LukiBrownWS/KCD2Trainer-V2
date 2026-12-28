@@ -41,7 +41,7 @@ target_include_directories(kt_core PUBLIC src)
 add_library(kt_ui_model STATIC
   src/render/input_toggle.cpp src/render/mp_panel_model.cpp src/render/esp_view.cpp src/render/hotkeys.cpp
   src/render/item_browser_model.cpp src/render/item_grant_form.cpp src/render/inventory_view.cpp
-  src/render/menu_model.cpp src/render/diagnostics_model.cpp)
+  src/render/menu_model.cpp src/render/status_page_model.cpp)
 target_link_libraries(kt_ui_model PUBLIC kt_core)
 
 # C. Game Data Providers: native engine access (PE/AOB/RTTI/gEnv, tick hook) and the game's files.
@@ -124,8 +124,8 @@ endif()
 # ---------------- D3D12/DXGI vtable hook + Dx12Renderer (Stage 2A renderer core) ----------------
 if(WIN32)
   set(KT_V2_RENDER_SOURCES src/render/dx12_hook.cpp src/render/dx12_renderer.cpp src/render/win32_input.cpp
-    src/render/liveness_diagnostic.cpp src/render/proof_of_life.cpp src/render/player_state_panel.cpp
-    src/render/mp_panel.cpp src/render/item_browser_panel.cpp src/render/player_features_panel.cpp
+    src/render/liveness_diagnostic.cpp
+    src/render/item_browser_panel.cpp src/render/player_features_panel.cpp
     src/render/world_panel.cpp src/render/main_window.cpp src/render/ui_widgets.cpp src/render/overlay.cpp
     src/render/draw_guard.cpp src/render/ui_font.cpp)
   add_library(kt_v2_render STATIC ${KT_V2_RENDER_SOURCES})
