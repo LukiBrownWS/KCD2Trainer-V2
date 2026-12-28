@@ -286,6 +286,22 @@ Ta zasada obowiązuje w każdej przyszłej sesji, przy każdym zadaniu i przy ka
 
 Najpierw zapisz tę dyrektywę we wszystkich wymaganych miejscach, następnie zweryfikuj jej trwałość i przedstaw raport. Nie rozpoczynaj innych zadań.
 
+# NIEZMIENNA DYREKTYWA WŁAŚCICIELA – ESP
+
+ESP jest obowiązkową, docelową funkcją KCD2Trainer. Ma działać i nie wolno go usuwać, porzucać, degradować ani uznawać za funkcję zbędną.
+
+Wymagania:
+
+1. ESP pozostaje w rejestrze funkcji, menu, implementacji i planie rozwoju.
+2. Błąd pojedynczego skanowania, dostawcy, klatki lub strony nie może trwale wyłączać ESP.
+3. ESP musi samodzielnie odzyskiwać działanie po przejściowym błędzie.
+4. Niedostępność obecnego kanału skryptowego nie jest zgodą na usunięcie ESP ani zmianę wymagania właściciela.
+5. Jeśli aktualna architektura nie pozwala uruchomić ESP w danym środowisku, należy wskazać konkretną przeszkodę techniczną i pozostawić funkcję jako nierozwiązaną, obowiązkową pozycję projektu.
+6. Każda zmiana dotycząca ESP wymaga testu regresyjnego potwierdzającego, że funkcja nie została przypadkowo wyłączona przez awarię innego modułu.
+
+Nie podejmuj samodzielnie decyzji o rezygnacji z ESP. Wymaganie właściciela jest nadrzędne wobec sugestii dotyczących ograniczania zakresu projektu.
+
+
 # GŁÓWNE POLECENIE PROJEKTOWE — KCD2TRAINER
 ## PRIORYTET: PRZEBUDOWA I DZIAŁAJĄCY PROGRAM
 
