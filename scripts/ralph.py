@@ -156,6 +156,25 @@ def run_bounded(command, timeout, **options):
         return TIMED_OUT
 
 
+def run_capture(command, timeout):
+    """Like run_bounded, but captures stdout and returns it. On timeout the whole process tree is
+    terminated through the job object (no orphaned child can keep running), and TIMED_OUT is returned
+    as the code. Used for the short git reads below so one of them can never wedge the runner."""
+    api, job = kill_on_close_job()
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             encoding="utf-8", errors="replace")
+    if not api.AssignProcessToJobObject(job, int(child._handle)):
+        child.kill()
+        raise OSError(ctypes.get_last_error(), "cannot put the child into its job object")
+    try:
+        out, _ = child.communicate(timeout=timeout or None)
+    except subprocess.TimeoutExpired:
+        api.TerminateJobObject(job, TIMED_OUT)
+        out, _ = child.communicate()
+        return TIMED_OUT, out or ""
+    return child.returncode, out or ""
+
+
 def cmd_guard(args):
     """--runner: the only runner of this queue, for as long as it lives. Otherwise: one bounded agent run."""
     command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
@@ -183,12 +202,52 @@ def find(data, task_id):
     raise SystemExit(f"ralph: nie ma zadania {task_id}")
 
 
-def git(*args):
+class GitError(Exception):
+    """A git command that could not be run cleanly: a timeout, a non-zero exit, or it would not start.
+    Carries the command and the reason so a caller can record exactly what failed - never a silent "" that
+    would read as an empty result (e.g. "no commits")."""
+    def __init__(self, args, reason):
+        super().__init__(reason)
+        self.command = "git " + " ".join(str(a) for a in args)
+        self.reason = reason
+
+
+def git_timeout():
     try:
-        done = subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="replace")
-    except OSError:
+        return max(1, int(os.environ.get("RALPH_GIT_TIMEOUT", "30")))
+    except ValueError:
+        return 30
+
+
+def run_git(args, timeout=None):
+    """Runs git bounded by git_timeout() in its own kill-on-close job, so a hung git (and any child it
+    spawned, e.g. a pager or a credential helper) is terminated instead of wedging the runner forever.
+    Returns (returncode, stdout); the code is TIMED_OUT when the timeout fired."""
+    try:
+        return run_capture(["git", *args], timeout if timeout is not None else git_timeout())
+    except OSError as error:
+        raise GitError(args, f"nie można uruchomić git ({error})")
+
+
+def git(*args):
+    """Best-effort read for non-critical callers: bounded, and "" on any failure. Never raises, never hangs.
+    Not for a decision that must tell a real error apart from genuinely empty output - use git_checked."""
+    try:
+        code, out = run_git(args)
+    except GitError:
         return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
+    return out.strip() if code == 0 else ""
+
+
+def git_checked(*args):
+    """Strict read: the stripped stdout on success; raises GitError on a timeout or a non-zero exit. A git
+    failure is therefore never mistaken for an empty result, so cmd_finish cannot turn it into a false done."""
+    code, out = run_git(args)
+    if code == TIMED_OUT:
+        raise GitError(args, f"git nie odpowiedział w {git_timeout()} s")
+    if code != 0:
+        raise GitError(args, f"git zakończył się kodem {code}")
+    return out.strip()
 
 
 def cmd_task(args):
@@ -349,16 +408,25 @@ def cmd_next(args):
     print(task["id"])
 
 
-def dirty_files():
-    """Uncommitted and untracked paths of the work directory (nothing outside a repository)."""
+def dirty_files(strict=False):
+    """Uncommitted and untracked paths of the work directory (nothing outside a repository). Bounded by
+    git_timeout(). Best-effort by default (returns an empty set on a git failure); when strict, a git
+    failure raises GitError instead, so cmd_finish does not mistake a broken `git status` for a clean tree."""
     try:
-        done = subprocess.run(["git", "-c", "core.autocrlf=true", "status", "--porcelain", "--untracked-files=all"],
-                              capture_output=True, encoding="utf-8", errors="replace")
-    except OSError:
+        code, out = run_git(["-c", "core.autocrlf=true", "status", "--porcelain", "--untracked-files=all"])
+    except GitError:
+        if strict:
+            raise
         return set()
-    if done.returncode:
+    if code == TIMED_OUT:
+        if strict:
+            raise GitError(["status"], f"git status nie odpowiedział w {git_timeout()} s")
         return set()
-    return {line[3:] for line in done.stdout.splitlines() if not line[3:].startswith(".ralph/")}
+    if code:
+        if strict:
+            raise GitError(["status"], f"git status zakończył się kodem {code}")
+        return set()
+    return {line[3:] for line in out.splitlines() if not line[3:].startswith(".ralph/")}
 
 
 def verify(task_id):
@@ -379,11 +447,18 @@ def cmd_finish(args):
     task = find(load(), args.id)
     if task["status"] != "running":
         return
-    commits, files, leftovers, verified = [], [], [], ""
-    if task["base"]:
-        commits = git("log", "--format=%h", f"{task['base']}..HEAD").split()
-        files = git("diff", "--name-only", task["base"], "HEAD").splitlines()
-        leftovers = sorted(dirty_files() - set(task.get("dirty", [])))
+    # Commits and the changed-file list for the record: best-effort and bounded (never hangs, never raises),
+    # because they only annotate the task. The done/failed DECISION below must not rest on these - a git
+    # failure here returns "" and would read as "no commits"/"no changes", so the decision re-reads under
+    # git_checked and a git failure there becomes a real error, never a false done.
+    commits = git("log", "--format=%h", f"{task['base']}..HEAD").split() if task["base"] else []
+    files = [f for f in git("diff", "--name-only", task["base"], "HEAD").splitlines() if f] if task["base"] else []
+    # --head ends the task's range before HEAD, so commits made after the task are not credited to it.
+    end = args.head or "HEAD"
+    if end != "HEAD":
+        commits = git("log", "--format=%h", f"{task['base']}..{end}").split() if task["base"] else []
+        files = [f for f in git("diff", "--name-only", task["base"], end).splitlines() if f] if task["base"] else []
+    verified = ""
     if args.exit == TIMED_OUT:
         error = "przekroczony limit czasu zadania"
     elif args.exit != 0:
@@ -392,19 +467,36 @@ def cmd_finish(args):
         error = "brak raportu z realizacji"
     elif body.lstrip("\ufeff").splitlines()[0].strip() != "STATUS: done":
         error = "raport nie potwierdza wykonania (szczegóły w raporcie)"
-    elif leftovers:
-        error = "niezacommitowane zmiany po zadaniu: " + ", ".join(leftovers[:10])
     else:
+        # Verify the repository state strictly: a timeout or a git error must fail the task with a concrete
+        # reason, not pass it as done. (ETAP 2: błąd Git nie może dać fałszywego done.)
         error = ""
-        if not files:
-            verified = "testy runnera: nie uruchamiane (brak zmian w plikach)"
-        elif not os.environ.get("RALPH_VERIFY"):
-            verified = "testy runnera: nie uruchamiane (brak polecenia RALPH_VERIFY)"
-        else:
-            code, log = verify(args.id)
-            if code:
-                error = f"testy runnera nie przeszły (kod {code}), log: {log}"
-            verified = f"testy runnera: {'BŁĄD' if code else 'OK'}"
+        try:
+            if task["base"]:
+                commits = git_checked("log", "--format=%h", f"{task['base']}..{end}").split()
+                files = [f for f in git_checked("diff", "--name-only", task["base"], end).splitlines() if f]
+                leftovers = sorted(dirty_files(strict=True) - set(task.get("dirty", [])))
+            elif any((folder / ".git").exists() for folder in (Path.cwd(), *Path.cwd().parents)):
+                # a repository without a recorded base: rev-parse failed at start, nothing can be verified
+                leftovers = []
+                error = "brak commita bazowego - nie da się zweryfikować zmian zadania"
+            else:
+                leftovers = []
+        except GitError as error_git:
+            leftovers = []
+            error = f"nie udało się zweryfikować repozytorium ({error_git.command}): {error_git.reason}"
+        if not error and leftovers:
+            error = "niezacommitowane zmiany po zadaniu: " + ", ".join(leftovers[:10])
+        elif not error:
+            if not files:
+                verified = "testy runnera: nie uruchamiane (brak zmian w plikach)"
+            elif not os.environ.get("RALPH_VERIFY"):
+                verified = "testy runnera: nie uruchamiane (brak polecenia RALPH_VERIFY)"
+            else:
+                code, log = verify(args.id)
+                if code:
+                    error = f"testy runnera nie przeszły (kod {code}), log: {log}"
+                verified = f"testy runnera: {'BŁĄD' if code else 'OK'}"
     with queue() as data:
         task = find(data, args.id)
         if task["status"] != "running":
@@ -443,6 +535,7 @@ def main():
         command.set_defaults(run=run)
         if name == "finish":
             command.add_argument("--exit", type=int, default=0)
+            command.add_argument("--head", default="HEAD")
     delete = commands.add_parser("delete", help="usuń wykonane lub zakończone błędem zadanie z kolejki "
                                                 "(po potwierdzeniu; raporty i Git zostają)")
     delete.add_argument("id", type=int, help="numer zadania (ralph tasks)")

@@ -11,6 +11,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
@@ -334,6 +335,73 @@ class Delete(Base):
         self.assertEqual(self.raw(), before)
         self.cli("delete", "1", "--yes")  # the lock was released
         self.assertEqual(self.statuses(), {"t2": "done"})
+
+
+class GitSafety(Base):
+    """A hung or failing git must neither wedge the runner nor turn into a false "done"."""
+
+    def setUp(self):
+        super().setUp()
+        self.ralph = load_cli_module()
+        patcher = mock.patch.dict(os.environ, {"RALPH_HOME": self.home.as_posix()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("RALPH_VERIFY", None)
+
+    def running_task(self):
+        self.cli("task", "a")
+        self.cli("next")
+        report = self.ralph.report_path(1)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("STATUS: done\nok\n", encoding="utf-8")
+
+    def finish(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.ralph.cmd_finish(types.SimpleNamespace(id=1, exit=0, head="HEAD"))
+        return self.ralph.load()["tasks"][0]
+
+    def test_git_success_returns_its_output(self):
+        self.assertTrue(self.ralph.git_checked("--version").startswith("git version"))
+
+    def test_a_non_zero_git_exit_is_an_explicit_error(self):
+        with self.assertRaises(self.ralph.GitError) as caught:
+            self.ralph.git_checked("no-such-command")
+        self.assertIn("no-such-command", caught.exception.command)
+
+    def test_a_timeout_is_an_error_not_an_empty_result(self):
+        with mock.patch.object(self.ralph, "run_capture", return_value=(self.ralph.TIMED_OUT, "")):
+            with self.assertRaises(self.ralph.GitError):
+                self.ralph.git_checked("log")
+
+    def test_a_timeout_kills_the_child_of_the_hung_command(self):
+        marker = self.root / "late.txt"
+        grandchild = f"import time; time.sleep(4); open(r'{marker}', 'w').close()"
+        parent = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {grandchild!r}]); time.sleep(60)"
+        started = time.time()
+        code, _ = self.ralph.run_capture([sys.executable, "-c", parent], 2)
+        self.assertEqual(code, self.ralph.TIMED_OUT)
+        self.assertLess(time.time() - started, 15)
+        time.sleep(5)
+        self.assertFalse(marker.exists())
+
+    def test_a_git_failure_in_finish_records_failed_and_leaves_the_queue_usable(self):
+        self.running_task()
+        data = self.ralph.load()
+        data["tasks"][0]["base"] = "0" * 40  # git cannot read this range
+        (self.home / "queue.json").write_text(json.dumps(data), encoding="utf-8")
+        task = self.finish()
+        self.assertEqual(task["status"], "failed")
+        self.assertIn("nie udało się zweryfikować", task["error"])
+        json.loads((self.home / "queue.json").read_text(encoding="utf-8"))
+        self.cli("task", "b")  # the queue lock was released
+
+    def test_a_fully_verified_task_is_done(self):
+        self.running_task()
+        data = self.ralph.load()
+        data["tasks"][0]["base"] = ""
+        (self.home / "queue.json").write_text(json.dumps(data), encoding="utf-8")
+        with mock.patch.object(Path, "cwd", return_value=self.root):
+            self.assertEqual(self.finish()["status"], "done")
 
 
 @unittest.skipUnless(Path(BASH).exists(), "MSYS2 bash not found")
