@@ -116,12 +116,12 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `horse.god_mode` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `horse.inf_stamina` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `horse.speed` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `horse.heal` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `horse.summon` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `horse.mount` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `horse.dismount` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `horse.inventory` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `horse.max_stats` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `horse.heal` | Horse | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (wierzchowiec gracza przez `player:GetHorseId`/`System.GetEntity`, `soul:SetState('health'/'stamina')`, port z V1 13_horse_dog.lua; SP-7) | wymaga testu w grze |
+| `horse.summon` | Horse | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (teleport wierzchowca na podłoże przed graczem, port z V1; SP-7) | wymaga testu w grze |
+| `horse.mount` | Horse | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`human:Mount`, port z V1; SP-7) | wymaga testu w grze |
+| `horse.dismount` | Horse | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`human:ForceDismount`, port z V1; SP-7) | wymaga testu w grze |
+| `horse.inventory` | Horse | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`player:HorseInspect`, port z V1; SP-7) | wymaga testu w grze |
+| `horse.max_stats` | Horse | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`soul:SetStatLevel` do `RPG.StatCap` dla str/agi/vit/cou, port z V1; SP-7) | wymaga testu w grze |
 | `horse.autopilot` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `dog.god_mode` | Dog | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `dog.heal` | Dog | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -176,8 +176,8 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 
 ## Zliczenie
 
-- do zbadania: 35
-- wymaga testu w grze: 74
+- do zbadania: 29
+- wymaga testu w grze: 80
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
 - nie realizowana: 5

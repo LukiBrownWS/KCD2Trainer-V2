@@ -218,6 +218,34 @@ Game = {} -- the game without QuickSave: a clean failure, not a crash
 check(run("quick_save"):sub(1, 5) == "fail;", "quick save without Game.QuickSave fails cleanly: " .. cv.kt_out)
 Game = nil
 
+world() -- SP-7 horse: every action acts on the player's own mount (GetHorseId -> System.GetEntity)
+local hpos = { x = 9, y = 9, z = 0 }
+local hstats = {}
+local horse  -- declared first so the mock closures capture it as an upvalue, not a (nil) global
+horse = { id = "horse1", hp = 40,
+  soul = { GetState = function(_, k) return k == 'health' and horse.hp or 100 end,
+    SetState = function(_, k, v) if k == 'health' then horse.hp = v elseif k == 'stamina' then horse.st = v end end,
+    GetDerivedStat = function() return 120 end,
+    SetStatLevel = function(_, s, v) hstats[s] = v return true end },
+  actor = { GetMaxHealth = function() return 100 end },
+  GetWorldPos = function() return hpos end, SetWorldPos = function(_, p) hpos = p end }
+player.player.GetHorseId = function() return "horse1" end
+player.GetWorldDir = function() return { x = 1, y = 0, z = 0 } end
+player.human = { Mount = function(_, id) horse.mounted = id end, ForceDismount = function() horse.dismounted = true end }
+player.player.HorseInspect = function(_, id) horse.inspected = id end
+System.GetEntity = function(id) if id == "horse1" then return horse end return nil end
+check(run("horse_heal"):sub(1, 5) == "done;", "horse heal: " .. cv.kt_out)
+check(horse.hp == 100 and horse.st == 120, "mount health and stamina refilled: " .. horse.hp .. "/" .. tostring(horse.st))
+check(run("horse_summon"):sub(1, 5) == "done;", "horse summon: " .. cv.kt_out)
+check(math.abs(hpos.x - 3) < 0.001 and math.abs(hpos.y) < 0.001, "mount moved in front of the player: " .. hpos.x .. "/" .. hpos.y)
+check(run("horse_mount"):sub(1, 5) == "sent;" and horse.mounted == "horse1", "mount: " .. cv.kt_out)
+check(run("horse_dismount"):sub(1, 5) == "sent;" and horse.dismounted, "dismount: " .. cv.kt_out)
+check(run("horse_inventory"):sub(1, 5) == "sent;" and horse.inspected == "horse1", "inventory: " .. cv.kt_out)
+check(run("horse_max_stats"):sub(1, 5) == "done;", "horse max stats: " .. cv.kt_out)
+check(hstats.str == 30 and hstats.agi == 30 and hstats.vit == 30 and hstats.cou == 30, "mount stats raised to cap")
+player.player.GetHorseId = function() return nil end -- no mount: a clean failure, never a silent no-op
+check(run("horse_heal"):sub(1, 5) == "fail;", "no mount is a clean failure: " .. cv.kt_out)
+
 world() -- SP-2 damage: the actor in the crosshair is killed, an off-axis actor and the player are spared
 System.GetViewCameraPos = function() return { x = 0, y = 0, z = 1.6 } end
 System.GetViewCameraDir = function() return { x = 1, y = 0, z = 0 } end

@@ -1815,3 +1815,42 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny (diff).
 - **Nie sprawdzone (NEEDS HUMAN TEST):** działanie w prawdziwej grze z klientem 0.54.0 (procedura:
   `MP_REAL_TEST_REPORT.md`) — funkcja jest SP-only (w sesji KCD:MP wyłączona, D7: brak Lua klienta).
+
+## 2026-12-28 — SP-7: akcje wierzchowca (`horse.*`) natywnie + strona „Koń” w menu
+
+- **SP-7 (port z V1 `lua/runtime/13_horse_dog.lua`).** Sześć akcji wierzchowca, dotąd `NotImplemented`/„do
+  zbadania”, zaimplementowanych natywnie tym samym mechanizmem co SP-4/5/6 (nowe `ActionKind`, skrypt gry przez
+  kanał `kt_out` na głównym wątku). Każda operuje na **wierzchowcu gracza** — `player:GetHorseId()` →
+  `System.GetEntity(id)` (dokładnie jak V1), więc bez niejednoznaczności celu, bez skanu świata:
+  - `horse.heal` — zdrowie i wytrzymałość wierzchowca uzupełnione (`soul:SetState('health'/'stamina')`,
+    `actor:GetMaxHealth`/`soul:GetDerivedStat('mst')`); „done”, gdy zdrowie ≥ max−1, inaczej „sent”.
+  - `horse.summon` — teleport wierzchowca na podłoże 3 m przed graczem (helper `ground()` z teleportu).
+  - `horse.mount` — `human:Mount(id)`; `horse.dismount` — `human:ForceDismount()`; `horse.inventory` —
+    `player:HorseInspect(id)` (gra nie daje odczytu zwrotnego → „sent”).
+  - `horse.max_stats` — `soul:SetStatLevel` dla `str/agi/vit/cou` do `RPG.StatCap` (domyślnie 30).
+  - Brak wierzchowca = czysta porażka (`fail`), nigdy cichy no-op.
+- **UI:** nowa strona menu **„Koń”** w sekcji GRACZ (`menu_model.cpp`), renderowana jedną kartą „Wierzchowiec”
+  przez istniejący `card`/`any_row` (przyciski „Wykonaj”); wcześniej żadna funkcja konia nie była w menu. Każdy
+  wiersz przypisywalny do klawisza prawym przyciskiem jak inne akcje. Gałąź `id == "horse"` w `main_window`.
+- **Pliki:** `src/contracts/game_actions.hpp` (6× `ActionKind`), `src/contracts/game_actions.cpp` (`kInfo`:
+  id/label), `src/engine/sp_game_actions.cpp` (helper `kHorseHelpers` + 6 ciał `body()` + wstrzyknięcie
+  helperów), `src/features/registry.cpp` (6 id → `kDone`/`Tested`), `src/render/menu_model.cpp` (strona „Koń”),
+  `src/render/main_window.cpp` (render strony), `src/render/hotkeys.cpp` (`find_action`),
+  `tests/lua/test_sp_features.lua` (+blok SP-7 z atrapą wierzchowca), `tests/native/test_feature_registry.cpp`
+  (Tested 77→83), `tests/native/test_global_unlock.cpp` (lista UI + lista rejestrowa),
+  `docs/FEATURE_MATRIX.md` (6 wierszy NotImplemented→Tested, zliczenie: „do zbadania” 35→29, „wymaga testu w
+  grze” 74→80).
+- **Wyniki:** `./scripts/test.sh --build-dir build-054 --no-smoke`: natywne **613 testów — 606 PASS, 0 FAIL,
+  7 SKIP** (live). Horse actions pokryte istniejącymi niezmiennikami (`every_supported_action_builds_a_real_
+  implementation_not_a_stub`, `..._reaches_the_script_channel`, `the_ui_surfaces_exactly_the_supported_actions`,
+  `every_ui_action_with_a_registry_id_is_tested`). Testy Lua **181 checks, 0 failures** (nowy blok ładuje
+  wygenerowane `build-054/sp_horse_*.lua`: leczenie, przywołanie, dosiadanie, zsiadanie, ekwipunek, cechy, oraz
+  porażka bez wierzchowca); kontrakt SDK 27 sygnatur; `check_layers`/`check_targets build-054`/
+  `check_distribution`: **OK**. Smoke DLL **pominięty** (`--no-smoke`). Codex niedostępny (limit do 2027-01-14) —
+  przegląd tylko własny (diff).
+- **Nie sprawdzone (NEEDS HUMAN TEST):** działanie w prawdziwej grze z klientem 0.54.0 (procedura:
+  `MP_REAL_TEST_REPORT.md`) — funkcje SP-only (w sesji KCD:MP wyłączone, D7: brak Lua klienta).
+- **Pozostaje (następna iteracja):** przełączniki konia `horse.god_mode`/`horse.inf_stamina`/`horse.speed`
+  wymagają, by framework `PlayerToggle` (obecnie operujący na `player.soul`) umiał działać na innym bycie niż
+  gracz. Realna przeszkoda techniczna (nie brak API gry — V1 ma te funkcje), odłożona świadomie, nie pominięta
+  po cichu. Analogicznie psy (`dog.*`) oraz pozostałe `NotImplemented` z V1 (items.own_stolen, trade.*, dice.*).

@@ -61,6 +61,14 @@ enum class ActionKind {
     UnlockAllPerks,          // every perk in the game's own perk table is added to the player (SP-4)
     MaxActivitySkills,       // thievery, alchemy, craftsmanship and survival raised to the game's skill cap (SP-5)
     QuickSave,               // the game's own Game.QuickSave(), distinct from SaveGame's save-via-resting (SP-6)
+    // Horse (SP-7, ported from KCD2Trainer-SP lua/runtime/13_horse_dog.lua). All act on the player's own
+    // mount (player:GetHorseId -> System.GetEntity); no target ambiguity.
+    HorseHeal,               // the mount's health and stamina refilled
+    HorseSummon,             // the mount teleported to the ground in front of the player
+    HorseMount,              // the player mounts the horse (human:Mount)
+    HorseDismount,           // the player dismounts (human:ForceDismount)
+    HorseInventory,          // open the mount's inventory (player:HorseInspect)
+    HorseMaxStats,           // the mount's str/agi/vit/cou raised to the game's stat cap
     Count
 };
 constexpr int kActionKinds = static_cast<int>(ActionKind::Count);

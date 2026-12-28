@@ -89,6 +89,12 @@ constexpr Info kInfo[] = {
     {"unlock_all_perks", "Odblokuj wszystkie atuty", 1, 0},
     {"max_activity_skills", "Umiejętności zajęć na maksimum", 1, 0},
     {"quick_save", "Szybki zapis", 1, 0},
+    {"horse_heal", "Ulecz wierzchowca", 1, 0},
+    {"horse_summon", "Przywołaj wierzchowca", 1, 0},
+    {"horse_mount", "Dosiądź wierzchowca", 1, 0},
+    {"horse_dismount", "Zsiądź z wierzchowca", 1, 0},
+    {"horse_inventory", "Ekwipunek wierzchowca", 1, 0},
+    {"horse_max_stats", "Cechy wierzchowca na maksimum", 1, 0},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) == kActionKinds);
 

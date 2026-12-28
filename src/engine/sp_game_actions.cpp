@@ -64,6 +64,18 @@ const char* kTeleportHelpers =
     "  done('pozycja ' .. num(n.x) .. ', ' .. num(n.y) .. ', ' .. num(n.z))\n"
     "end\n";
 
+// The player's own mount, found exactly as KCD2Trainer-SP does (player:GetHorseId -> System.GetEntity).
+// Injected for the horse actions so each body can call horse(); needs no world scan, so no target ambiguity.
+const char* kHorseHelpers =
+    "local function horse()\n"
+    "  if not (p.player and p.player.GetHorseId) then return nil end\n"
+    "  local ok, id = pcall(p.player.GetHorseId, p.player)\n"
+    "  if not ok or id == nil then return nil end\n"
+    "  local oke, e = pcall(System.GetEntity, id)\n"
+    "  if oke and type(e) == 'table' and e.soul then return e end\n"
+    "  return nil\n"
+    "end\n";
+
 // state = the soul's name for it; limit = Lua expression of its maximum
 std::string set_state(const char* state, const std::string& limit, double value) {
     return "local limit = " + limit +
@@ -362,6 +374,46 @@ std::string body(const GameAction& a) {
             return "assert(Game and Game.QuickSave, 'gra nie udostępnia Game.QuickSave')\n"
                    "Game.QuickSave()\n"
                    "sent('zlecono szybki zapis – sprawdź listę zapisów')\n";
+        // Horse (SP-7, ported from KCD2Trainer-SP lua/runtime/13_horse_dog.lua). Every one acts on the
+        // player's own mount via horse(); no mount is a clean failure, never a silent no-op.
+        case ActionKind::HorseHeal:
+            return "local h = horse() if not h then return fail('nie znaleziono wierzchowca gracza') end\n"
+                   "local mh = 100\n"
+                   "pcall(function() if h.actor and h.actor.GetMaxHealth then local v = h.actor:GetMaxHealth() if tonumber(v) then mh = tonumber(v) end end end)\n"
+                   "h.soul:SetState('health', mh)\n"
+                   "local ms = 100 local okms, v = pcall(h.soul.GetDerivedStat, h.soul, 'mst') if okms and tonumber(v) then ms = tonumber(v) end\n"
+                   "h.soul:SetState('stamina', ms)\n"
+                   "local now = tonumber(h.soul:GetState('health')) or 0\n"
+                   "if now >= mh - 1 then done('wierzchowiec wyleczony (zdrowie ' .. num(now) .. ')') else sent('wysłano leczenie wierzchowca') end\n";
+        // Teleported to the ground three metres in front of the player (ground() from the teleport helpers).
+        case ActionKind::HorseSummon:
+            return "local h = horse() if not h then return fail('nie znaleziono wierzchowca gracza') end\n"
+                   "local pos, dir = p:GetWorldPos(), p:GetWorldDir()\n"
+                   "local len = math.sqrt(dir.x * dir.x + dir.y * dir.y) if len < 0.01 then len = 1 end\n"
+                   "local x, y = pos.x + dir.x / len * 3, pos.y + dir.y / len * 3\n"
+                   "local g = ground(x, y, pos.z + 2.5)\n"
+                   "h:SetWorldPos({ x = x, y = y, z = g and g + 0.1 or pos.z })\n"
+                   "local n = h:GetWorldPos() local dx, dy = n.x - x, n.y - y\n"
+                   "if dx * dx + dy * dy < 4 then done('wierzchowiec przywołany') else fail('gra nie przeniosła wierzchowca') end\n";
+        case ActionKind::HorseMount:
+            return "local h = horse() if not h then return fail('nie znaleziono wierzchowca gracza') end\n"
+                   "assert(p.human and p.human.Mount, 'gra nie udostępnia dosiadania (human:Mount)')\n"
+                   "p.human:Mount(h.id)\n"
+                   "sent('wysłano dosiadanie wierzchowca')\n";
+        case ActionKind::HorseDismount:
+            return "assert(p.human and p.human.ForceDismount, 'gra nie udostępnia zsiadania (human:ForceDismount)')\n"
+                   "p.human:ForceDismount()\n"
+                   "sent('wysłano zsiadanie z wierzchowca')\n";
+        case ActionKind::HorseInventory:
+            return "local h = horse() if not h then return fail('nie znaleziono wierzchowca gracza') end\n"
+                   "assert(p.player and p.player.HorseInspect, 'gra nie udostępnia ekwipunku wierzchowca (player:HorseInspect)')\n"
+                   "p.player:HorseInspect(h.id)\n"
+                   "sent('otwarto ekwipunek wierzchowca')\n";
+        case ActionKind::HorseMaxStats:
+            return "local h = horse() if not h then return fail('nie znaleziono wierzchowca gracza') end\n"
+                   "local cap = 30 pcall(function() if RPG and tonumber(RPG.StatCap) then cap = tonumber(RPG.StatCap) end end)\n"
+                   "local n = 0 for _, st in ipairs({ 'str', 'agi', 'vit', 'cou' }) do if pcall(h.soul.SetStatLevel, h.soul, st, cap) then n = n + 1 end end\n"
+                   "if n > 0 then done('podniesiono cechy wierzchowca: ' .. n .. ' (cap ' .. cap .. ')') else fail('gra odrzuciła zmianę cech wierzchowca') end\n";
         // The actor in the crosshair is dealt lethal damage; +1 over its current health so armour does not
         // leave it standing at 1.
         case ActionKind::KillTarget:
@@ -463,8 +515,13 @@ std::string build_sp_action_chunk(const GameAction& a) {
            "local function done(t) out('done;' .. t) end\n"
            "local function sent(t) out('sent;' .. t) end\n"
            "local function fail(t) out('fail;' .. t) end\n" +
-           (a.kind == ActionKind::TeleportTo || a.kind == ActionKind::TeleportForward || a.kind == ActionKind::TeleportMarker
+           (a.kind == ActionKind::TeleportTo || a.kind == ActionKind::TeleportForward || a.kind == ActionKind::TeleportMarker ||
+                    a.kind == ActionKind::HorseSummon
                 ? kTeleportHelpers
+                : "") +
+           (a.kind == ActionKind::HorseHeal || a.kind == ActionKind::HorseSummon || a.kind == ActionKind::HorseMount ||
+                    a.kind == ActionKind::HorseDismount || a.kind == ActionKind::HorseInventory || a.kind == ActionKind::HorseMaxStats
+                ? kHorseHelpers
                 : "") +
            "out('started')\n"
            "local ok, err = pcall(function()\n" +

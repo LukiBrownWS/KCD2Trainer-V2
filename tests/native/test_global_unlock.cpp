@@ -175,6 +175,7 @@ TEST(every_ui_action_with_a_registry_id_is_tested) {
                            "player.super_jump", "player.unlock_all_perks", "world.teleport_marker", "world.teleport_forward",
                            "world.reveal_map", "world.save_game", "world.time_ratio", "world.freeze_time", "world.fast_travel_anywhere",
                            "activities.max_thievery", "activities.max_alchemy", "activities.max_craftsmanship", "activities.max_survival",
+                           "horse.heal", "horse.summon", "horse.mount", "horse.dismount", "horse.inventory", "horse.max_stats",
                            "overlay.esp", "overlay.crosshair", "items.browser"})
         tested(id);
 }
@@ -197,6 +198,9 @@ TEST(the_ui_surfaces_exactly_the_supported_actions) {
     for (A k : {A::Heal, A::RestoreNeeds, A::Wash, A::RepairAll, A::StopBleeding, A::HealInjuries, A::CurePoison, A::SoberUp,
                 A::CureAlcoholism, A::RemoveOvereating, A::CurePlague, A::CureAll, A::MaxWeaponSkills, A::MaxMarksmanship,
                 A::KillTarget, A::HealTarget, A::ClearWanted, A::SuperJump, A::MaxActivitySkills})
+        mark(k);
+    // render/main_window.cpp "horse" page (SP-7): the player's own mount
+    for (A k : {A::HorseHeal, A::HorseSummon, A::HorseMount, A::HorseDismount, A::HorseInventory, A::HorseMaxStats})
         mark(k);
 
     RecordingChannel ch;

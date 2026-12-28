@@ -51,6 +51,8 @@ const std::vector<Page>& pages() {
              with(toggles({T::StealthInvisible, T::StealthBoost}), {A::ClearWanted}), true},
             {"progress", "GRACZ", "Postęp", "Atrybuty, umiejętności i doświadczenie",
              with(toggles({T::SkillXp, T::AbilitiesUnlocked}), {A::MaxActivitySkills}), true},
+            {"horse", "GRACZ", "Koń", "Wierzchowiec: leczenie, przywołanie, dosiadanie, ekwipunek i cechy",
+             with({}, {A::HorseHeal, A::HorseSummon, A::HorseMount, A::HorseDismount, A::HorseInventory, A::HorseMaxStats}), true},
             {"items", "GRACZ", "Przedmioty", "Katalog przedmiotów i dodawanie do ekwipunku", {}, false},
             {"crafting", "ŚWIAT", "Rzemiosło", "Kowalstwo i ostrzenie", toggles({T::EasySmithing, T::SafeSharpening, T::SharpeningSpeed}), true},
             {"world", "ŚWIAT", "Świat", "Teleportacja, czas, pogoda i mapa",

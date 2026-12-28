@@ -36,7 +36,9 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     //   action raises all four to the game's skill cap (ported from V1 activities.max_skill); +4.
     // + SP-6: world.quick_save - the game's own Game.QuickSave(), distinct from world.save_game's
     //   Game.SaveGameViaResting() (ported from V1 world.quick_save); +1.
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(77));
+    // + SP-7: horse.heal, horse.summon, horse.mount, horse.dismount, horse.inventory, horse.max_stats -
+    //   six actions on the player's own mount (ported from V1 13_horse_dog.lua); +6.
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(83));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
