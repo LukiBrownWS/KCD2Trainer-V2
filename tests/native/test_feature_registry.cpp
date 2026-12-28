@@ -29,8 +29,10 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     //   visuals.hide_cursor_dot, visuals.always_clean (toggles)
     // + SP-4: player.no_bleeding, player.regen, player.speed, player.noclip, stealth.invisible,
     //   stealth.boost (toggles) + player.clear_wanted, player.super_jump (actions); +8 over SP-3.
-    //   player.unlock_all_perks stays NotImplemented (no perk-GUID source in V2, KNOWN_ISSUES.md SP-4).
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(71));
+    //   + player.unlock_all_perks (action): reads the game's own perk table through the Database global
+    //   (Database.LoadTable/GetTableInfo/GetTableLine) and AddPerk's each perk_id - V1's exact mechanism,
+    //   the trainer supplies no perk GUIDs; +1 over the first SP-4 batch.
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(72));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
@@ -134,6 +136,17 @@ TEST(sp3_visuals_features_are_tested_through_the_game_script_channel) {
     CHECK(cam != nullptr);
     CHECK(cam->status == FeatureStatus::Unavailable);
     CHECK(cam->reason.find("field of view") != std::string::npos);
+}
+
+TEST(sp4_unlock_all_perks_is_a_tested_game_runtime_action) {
+    // V1 iterates the game's own perk table (KT.db_rows('perk')) and AddPerk's every perk_id; V2 ports the
+    // same thing through the Database global, supplying no perk GUIDs. No longer NotImplemented.
+    FeatureRegistry reg = build_default_registry();
+    const FeatureDescriptor* f = reg.find("player.unlock_all_perks");
+    CHECK(f != nullptr);
+    CHECK(f->status == FeatureStatus::Tested);
+    CHECK(f->provider == FeatureProvider::GameRuntime);
+    CHECK(f->category == Category::Player);
 }
 
 TEST(stage_5_item_grant_is_a_tested_server_provided_entry) {

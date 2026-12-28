@@ -334,6 +334,35 @@ do
     "an upward impulse scaled by mass * default force 8: " .. tostring(impulse and impulse.mag))
 end
 
+world() -- SP-4: unlock all perks reads the game's own perk table (Database) and AddPerk's each missing one
+do
+  local owned = { ["perk-a"] = true }  -- the player already has perk-a
+  local rows = { { perk_id = "perk-a" }, { perk_id = "perk-b" }, { perk_id = "perk-c" } }
+  Database = {
+    LoadTable = function(name) return name == "perk" end,
+    GetTableInfo = function(name) return name == "perk" and { LineCount = #rows } or nil end,
+    GetTableLine = function(name, i) return name == "perk" and rows[i + 1] or nil end,
+  }
+  player.soul.HasPerk = function(_, id) return owned[id] and 1 or 0 end
+  player.soul.AddPerk = function(_, id) owned[id] = true end
+  local reply = run("unlock_all_perks")
+  check(reply:sub(1, 5) == "done;", "unlock perks confirmed reply: " .. cv.kt_out)
+  check(owned["perk-b"] and owned["perk-c"], "the two missing perks were added")
+  check(reply:find("odblokowano atutów: 2", 1, true) and reply:find("już miało: 1", 1, true),
+    "reports 2 added and 1 already had: " .. cv.kt_out)
+  local reply2 = run("unlock_all_perks")  -- a second run, with every perk owned
+  check(reply2:find("wszystkie atuty już odblokowane", 1, true), "second run: all already unlocked: " .. cv.kt_out)
+  Database = nil
+end
+
+world() -- SP-4: unlock all perks fails cleanly when the game exposes no perk database
+do
+  Database = nil
+  player.soul.HasPerk = function() return 0 end
+  player.soul.AddPerk = function() end
+  check(run("unlock_all_perks"):sub(1, 5) == "fail;", "no Database -> fail: " .. cv.kt_out)
+end
+
 -- SPFIX-2: GetStatLevel/GetSkillLevel is the EFFECTIVE level, which the character's state can hold below the
 -- base that AdvanceTo* sets. GetStatLevelRelative/GetSkillLevelRelative are I_Soul reflection methods used by
 -- quest graphs, NOT confirmed Lua level getters, so the trainer no longer uses them. For set_stat, set_skill,

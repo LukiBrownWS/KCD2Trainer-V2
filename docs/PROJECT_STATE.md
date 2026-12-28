@@ -248,6 +248,21 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, czysty build `build-054`. Smoke DLL
   pominięty (`--no-smoke`: działał `KcdMp_launcher.exe`). Codex niedostępny (limit do 2027-01-14). **Wygląd w grze 0.54.0: nie
   sprawdzony (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`).**
+  **Zadanie 102 kolejki (2026-12-28, SP-4b): `player.unlock_all_perks` zaimplementowane natywnie.** Jedyna
+  nierozwiązana funkcja gracza (dotąd NotImplemented) sportowana wiernie z V1. Audyt V1 pokazał, że notatka SP-4
+  („V2 musi sam sparsować perk.xml → KT2PERKS”) była błędna: V1 nie parsuje `perk.xml` w trenerze — `KT.db_rows('perk')`
+  czyta tabelę perków z samej gry przez globala `Database` (`LoadTable`/`GetTableInfo`/`GetTableLine`), a potem
+  `soul:AddPerk(perk_id)`. Nowe `ActionKind::UnlockAllPerks` (`sp_game_actions.cpp`) robi to samo przez kanał skryptowy
+  gry na głównym wątku — **trener nie dostarcza GUID-ów perków.** STATE-1: perk liczony jako odblokowany tylko po
+  potwierdzającym `HasPerk` po `AddPerk` (`done`), inaczej `sent`; brak `Database`/pusta tabela → `fail`. Przeniesiona do
+  listy `kDone` w `registry.cpp` (Tested, GameRuntime), usunięty martwy powód NotImplemented, dodana do `find_action`
+  (klawisze/pasek) i karty „Umiejętności” na stronie Postęp (`action_row`). Rejestr: Tested 71→72. Nowe testy:
+  `test_feature_registry` (licznik + test Tested/GameRuntime), `test_player_features` (treść chunku, brak literału GUID),
+  `test_sp_features.lua` (odblokowanie z atrapą `Database`+`HasPerk`/`AddPerk`; brak `Database` → `fail`);
+  `FEATURE_MATRIX.md` (wiersz Tested + „Zliczenie”). 603 testy (596 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27,
+  `check_layers`/`check_targets`/`check_distribution: OK`, czysty build `build-054`. Smoke DLL pominięty (`--no-smoke`:
+  działał `KcdMp_launcher.exe`). Codex niedostępny (limit do 2027-01-14). **W grze z klientem 0.54.0: nie sprawdzone
+  (NEEDS HUMAN TEST — czy KCD2 0.54.0 udostępnia `Database.LoadTable('perk')` i `soul:HasPerk`/`AddPerk`).**
   **Zadanie 101 kolejki (2026-12-28, FIX-INPUT-FOCUS): stabilizacja przełączania menu INSERT.** Domknięta udokumentowana,
   otwarta luka: po otwarciu menu INSERT okno gry odzyskujące aktywację **z zewnątrz trenera** (Alt+Tab z powrotem do gry,
   kliknięcie ikony na pasku zadań) cicho łamało niezmiennik focus-trap i kamera znów się obracała mimo widocznego menu.
@@ -375,7 +390,7 @@ Build po poprawkach: czysty `rm -rf build`, 46/46, **162/162 testów**, `check_d
 
 ## Co NIE jest jeszcze zrobione
 
-- Rejestr ma **117 pozycji: 63 `Tested`, 0 `RealGameVerified`**, reszta `NotImplemented`/`Unavailable`. Aktualna lista:
+- Rejestr ma **117 pozycji: 72 `Tested`, 0 `RealGameVerified`**, reszta `NotImplemented`/`Unavailable`. Aktualna lista:
   `FEATURE_MATRIX.md` (zgodność z rejestrem pilnuje `test_feature_matrix.cpp`).
 - Alt+Tab, wymuszona utrata urządzenia w trakcie otwartego menu — patrz lista wyżej, nie testowane
   jeszcze w realnej grze (nie blokuje niczego — brak dowodu problemu).

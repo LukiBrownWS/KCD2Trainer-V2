@@ -1,4 +1,39 @@
 
+## 2026-12-28 — SP-4b: `player.unlock_all_perks` zaimplementowane natywnie (gałąź `ralph/kcd2trainer-v2-054`, zadanie 102)
+
+Implementacja + testy (nie analiza). HEAD przed: `708b0c5`. Budowa i pełna regresja do `build-054/`;
+`KcdMp_launcher.exe` działał, więc smoke DLL pominięty (`--no-smoke`), nic nie wstrzyknięto ani nie zamknięto.
+
+- **Co było:** jedyna nierozwiązana funkcja gracza, `player.unlock_all_perks`, stała jako NotImplemented z notatką,
+  że V2 musiałby sam sparsować `perk.xml` i zbudować katalog GUID-ów perków (`KT2PERKS` jak `KT2AMMO`). Audyt kodu
+  V1 (`../KCD2Trainer-SP/lua/runtime/10_player.lua` + `01_core.lua`) pokazał, że to założenie było błędne: V1 **nie
+  parsuje** `perk.xml` w trenerze — `KT.db_rows('perk')` czyta tabelę perków z samej gry przez globala `Database`
+  (`LoadTable`/`GetTableInfo`/`GetTableLine`, wołane bez `self`), a potem `soul:AddPerk(perk_id)`. Trener nie dostarcza
+  żadnych GUID-ów perków.
+- **Zmiana (wierny port przez kanał skryptowy, bez nowej infrastruktury):** nowe `ActionKind::UnlockAllPerks`
+  (`contracts/game_actions.{hpp,cpp}`), body w `engine/sp_game_actions.cpp` robi dokładnie to, co V1: sprawdza globala
+  `Database` i jego trzy metody, `LoadTable('perk')`, iteruje `0..LineCount-1` przez `GetTableLine('perk', i)`, bierze
+  `row.perk_id`, i dla każdego, którego postać nie ma (`HasPerk`), woła `AddPerk`. Klasyfikacja STATE-1: perk liczony
+  jako odblokowany tylko po potwierdzającym ponownym odczycie `HasPerk` → `done` („odblokowano atutów: N (już miało: M)”
+  / „wszystkie atuty już odblokowane”); `AddPerk` bez potwierdzenia → `sent`; brak `Database`/pusta tabela → `fail`.
+- **Reszta wiązania:** funkcja przeniesiona z gałęzi NotImplemented do listy `kDone` w `registry.cpp` (status
+  `Tested`, prowider `GameRuntime`); usunięty martwy, specjalny powód NotImplemented dla tego id; dodana do
+  `find_action` (`render/hotkeys.cpp`, klawisze/szybki pasek) i do karty „Umiejętności” na stronie Postęp przez
+  `action_row(ActionKind::UnlockAllPerks, …, "Odblokuj")` (`render/player_features_panel.cpp`). Rejestr: Tested 71→72.
+- **Testy:** native `test_feature_registry` (licznik 71→72 + nowy test, że funkcja jest `Tested`/`GameRuntime`),
+  `test_player_features` (nowy test treści chunku: woła `Database.*`/`HasPerk`/`AddPerk`, nie wkleja żadnego literału
+  GUID perka); Lua `test_sp_features.lua` (dwa bloki: odblokowanie z atrapą `Database` + `HasPerk`/`AddPerk` — 2 dodane,
+  1 już miał, drugie uruchomienie „wszystkie już odblokowane”; brak `Database` → `fail`); macierz `FEATURE_MATRIX.md`
+  zaktualizowana (wiersz Tested + „Zliczenie”: wymaga testu 68→69, nie realizowana 6→5). 603 testy (596 PASS, 0 FAIL,
+  7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets build-054`/`check_distribution: OK`.
+- **Niepotwierdzone:** w grze 0.54.0 (NEEDS HUMAN TEST). `Database.LoadTable('perk')`, `soul:HasPerk`/`AddPerk`
+  pochodzą z runtime V1 (w V1 też niepotwierdzone w grze); jeśli KCD2 0.54.0 ich nie udostępnia, akcja zwróci uczciwy
+  `fail`, nie atrapę. Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny.
+- **Build:** czysty Release do `build-054/`; DLL/EXE/ItemGiver przelinkowane (11:27). SHA256: EXE
+  `41870b35fe30047708bbafdaf964abf9a2bcb0786a885020466d6ecde7718e0f`, DLL
+  `c3d6f368d53e5b472713f9f5e9d6a1de1b8d264f47ac5a47716c7915c6f3ef5f`, ItemGiver
+  `daff3f9a7d5418f21c29a86051ff65843f5c7979c7d1f63909ac80a959e6dbfe`.
+
 ## 2026-12-28 — FIX-INPUT-FOCUS: stabilizacja przełączania menu INSERT (gałąź `ralph/kcd2trainer-v2-054`, zadanie 101)
 
 Implementacja + testy (nie analiza). HEAD przed: `c6e7b46`. Budowa i regresja do `build-054/`;

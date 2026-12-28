@@ -86,6 +86,7 @@ constexpr Info kInfo[] = {
     {"heal_target", "Ulecz cel", 1, 0},
     {"clear_wanted", "Wyczyść list gończy", 1, 0},
     {"super_jump", "Super skok", 0, 40},  // force: 0 (a key bind) = the default 8
+    {"unlock_all_perks", "Odblokuj wszystkie atuty", 1, 0},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) == kActionKinds);
 

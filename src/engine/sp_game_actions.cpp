@@ -366,6 +366,37 @@ std::string body(const GameAction& a) {
                    "p:AwakePhysics(1)\n"
                    "p:AddImpulse(-1, p:GetWorldPos(), { x = 0, y = 0, z = 1 }, mass * force)\n"
                    "sent('podrzucono postać w górę (siła ' .. num(force) .. ')')\n";
+        // SP-4 (ported from KCD2Trainer-SP lua/runtime/10_player.lua player.unlock_all_perks). V1 reads the
+        // game's own perk table through the Database global (Database.LoadTable/GetTableInfo/GetTableLine,
+        // called without self exactly as KT.db_rows does) and AddPerk's every perk_id the player does not
+        // have yet - no perk GUIDs are supplied by the trainer. STATE-1 honesty: a perk is counted as "done"
+        // only when a re-read of HasPerk confirms it after AddPerk; one that AddPerk ran on but HasPerk could
+        // not confirm is reported as sent, never a false success.
+        case ActionKind::UnlockAllPerks:
+            return "if type(Database) ~= 'table' or type(Database.LoadTable) ~= 'function' or "
+                   "type(Database.GetTableInfo) ~= 'function' or type(Database.GetTableLine) ~= 'function' then "
+                   "return fail('gra nie udostępnia bazy perków (Database.LoadTable/GetTableInfo/GetTableLine)') end\n"
+                   "if not pcall(Database.LoadTable, 'perk') then return fail('gra nie wczytała tabeli perków') end\n"
+                   "local okInfo, info = pcall(Database.GetTableInfo, 'perk')\n"
+                   "local total = okInfo and type(info) == 'table' and tonumber(info.LineCount) or 0\n"
+                   "if total <= 0 then return fail('tabela perków gry jest pusta lub niedostępna') end\n"
+                   "local function truthy(v) return v == true or (tonumber(v) or 0) ~= 0 end\n"
+                   "local had, added, sent_only = 0, 0, 0\n"
+                   "for i = 0, total - 1 do\n"
+                   "  local okLine, row = pcall(Database.GetTableLine, 'perk', i)\n"
+                   "  local id = okLine and type(row) == 'table' and row.perk_id or nil\n"
+                   "  if type(id) == 'string' and id ~= '' then\n"
+                   "    local okHas, has = pcall(s.HasPerk, s, id)\n"
+                   "    if okHas and truthy(has) then had = had + 1\n"
+                   "    elseif pcall(s.AddPerk, s, id) then\n"
+                   "      local okNow, now = pcall(s.HasPerk, s, id)\n"
+                   "      if okNow and truthy(now) then added = added + 1 else sent_only = sent_only + 1 end\n"
+                   "    end\n"
+                   "  end\n"
+                   "end\n"
+                   "if added == 0 and sent_only == 0 then done('wszystkie atuty już odblokowane (' .. had .. ')')\n"
+                   "elseif sent_only == 0 then done('odblokowano atutów: ' .. added .. ' (już miało: ' .. had .. ')')\n"
+                   "else sent('wysłano odblokowanie atutów: ' .. (added + sent_only) .. ' (potwierdzono: ' .. added .. ', już miało: ' .. had .. ')') end\n";
         case ActionKind::Fly:
         case ActionKind::Count: break;
     }

@@ -99,7 +99,7 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `player.wash` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.clear_wanted` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`Game.SetWantedLevel(0)`, port z V1 10_player.lua) | wymaga testu w grze |
 | `player.max_all` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
-| `player.unlock_all_perks` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1 iteruje własny katalog perków (`soul:AddPerk` per guid); V2 nie ma źródła GUID-ów perków (czyta tylko item*.xml), brak udokumentowanej enumeracji perków w Lua gry — potrzebny katalog perków (KNOWN_ISSUES.md SP-4) | nie realizowana (brak katalogu perków w V2, KNOWN_ISSUES.md SP-4) |
+| `player.unlock_all_perks` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (czyta tabelę perków gry przez globala `Database` — `LoadTable`/`GetTableInfo`/`GetTableLine` — i `AddPerk` każdy `perk_id`, którego postać nie ma; port z V1 10_player.lua, trener nie dostarcza GUID-ów) | wymaga testu w grze |
 | `items.money_floor` | Items | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `items.repair_all` | Items | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `items.own_stolen` | Items | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -177,8 +177,8 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 ## Zliczenie
 
 - do zbadania: 40
-- wymaga testu w grze: 68
+- wymaga testu w grze: 69
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
-- nie realizowana: 6
+- nie realizowana: 5
 - razem: 117

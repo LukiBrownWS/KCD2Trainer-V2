@@ -52,15 +52,6 @@ const char* ported_reason(std::string_view id) {
     if (id == "ranged.aim_assist")
         return "no counterpart in V1 and no documented game script call steers the aim or a projectile's "
                "flight; would need an aiming/trajectory hook, not a documented interface (KNOWN_ISSUES.md SP-2)";
-    // SP-4: V1 grants every perk by iterating its own parsed perk database (KT.db_rows('perk') ->
-    // soul:AddPerk). V2's data layer parses only the item tables (src/items/item_repository.cpp reads
-    // Libs/Tables/item/item*.xml), not the perk table, and KCD2 exposes no documented Lua call to list all
-    // perks. The concrete next step is a perk-GUID catalogue (parse perk.xml, push a KT2PERKS set like
-    // KT2AMMO, then AddPerk over it). Until then it stays unimplemented, with this reason (KNOWN_ISSUES.md SP-4).
-    if (id == "player.unlock_all_perks")
-        return "V1 adds every perk from its own parsed perk DB (soul:AddPerk per guid); V2 has no perk-GUID "
-               "source yet (item_repository parses only item*.xml) and KCD2 exposes no documented Lua perk "
-               "enumeration; needs a perk catalogue (parse perk.xml -> KT2PERKS -> AddPerk) (KNOWN_ISSUES.md SP-4)";
     return kPortedReason;
 }
 
@@ -236,7 +227,8 @@ FeatureRegistry build_default_registry() {
                                               "sword.max_weapon_skills",  // SP-1: ActionKind::MaxWeaponSkills
                                               "ranged.max_marksmanship", "damage.kill_target",
                                               "damage.heal_target",  // SP-2: Max/Kill/Heal actions
-                                              "player.clear_wanted", "player.super_jump"};  // SP-4: ClearWanted/SuperJump actions
+                                              "player.clear_wanted", "player.super_jump",  // SP-4: ClearWanted/SuperJump actions
+                                              "player.unlock_all_perks"};  // SP-4: UnlockAllPerks action (reads the game's own perk table)
         bool player_features = std::find(std::begin(kDone), std::end(kDone), id) != std::end(kDone);
         for (int i = 0; i < kPlayerToggles; ++i) player_features = player_features || id == player_toggle_id(static_cast<PlayerToggle>(i));
         // Provider describes the actual dependency, not a game mode. The crosshair is drawn entirely

@@ -64,7 +64,7 @@ Procedura: `MP_REAL_TEST_REPORT.md`. Nie oznaczać jako działające bez tego te
 czasie builda — smoke DLL pominięty (`--no-smoke`), zgodnie z zasadami nic nie wstrzykiwano. Codex (niezależny przegląd)
 niedostępny do 2027-01-14 — przegląd tylko własny.
 
-## SP-4 (2026-12-28): gracz i skradanie — zaimplementowane natywnie; `player.unlock_all_perks` nie realizowane z udokumentowanego powodu
+## SP-4 (2026-12-28): gracz i skradanie — zaimplementowane natywnie; `player.unlock_all_perks` zaimplementowane w zadaniu 102 (czyta tabelę perków gry)
 
 Osiem funkcji z `../KCD2Trainer-SP/lua/runtime/10_player.lua` i `14_combat.lua` zaimplementowano natywnie przez
 kanał skryptowy gry (wzorzec `PlayerToggle`/`player_features`, akcje przez `sp_game_actions`), status `Tested`
@@ -91,13 +91,18 @@ GUID-y buffów i nazwy metod (`HealBleeding`, `SetSpeedMultiplier`, `SetCollider
 zmienił, odpowiedni pas zgłosi błąd (`assert`/`pcall`), a przełącznik po serii błędów wyłączy się z powodem — bez
 cichej atrapy. Wszystkie wyłączone w sesji KCD:MP (D7). **Do sprawdzenia w grze.**
 
-`player.unlock_all_perks`: **NotImplemented z konkretnym powodem** (nie `kPortedReason`). W macierzy: „nie realizowana
-(brak katalogu perków w V2, KNOWN_ISSUES.md SP-4)”. V1 nadaje każdy perk, iterując własną sparsowaną bazę perków
-(`KT.db_rows('perk')` → `soul:AddPerk(guid)`). Warstwa danych V2 (`src/items/item_repository.cpp`) parsuje wyłącznie
-tabele przedmiotów (`Libs/Tables/item/item*.xml`), nie tabelę perków, a KCD2 nie udostępnia udokumentowanego wywołania
-Lua wyliczającego wszystkie perki. Konkretny następny krok: katalog GUID-ów perków (parsowanie `perk.xml`, zbiór
-`KT2PERKS` jak `KT2AMMO`, potem `AddPerk` po nim). Do tego czasu funkcja zostaje niezrealizowana z tym powodem — bez
-atrapy i bez zgadywania.
+`player.unlock_all_perks`: **zaimplementowane natywnie (zadanie 102, 2026-12-28), status `Tested` („wymaga testu w
+grze”).** Wcześniejsza notatka zakładała, że V2 musi sam dostarczyć GUID-y perków (parsowanie `perk.xml` → `KT2PERKS` →
+`AddPerk`) — to założenie było błędne. V1 wcale nie parsuje `perk.xml` w trenerze: `KT.db_rows('perk')` czyta tabelę
+perków **z samej gry** przez globala `Database` (`LoadTable`/`GetTableInfo`/`GetTableLine`, wołane bez `self`, dokładnie
+tak jak w `01_core.lua`), a potem `soul:AddPerk(perk_id)` dla każdego wiersza. Port do V2 (`ActionKind::UnlockAllPerks`,
+`sp_game_actions.cpp`) robi to samo przez kanał skryptowy gry na głównym wątku — **trener nie dostarcza żadnych GUID-ów
+perków.** Klasyfikacja STATE-1: perk liczony jako odblokowany tylko, gdy ponowny odczyt `HasPerk` potwierdzi go po
+`AddPerk` (`done`: „odblokowano atutów: N (już miało: M)” albo „wszystkie atuty już odblokowane”); perk, na którym
+`AddPerk` się wykonał, ale `HasPerk` nie potwierdził, to `sent`, nigdy fałszywy sukces. Brak globala `Database` albo
+pustej tabeli perków = uczciwy `fail` z powodem. Wyłączone w sesji KCD:MP (D7). **Do sprawdzenia w grze** (procedura:
+`MP_REAL_TEST_REPORT.md`, sekcja SP-4; w szczególności czy `Database.LoadTable('perk')` i `soul:HasPerk`/`AddPerk`
+istnieją w KCD2 0.54.0 — pochodzą z działającego runtime V1, w V1 niepotwierdzone w grze).
 
 ## SP-3 (2026-12-27): wizualne — zaimplementowane natywnie; `mp.camera_fov` niedostępne z udokumentowanego powodu
 

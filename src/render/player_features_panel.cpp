@@ -107,6 +107,8 @@ void draw_skills_card(RowContext& c, PlayerTabState& ui) {
     if (begin_card("Umiejętności") && c.actions) {
         if (!c.view.available) unavailable_note();
         level_table(*c.actions, c.view, ui, "skills", ActionKind::SetSkill, kSkills, c.view.state.skills, ui.skills);
+        // SP-4: unlock every perk from the game's own perk table (reads it in-engine, supplies no GUIDs).
+        action_row(c, ActionKind::UnlockAllPerks, "Dodaje wszystkie atuty z tabeli perków gry", "Odblokuj");
     }
     end_card();
 }

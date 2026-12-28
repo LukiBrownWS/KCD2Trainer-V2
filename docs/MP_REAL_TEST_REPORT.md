@@ -136,6 +136,14 @@ Dowody: `%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log` i okno „Historia oper
      (dawniej 4/4). Sprawdź w drzewku zdolności/perków, czy punkty/zdolności są odblokowane po wydaniu komendy
      `wh_rpg_unlockAll 1`. Jeśli mimo to nic się nie odblokowuje, zanotuj — wtedy funkcja idzie do Unavailable z tym
      dowodem (`KNOWN_ISSUES.md` SPFIX-1), bez dalszych prób omijania.
+4. **Odblokuj wszystkie atuty (Postęp → Umiejętności → przycisk „Odblokuj”, zadanie 102).** Funkcja czyta tabelę
+   perków z samej gry przez globala `Database` (`LoadTable('perk')`), więc trener nie podaje żadnych GUID-ów.
+   - Kliknij „Odblokuj”. Oczekiwane w logu: `action(sp): unlock_all_perks - done: odblokowano atutów: N (już miało: M)`
+     (albo `done: wszystkie atuty już odblokowane`, jeśli postać ma już wszystkie). Sprawdź w drzewku atutów/perków, czy
+     nowe atuty są faktycznie przyznane.
+   - Jeśli log mówi `fail: gra nie udostępnia bazy perków (Database.…)` albo `fail: tabela perków gry jest pusta lub
+     niedostępna`, zanotuj dokładny tekst — to znak, że KCD2 0.54.0 nie wystawia globala `Database`/`HasPerk`/`AddPerk`
+     tak jak runtime V1; wtedy funkcja idzie do Unavailable z tym dowodem, bez prób omijania.
 
 Żaden z tych wyników nie był jeszcze potwierdzony w grze 0.54.0 (NEEDS HUMAN TEST).
 

@@ -58,6 +58,7 @@ enum class ActionKind {
     KillTarget, HealTarget,  // the actor in the crosshair is killed / fully healed (SP-2)
     ClearWanted,             // the player's wanted level is set to zero (SP-4)
     SuperJump,               // a = force (0 = the default): an upward physics impulse (SP-4)
+    UnlockAllPerks,          // every perk in the game's own perk table is added to the player (SP-4)
     Count
 };
 constexpr int kActionKinds = static_cast<int>(ActionKind::Count);

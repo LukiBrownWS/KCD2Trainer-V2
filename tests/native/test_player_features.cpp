@@ -233,6 +233,22 @@ TEST(player_features_dump_chunk_when_requested) {
     dump("repair_table", build_sp_repair_table_chunk(items.data(), items.size(), true));
 }
 
+TEST(unlock_all_perks_reads_the_games_own_perk_table_and_adds_each) {
+    // SP-4: the trainer supplies no perk GUIDs - it reads the game's own perk table through the Database
+    // global (exactly V1's KT.db_rows('perk')) and AddPerk's each perk_id the player lacks.
+    GameAction a;
+    a.kind = ActionKind::UnlockAllPerks;
+    const std::string c = build_sp_action_chunk(a);
+    CHECK(has(c, "Database.LoadTable"));
+    CHECK(has(c, "Database.GetTableInfo"));
+    CHECK(has(c, "Database.GetTableLine"));
+    CHECK(has(c, "row.perk_id"));
+    CHECK(has(c, "s.HasPerk"));
+    CHECK(has(c, "s.AddPerk"));
+    // no literal perk GUID is baked into the chunk (36-char UUID with dashes)
+    CHECK(!has(c, "AddPerk('"));
+}
+
 TEST(visuals_toggles_build_the_expected_chunks) {
     // SP-3 fov: the base is captured once and the value applied as a factor.
     PlayerPass fov;
