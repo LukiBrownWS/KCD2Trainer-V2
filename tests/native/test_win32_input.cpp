@@ -805,6 +805,68 @@ TEST(foreground_action_follows_real_menu_toggle_open_then_close_transitions) {
     CHECK_EQ(g_fake_fullscreen_query_calls, 1);  // still 1 - the close transition never consults it
 }
 
+// ---- FIX-INPUT-FOCUS: re-assert the foreground steal when the game window is re-activated from
+// outside WHILE the menu is still open (Alt+Tab back to the game, taskbar click). The open-menu
+// steal only establishes the "menu open => trap window holds foreground" invariant once; any
+// external re-activation (which arrives as WM_ACTIVATE/WM_ACTIVATEAPP, NOT WM_MOUSEACTIVATE, so the
+// existing click-suppression does not cover it) silently broke that invariant and the camera began
+// turning again under the visibly-open menu (KNOWN_ISSUES.md, "Alt+Tab z otwartym menu"). This is
+// the pure decision half; subclass_wndproc() makes the real SetForegroundWindow() call, same
+// pre-existing boundary as the open/close path.
+
+TEST(foreground_action_reasserts_steal_on_game_reactivation_while_menu_open_when_not_exclusive) {
+    g_fake_fullscreen_query_calls = 0;
+    g_fake_fullscreen_query_result = false;  // not exclusive fullscreen - safe to steal
+    CHECK(foreground_action_on_game_reactivated(/*menu_open=*/true,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kSteal);
+    CHECK_EQ(g_fake_fullscreen_query_calls, 1);  // same safety gate as the open transition
+}
+
+TEST(foreground_action_skips_reassert_on_game_reactivation_while_menu_open_when_exclusive) {
+    g_fake_fullscreen_query_calls = 0;
+    g_fake_fullscreen_query_result = true;  // exclusive fullscreen - unsafe to call SetForegroundWindow
+    CHECK(foreground_action_on_game_reactivated(/*menu_open=*/true,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kSkipExclusiveFullscreen);
+    CHECK_EQ(g_fake_fullscreen_query_calls, 1);
+}
+
+TEST(foreground_action_does_nothing_on_game_reactivation_when_menu_is_closed) {
+    // Menu closed: the game legitimately holds foreground, nothing to re-assert, and the
+    // fullscreen state must not even be queried (no transition worth paying for).
+    g_fake_fullscreen_query_calls = 0;
+    CHECK(foreground_action_on_game_reactivated(/*menu_open=*/false,
+                                                &fake_is_exclusive_fullscreen_not_exclusive) ==
+          ForegroundStealAction::kNone);
+    CHECK_EQ(g_fake_fullscreen_query_calls, 0);
+}
+
+TEST(foreground_action_on_reactivation_treats_a_missing_fullscreen_callback_as_unsafe) {
+    // nullptr (no renderer wired one up) defaults to NOT stealing - the SAME conservative direction
+    // as the open transition, see IsExclusiveFullscreenFn's own doc comment in win32_input.hpp.
+    CHECK(foreground_action_on_game_reactivated(/*menu_open=*/true,
+                                                /*is_exclusive_fullscreen=*/nullptr) ==
+          ForegroundStealAction::kSkipExclusiveFullscreen);
+}
+
+// Pure decision over a raw WM_ACTIVATE/WM_ACTIVATEAPP wparam: is this message telling us the window
+// is being ACTIVATED (as opposed to deactivated)? WM_ACTIVATE encodes the state in LOWORD(wparam)
+// (WA_INACTIVE vs WA_ACTIVE/WA_CLICKACTIVE); WM_ACTIVATEAPP uses wparam == TRUE. Kept separate and
+// host-testable so subclass_wndproc() only wires the real messages to this, not re-derives it.
+TEST(activation_message_is_activating_distinguishes_activate_from_deactivate) {
+    CHECK(activation_message_is_activating(WM_ACTIVATE, WA_ACTIVE, 0));
+    CHECK(activation_message_is_activating(WM_ACTIVATE, WA_CLICKACTIVE, 0));
+    CHECK(!activation_message_is_activating(WM_ACTIVATE, WA_INACTIVE, 0));
+    // WM_ACTIVATE packs minimized-state in HIWORD - a non-zero HIWORD must not change the decision.
+    CHECK(activation_message_is_activating(WM_ACTIVATE, MAKEWPARAM(WA_ACTIVE, 1), 0));
+    CHECK(!activation_message_is_activating(WM_ACTIVATE, MAKEWPARAM(WA_INACTIVE, 1), 0));
+    CHECK(activation_message_is_activating(WM_ACTIVATEAPP, TRUE, 0));
+    CHECK(!activation_message_is_activating(WM_ACTIVATEAPP, FALSE, 0));
+    // Any other message type is never an activation gain.
+    CHECK(!activation_message_is_activating(WM_SETFOCUS, 0, 0));
+}
+
 // ---- V1 focus-steal port, Important review finding (fix-loop round 1): WM_MOUSEACTIVATE. Mouse
 // messages go to whatever window is physically under the cursor regardless of which window
 // currently holds OS foreground - the focus-trap window is 0x0 and never shown, so every click on

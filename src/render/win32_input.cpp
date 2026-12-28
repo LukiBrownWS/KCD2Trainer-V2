@@ -170,6 +170,26 @@ ForegroundStealAction foreground_action_on_menu_transition(bool was_open, bool i
     return ForegroundStealAction::kNone;
 }
 
+// FIX-INPUT-FOCUS: see this function's own doc comment in win32_input.hpp. Re-asserts the open-menu
+// steal when the game window regains foreground from outside the trainer while the menu is still
+// open. Same exclusive-fullscreen safety gate as the open transition - the DXGI risk of calling
+// SetForegroundWindow() is identical whether we are stealing for the first time or re-stealing.
+ForegroundStealAction foreground_action_on_game_reactivated(bool menu_open,
+                                                             IsExclusiveFullscreenFn is_exclusive_fullscreen) {
+    if (!menu_open) return ForegroundStealAction::kNone;
+    const bool fullscreen_exclusive = is_exclusive_fullscreen ? is_exclusive_fullscreen() : true;
+    return should_steal_foreground_on_open(fullscreen_exclusive) ? ForegroundStealAction::kSteal
+                                                                  : ForegroundStealAction::kSkipExclusiveFullscreen;
+}
+
+// FIX-INPUT-FOCUS: see this function's own doc comment in win32_input.hpp.
+bool activation_message_is_activating(unsigned int msg, WPARAM wparam, LPARAM lparam) {
+    (void)lparam;
+    if (msg == WM_ACTIVATE) return LOWORD(wparam) != WA_INACTIVE;
+    if (msg == WM_ACTIVATEAPP) return wparam == TRUE;
+    return false;
+}
+
 // V1 focus-steal port, Important review finding (fix-loop round 1): see this function's own doc
 // comment in win32_input.hpp.
 bool should_suppress_activation_on_click(bool menu_open) { return menu_open; }
@@ -394,7 +414,13 @@ MenuTransition process_message_and_detect_transition(HWND source_hwnd, UINT msg,
 // own BOOL return and compares GetForegroundWindow() against the intended target afterward, so the
 // resulting trainer.log line is evidence the steal/return actually landed, not an assumption that it
 // did just because the call was made.
-void execute_foreground_action(ForegroundStealAction action, HWND return_to_hwnd) {
+// FIX-INPUT-FOCUS: `reasserting` is false for the one-time open-menu steal and true when this is a
+// re-assert triggered by the game regaining foreground from outside while the menu is still open
+// (foreground_action_on_game_reactivated()). It changes ONLY the kSteal log wording, so a
+// trainer.log reader can tell an honest "menu opened" steal apart from a re-assert instead of seeing
+// a misleading repeated "menu opened" line on every Alt+Tab back into the game.
+void execute_foreground_action(ForegroundStealAction action, HWND return_to_hwnd,
+                                bool reasserting = false) {
     switch (action) {
         case ForegroundStealAction::kSteal: {
             ClipCursor(nullptr);  // release any cursor clip the game itself set - matches V1 exactly
@@ -403,16 +429,22 @@ void execute_foreground_action(ForegroundStealAction action, HWND return_to_hwnd
                 // ensure_focus_trap_window() already logged why it failed (install_win32_input()
                 // time) - this is not a second failure, just the consequence of it at the moment
                 // that matters. The pre-existing message-level swallowing is unaffected.
-                kt::log::warn("win32_input: menu opened but no focus-trap window exists - cannot "
-                               "steal foreground activation; falling back to message-level "
-                               "swallowing only");
+                kt::log::warn(std::string("win32_input: ") +
+                              (reasserting ? "game regained foreground while the menu is open"
+                                           : "menu opened") +
+                              " but no focus-trap window exists - cannot steal foreground "
+                              "activation; falling back to message-level swallowing only");
                 break;
             }
             const BOOL ok = SetForegroundWindow(trap);
             const HWND landed = GetForegroundWindow();
-            kt::log::info(std::string("win32_input: menu opened - attempted to steal foreground "
-                                       "activation from the game window (ClipCursor released); "
-                                       "SetForegroundWindow ") +
+            kt::log::info(std::string("win32_input: ") +
+                          (reasserting
+                               ? "game regained foreground while the menu is open - re-asserting the "
+                                 "steal from the game window (ClipCursor released); "
+                               : "menu opened - attempted to steal foreground activation from the "
+                                 "game window (ClipCursor released); ") +
+                          "SetForegroundWindow " +
                           (ok ? "reported success" : "reported FAILURE") + ", foreground is now " +
                           (landed == trap ? "the focus-trap window as expected"
                                            : "NOT the focus-trap window - the steal may not have "
@@ -642,6 +674,27 @@ LRESULT CALLBACK subclass_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
             return MA_NOACTIVATE;
         }
         return CallWindowProcW(g_original_wndproc, hwnd, msg, wparam, lparam);
+    }
+
+    // FIX-INPUT-FOCUS: the game window regaining OS foreground from outside the trainer (Alt+Tab
+    // back into the game, a taskbar click) arrives here as WM_ACTIVATE/WM_ACTIVATEAPP - NOT
+    // WM_MOUSEACTIVATE, so the click-suppression above does not cover it. Left unhandled, that
+    // external re-activation silently broke the open-menu focus-trap invariant and the camera began
+    // turning again under the visibly-open menu (KNOWN_ISSUES.md, "Alt+Tab z otwartym menu"). Let
+    // the game process the activation first (it still needs its own WM_ACTIVATE handling), then, if
+    // the menu is still open and this message is an activation GAIN, re-assert the exact same
+    // foreground steal the open transition uses - gated by the same exclusive-fullscreen safety.
+    // The re-steal hands activation back to the trap window, which then makes the game window go
+    // inactive (WM_ACTIVATE/WA_INACTIVE) - never an activation gain, so this never loops.
+    if (msg == WM_ACTIVATE || msg == WM_ACTIVATEAPP) {
+        const LRESULT forwarded = CallWindowProcW(g_original_wndproc, hwnd, msg, wparam, lparam);
+        const bool menu_open = g_toggle && g_toggle->is_open();
+        if (menu_open && activation_message_is_activating(msg, wparam, lparam)) {
+            execute_foreground_action(
+                foreground_action_on_game_reactivated(menu_open, g_is_exclusive_fullscreen), hwnd,
+                /*reasserting=*/true);
+        }
+        return forwarded;
     }
 
     // Task 3: snapshot menu-open state before on_key() (below) can change it, so the open/close

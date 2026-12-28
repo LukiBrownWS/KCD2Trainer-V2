@@ -1,4 +1,39 @@
 
+## 2026-12-28 — FIX-INPUT-FOCUS: stabilizacja przełączania menu INSERT (gałąź `ralph/kcd2trainer-v2-054`, zadanie 101)
+
+Implementacja + testy (nie analiza). HEAD przed: `c6e7b46`. Budowa i regresja do `build-054/`;
+`KcdMp_launcher.exe` i proces loadera trenera (PID 38296) użytkownika działały, więc smoke pominięty
+(`--no-smoke`), nic nie wstrzyknięto ani nie zamknięto.
+
+- **Problem (udokumentowana, otwarta luka w `KNOWN_ISSUES.md`):** mechanizm kradzieży aktywacji okna
+  (potwierdzony w grze w Stage 2A) ustala niezmiennik „menu otwarte ⇒ fokus trzyma okno-pułapka"
+  tylko **raz**, przy otwarciu. Gdy okno gry odzyskuje aktywację **z zewnątrz trenera** przy wciąż
+  otwartym menu (Alt+Tab z powrotem do gry, kliknięcie ikony na pasku zadań), niezmiennik cicho się
+  łamał — kamera znów zaczynała się obracać mimo widocznego menu. Te zdarzenia przychodzą jako
+  `WM_ACTIVATE`/`WM_ACTIVATEAPP`, więc istniejące tłumienie `WM_MOUSEACTIVATE` (D5) ich nie obejmuje.
+- **Zmiana (reużycie sprawdzonego mechanizmu, bez nowego):** `subclass_wndproc` (`src/render/win32_input.cpp`)
+  obsługuje teraz `WM_ACTIVATE`/`WM_ACTIVATEAPP` — przekazuje komunikat grze, a potem, jeśli menu jest
+  wciąż otwarte i komunikat oznacza **zyskanie** aktywacji, **ponawia tę samą kradzież** co przejście
+  otwarcia. Ponowienie oddaje fokus oknu-pułapce, przez co okno gry dostaje `WA_INACTIVE` (nie zyskanie
+  aktywacji) — brak pętli. Ta sama bramka bezpieczeństwa exclusive-fullscreen co przy otwarciu.
+- **Nowe funkcje czyste (nagłówek + .cpp), host-testowalne:** `foreground_action_on_game_reactivated(menu_open,
+  is_exclusive_fullscreen)` → `kSteal`/`kSkipExclusiveFullscreen`/`kNone` (ta sama bramka co otwarcie;
+  `menu_open=false` → `kNone`, bez pytania o fullscreen) oraz `activation_message_is_activating(msg,wparam,lparam)`
+  (klasyfikacja `WM_ACTIVATE` po `LOWORD(wparam)` z ignorowanym `HIWORD`, `WM_ACTIVATEAPP` po `wparam==TRUE`).
+  `execute_foreground_action` dostało opcjonalny `reasserting` zmieniający **tylko** treść logu `kSteal` (żeby w
+  `trainer.log` ponowienie dało się odróżnić od uczciwego „menu opened"). Prawdziwy `SetForegroundWindow` dalej
+  poza zasięgiem testów hosta (ta sama granica co przy otwarciu/zamknięciu).
+- **Zmienione pliki:** `src/render/win32_input.hpp`, `src/render/win32_input.cpp`, `tests/native/test_win32_input.cpp`,
+  `docs/KNOWN_ISSUES.md`, `docs/PROJECT_STATE.md`, `docs/MP_REAL_TEST_REPORT.md`, `docs/WORKLOG.md`.
+- **Testy:** 5 nowych w `test_win32_input.cpp` (ponowienie kradzieży przy reaktywacji gdy nie-fullscreen /
+  pominięcie przy fullscreen / nic przy zamkniętym menu bez pytania o fullscreen / brak callbacku = zachowawczo
+  pominięcie / klasyfikacja `WM_ACTIVATE`+`WM_ACTIVATEAPP`). Regresja: **601 testów, 594 PASS, 0 FAIL, 7 SKIP**
+  (testy live), Lua 0 błędów, SDK 27, `check_layers: OK`, `check_targets build-054: OK`, `check_distribution: OK`.
+  Czysty build `build-054`. Smoke DLL pominięty (`--no-smoke`). Codex niedostępny (limit do 2027-01-14) — przegląd
+  tylko własny. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST — Alt+Tab i pasek zadań przy otwartym
+  menu, `MP_REAL_TEST_REPORT.md`, sekcja FIX-INPUT-FOCUS).** Mechanizmu focus-trap potwierdzonego w Stage 2A nie
+  zmieniono — ponowienie reużywa ścieżkę `kSteal`, nie wprowadza nowej.
+
 ## 2026-12-28 — ITEM-NET-1: diagnostyka sieci i rozszerzenie Item Grant dla 0.54.0 (gałąź `ralph/kcd2trainer-v2-054`, zadanie 100)
 
 Implementacja + testy (nie analiza). HEAD przed: `a274e9c`. Budowa i regresja do `build-054/`, gra

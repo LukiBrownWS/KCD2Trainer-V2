@@ -301,6 +301,31 @@ enum class ForegroundStealAction {
 ForegroundStealAction foreground_action_on_menu_transition(bool was_open, bool is_open_now,
                                                              IsExclusiveFullscreenFn is_exclusive_fullscreen);
 
+// FIX-INPUT-FOCUS: the open-menu steal (foreground_action_on_menu_transition() above) establishes
+// the "menu open => focus-trap window holds OS foreground" invariant exactly once, on the open
+// transition. Nothing re-establishes it if the game window later regains foreground from OUTSIDE the
+// trainer while the menu is still open - Alt+Tab back to the game, or a taskbar click. Those arrive
+// as WM_ACTIVATE/WM_ACTIVATEAPP (NOT WM_MOUSEACTIVATE, so should_suppress_activation_on_click() does
+// not cover them), and before this the focus-trap invariant silently broke: the game held foreground
+// again and the camera resumed turning under the visibly-open menu (KNOWN_ISSUES.md, "Alt+Tab z
+// otwartym menu"). This decides whether subclass_wndproc() should RE-ASSERT the steal on such a
+// re-activation. menu_open == false means the game legitimately has foreground (kNone, and the
+// fullscreen callback is not consulted at all). menu_open == true applies the SAME exclusive-
+// fullscreen safety gate as the open transition: safe -> kSteal, unsafe/unknown ->
+// kSkipExclusiveFullscreen. Pure, host-testable; the real SetForegroundWindow() stays in
+// subclass_wndproc() (win32_input.cpp), same boundary as foreground_action_on_menu_transition().
+ForegroundStealAction foreground_action_on_game_reactivated(bool menu_open,
+                                                             IsExclusiveFullscreenFn is_exclusive_fullscreen);
+
+// Pure decision over a raw WM_ACTIVATE/WM_ACTIVATEAPP (msg, wparam): true iff this message reports
+// the window GAINING activation (as opposed to losing it). WM_ACTIVATE carries the activation state
+// in LOWORD(wparam) (WA_ACTIVE/WA_CLICKACTIVE vs WA_INACTIVE; HIWORD holds the minimized flag and is
+// ignored here); WM_ACTIVATEAPP uses wparam == TRUE. Any other message type is never an activation
+// gain. `lparam` is unused (part of the signature only so call sites can pass the raw message
+// triplet through unchanged) - kept host-testable so subclass_wndproc() does not re-derive the
+// WM_ACTIVATE vs WM_ACTIVATEAPP encoding inline.
+bool activation_message_is_activating(unsigned int msg, WPARAM wparam, LPARAM lparam);
+
 // V1 focus-steal port, Important review finding (fix-loop round 1): mouse messages are delivered to
 // whatever window is physically under the cursor, independent of which window currently holds OS
 // foreground activation. The focus-trap window is 0x0 and never shown, so every click on the

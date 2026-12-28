@@ -164,3 +164,29 @@ Dotyczy zadania 88. Test w **grze podstawowej** (Single Player; w KCD:MP ESP jes
      wyłączona do restartu gry", a ESP, celownik i pozostałe strony działają dalej (menu się nie wyłącza w całości).
 
 Żaden z tych wyników nie był jeszcze potwierdzony w grze 0.54.0 (NEEDS HUMAN TEST).
+
+## 9. FIX-INPUT-FOCUS — stabilne menu INSERT przy utracie i odzyskaniu aktywacji okna (build-054)
+
+Dotyczy zadania 101. Test działa w grze podstawowej (Single Player) i w sesji KCD:MP 0.54.0 — mechanizm wejścia jest
+wspólny. Uruchom grę/launcher, wstrzyknij trenera (`build-054/KCD2Trainer-V2.exe`). Dowody: zachowanie kamery w grze oraz
+`%LOCALAPPDATA%\KCD2Trainer-V2\logs\trainer.log`. **Uwaga:** test ma sens w trybie okienkowym lub pełnoekranowym
+bez wyłączności (borderless) — w trybie DXGI exclusive fullscreen trener celowo **nie** kradnie aktywacji (ryzyko zmiany
+trybu/utraty urządzenia), więc Alt+Tab tam zachowa się jak dotąd (log: `skipping the foreground steal …`).
+
+1. **Podstawowe przełączanie INSERT (regresja Stage 2A — ma dalej działać).**
+   - INSERT otwiera menu, kursor dostępny, kamera nie reaguje na mysz. Ponowny INSERT (lub ESC) zamyka menu, sterowanie
+     wraca natychmiast. W logu po zamknięciu: `win32_input: menu session ended - raw mouse: …`.
+2. **Alt+Tab z otwartym menu i powrót do gry — kamera dalej zablokowana.**
+   - Otwórz menu (INSERT). Alt+Tab do innej aplikacji, potem Alt+Tab z powrotem do gry, **nie zamykając menu**.
+   - **Oczekiwane:** menu dalej widoczne, a kamera **nadal** nie reaguje na ruch myszy (przed tą poprawką zaczynała się
+     obracać). W `trainer.log`: `win32_input: game regained foreground while the menu is open - re-asserting the steal …
+     foreground is now the focus-trap window as expected`.
+3. **Przywrócenie gry z paska zadań kliknięciem w ikonę przy otwartym menu.**
+   - Przy otwartym menu zminimalizuj inną drogą (np. klawisz Windows), kliknij ikonę gry na pasku zadań, by ją przywrócić.
+   - **Oczekiwane:** jak w kroku 2 — menu widoczne, kamera zablokowana, w logu linia „re-asserting the steal” (to też
+     `WM_ACTIVATEAPP`). Kliknięcie **wprost w obraz gry** (nie w ikonę) przy otwartym menu celowo nie reaktywuje gry (D5).
+4. **Brak pętli / brak zawieszenia.**
+   - Powtórz Alt+Tab tam i z powrotem kilka razy z otwartym menu. **Oczekiwane:** za każdym razem jedna linia
+     „re-asserting the steal”, brak zalewu logu, menu dalej sterowalne, zamknięcie INSERT/ESC działa normalnie.
+
+Żaden z tych wyników nie był jeszcze potwierdzony w grze 0.54.0 (NEEDS HUMAN TEST).

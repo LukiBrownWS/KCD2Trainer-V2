@@ -248,6 +248,20 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, czysty build `build-054`. Smoke DLL
   pominięty (`--no-smoke`: działał `KcdMp_launcher.exe`). Codex niedostępny (limit do 2027-01-14). **Wygląd w grze 0.54.0: nie
   sprawdzony (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`).**
+  **Zadanie 101 kolejki (2026-12-28, FIX-INPUT-FOCUS): stabilizacja przełączania menu INSERT.** Domknięta udokumentowana,
+  otwarta luka: po otwarciu menu INSERT okno gry odzyskujące aktywację **z zewnątrz trenera** (Alt+Tab z powrotem do gry,
+  kliknięcie ikony na pasku zadań) cicho łamało niezmiennik focus-trap i kamera znów się obracała mimo widocznego menu.
+  `subclass_wndproc` (`src/render/win32_input.cpp`) obsługuje teraz `WM_ACTIVATE`/`WM_ACTIVATEAPP`: przekazuje komunikat
+  grze, a przy **zyskaniu** aktywacji z wciąż otwartym menu **ponawia tę samą kradzież aktywacji** co otwarcie
+  (`foreground_action_on_game_reactivated`, ta sama bramka exclusive-fullscreen; ponowienie oddaje fokus oknu-pułapce →
+  `WA_INACTIVE` gry, brak pętli). Nowe czyste funkcje host-testowalne (`foreground_action_on_game_reactivated`,
+  `activation_message_is_activating`); `execute_foreground_action` dostało `reasserting` zmieniające tylko treść logu
+  `kSteal`. Mechanizmu focus-trap potwierdzonego w Stage 2A nie zmieniono (ponowienie reużywa ścieżkę `kSteal`).
+  5 nowych testów (`test_win32_input.cpp`). 601 testów (594 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27,
+  `check_layers`/`check_targets`/`check_distribution: OK`, czysty build `build-054`. Smoke DLL pominięty (`--no-smoke`:
+  działały launcher i proces loadera trenera użytkownika). Codex niedostępny (limit do 2027-01-14). **W grze z klientem
+  0.54.0: nie sprawdzone — Alt+Tab i przywrócenie z paska zadań przy otwartym menu (NEEDS HUMAN TEST,
+  `MP_REAL_TEST_REPORT.md`, sekcja FIX-INPUT-FOCUS).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

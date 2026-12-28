@@ -323,13 +323,21 @@ nieprzetestowane ograniczenia, bez zmian w kodzie.
 
 **Udokumentowane, NIE naprawiane (brak dowodu błędu funkcjonalnego lub poza uzasadnionym zakresem
 tego audytu — każde poniżej wymaga realnego testu w grze, zanim cokolwiek się zmieni w kodzie):**
-- **Alt+Tab z otwartym menu z zewnątrz procesu gry nie jest obsługiwany w ogóle** — żadna reakcja na
-  `WM_ACTIVATEAPP`/aktywację spoza procesu. Konkretny, nieprzetestowany scenariusz: Alt+Tab do innej
-  aplikacji z otwartym menu, powrót do gry — okno gry odzyskuje aktywację z zewnątrz, mechanizm
-  focus-trap tego nie przewiduje, kamera najpewniej zacznie się znów obracać mimo widocznego menu,
-  dopóki użytkownik nie zamknie i nie otworzy menu ponownie. Osobno: kliknięcie w okno gry przy
-  otwartym menu dostaje `MA_NOACTIVATE` celowo (patrz D5) — więc próba przywrócenia gry z paska zadań
-  kliknięciem, zamiast Alt+Tab, przy otwartym menu też nie zadziała.
+- **Alt+Tab z otwartym menu z zewnątrz procesu gry — obsłużony od 2026-12-28 (FIX-INPUT-FOCUS), NIE
+  potwierdzony w grze.** Wcześniej: żadnej reakcji na `WM_ACTIVATE`/`WM_ACTIVATEAPP`, okno gry
+  odzyskiwało aktywację z zewnątrz, kamera znów się obracała mimo widocznego menu, aż do ręcznego
+  przełączenia menu. Teraz `subclass_wndproc` na `WM_ACTIVATE`/`WM_ACTIVATEAPP` (po przekazaniu
+  komunikatu grze) sprawdza, czy to **zyskanie** aktywacji (`activation_message_is_activating`) przy
+  wciąż otwartym menu, i jeśli tak — **ponawia tę samą kradzież aktywacji** co przejście otwarcia
+  (`foreground_action_on_game_reactivated`, tą samą bramką exclusive-fullscreen; ponowienie oddaje
+  fokus oknu-pułapce, co powoduje `WA_INACTIVE` okna gry — nie jest to zyskanie aktywacji, więc nie
+  zapętla się). Pokrywa to Alt+Tab z powrotem do gry **oraz** przywrócenie gry z paska zadań
+  kliknięciem w ikonę (też `WM_ACTIVATEAPP`). Testy jednostkowe (`test_win32_input.cpp`, 5 nowych):
+  decyzja ponowienia i klasyfikacja `WM_ACTIVATE`/`WM_ACTIVATEAPP` — sam `SetForegroundWindow` nadal
+  poza zasięgiem testów hosta (ta sama granica co przy otwarciu/zamknięciu). **Wymaga testu w grze**
+  (`MP_REAL_TEST_REPORT.md`, sekcja FIX-INPUT-FOCUS). Osobno, bez zmian: kliknięcie **wprost w okno
+  gry** (nie w ikonę na pasku) przy otwartym menu dalej dostaje `MA_NOACTIVATE` celowo (D5), więc nie
+  reaktywuje gry — to zachowanie zamierzone, nie luka.
 - **Klawisz trzymany w momencie kradzieży aktywacji** (np. W) — `focus_trap_wndproc` połyka KAŻDY
   `WM_KEYUP`, więc zwolnienie takiego klawisza nigdy nie dociera do okna gry. Nieprzetestowane, czy
   powoduje to "zawieszony" ruch do czasu ponownego naciśnięcia tego samego klawisza. To jest
