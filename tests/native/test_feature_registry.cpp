@@ -51,12 +51,18 @@ TEST(player_state_panel_is_tested_and_never_claims_real_game_verification) {
     CHECK(!f->reason.empty());
 }
 
-TEST(player_esp_is_listed_as_unavailable_with_the_policy_reason) {
+TEST(player_esp_is_not_implemented_with_a_concrete_technical_reason) {
+    // OWNER-DIRECTIVE-ENFORCEMENT: no arbitrary "Unavailable". KCD:MP documents a server-side way to read
+    // other players' positions (GetPlayerPos), reachable through the authorized companion, so the feature
+    // is NotImplemented (feasible, to be built), with a concrete reason that names the API - never a
+    // "not part of this program" dismissal.
     FeatureRegistry reg = build_default_registry();
     const FeatureDescriptor* f = reg.find("visuals.player_esp");
     CHECK(f != nullptr);
-    CHECK(f->status == FeatureStatus::Unavailable);
-    CHECK(!f->reason.empty());
+    CHECK(f->status == FeatureStatus::NotImplemented);
+    CHECK(f->provider == FeatureProvider::ServerService);
+    CHECK(f->reason.find("GetPlayerPos") != std::string::npos);
+    CHECK(f->reason.find("not part of this program") == std::string::npos);
 }
 
 TEST(server_provided_slices_are_tested_entries_naming_their_sources) {

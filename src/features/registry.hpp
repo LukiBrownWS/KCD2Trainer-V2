@@ -28,7 +28,9 @@ private:
 // The 88 features ported from KCD2Trainer-SP (each NotImplemented: the native V2 implementation
 // that would replace the Lua bridge has not been built yet) plus the 17 new entries Stage 1's spec
 // added (MP diagnostics/info/catalog and the Visuals ESP set, including visuals.player_esp, which
-// is Unavailable by policy rather than NotImplemented: see its reason).
+// is NotImplemented with a concrete technical reason: KCD:MP exposes other players' positions only
+// server-side (GetPlayerPos), reachable through the authorized companion, so it is feasible and
+// planned, not an arbitrary "Unavailable" - see its reason).
 FeatureRegistry build_default_registry();
 
 }  // namespace kt

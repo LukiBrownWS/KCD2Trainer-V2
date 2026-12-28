@@ -160,7 +160,7 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `visuals.distance_esp` | Visuals | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `visuals.snaplines` | Visuals | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `visuals.world_markers` | Visuals | Gra | NotImplemented | brak implementacji | brak implementacji | do ustalenia | do zbadania |
-| `visuals.player_esp` | Visuals | Serwer | Unavailable | brak (tylko MP) | nie realizowane | pozycje innych graczy | nie realizowana (przewaga nad innymi graczami) |
+| `visuals.player_esp` | Visuals | Serwer | NotImplemented | brak implementacji | brak implementacji | pozycje innych graczy tylko po stronie serwera (`GetPlayerPos`/`IPlayer.Position`, c-plugins.txt) — osiągalne przez companiona na własnym serwerze autorytatywnym | do zbadania (companion nie ma jeszcze endpointu pozycji wszystkich graczy; forma dozwolona: radar kierunek/dystans z `GetPlayerPos`+`YawDeg`, OWNER-DIRECTIVE-ENFORCEMENT) |
 | `damage.ignore_hits` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.needs_rate` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `progress.skill_xp` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
@@ -176,9 +176,9 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 
 ## Zliczenie
 
-- do zbadania: 29
+- do zbadania: 30
 - wymaga testu w grze: 80
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
-- nie realizowana: 5
+- nie realizowana: 4
 - razem: 117

@@ -1,4 +1,28 @@
 
+## 2026-12-28 — OWNER-DIRECTIVE-ENFORCEMENT: koniec arbitralnego UNAVAILABLE dla `visuals.player_esp` (gałąź `ralph/kcd2trainer-v2-054-migration`, zadanie 113)
+
+Implementacja + testy, nie sama analiza. HEAD przed: `7c55314`. Build i regresja do `build-054/`; działały `KcdMp_launcher.exe` i
+proces loadera trenera użytkownika (PID 31216) → EXE loadera nie przelinkowany (Permission denied, źródeł loadera nie zmieniano),
+smoke DLL pominięty (`--no-smoke`), nic nie wstrzyknięto ani nie zamknięto.
+
+- **Audyt (zadania 1/2/8):** pełny przegląd rejestru (117 pozycji) + powierzchni UI (kontynuacja GLOBAL-UNLOCK). `grep` wzorców
+  arbitralnych (`not part of|by design|policy reason|out of scope|...`) w `registry.cpp` wykrył **jeden** taki powód:
+  `visuals.player_esp` = „not part of this program" — dokładnie to, czego dyrektywa właściciela zakazuje (arbitralne UNAVAILABLE).
+- **Naprawa (zadanie 3 + zakaz arbitralnego UNAVAILABLE, D30):** `visuals.player_esp` `Unavailable`→`NotImplemented` z konkretnym
+  powodem technicznym. Dowód: `kcdmp-054-docs/c-plugins.txt:1178` — serwer daje pozycje graczy (`GetPlayerPos`/`IPlayer.Position`,
+  `YawDeg`, `Velocity`, `IsPlayerInWorld`), osiągalne przez companiona na własnym serwerze autorytatywnym (autoryzowana ścieżka, bez
+  obchodzenia guarda). Ograniczenie: companion nie ma endpointu pozycji wszystkich graczy, a macierz kamery klienta (do rzutowania
+  świat→ekran) jest po stronie klienta i zablokowana; forma dozwolona = radar kierunek/dystans. Funkcji **nie usunięto**.
+- **Pliki:** `src/features/registry.cpp` (powód + status), `src/features/registry.hpp` (komentarz), `tests/native/
+  test_feature_registry.cpp` (test `player_esp_is_not_implemented_with_a_concrete_technical_reason`), `docs/FEATURE_MATRIX.md`
+  (wiersz + zliczenie: `do zbadania` 29→30, `nie realizowana` 5→4), `docs/DECISIONS.md` (D30). Raport audytu:
+  `.ralph/reports/OWNER-DIRECTIVE-ENFORCEMENT.md`.
+- **Odrzucone w granicach zakresu:** fragmenty `MASTER_DIRECTIVE.md` §10 o omijaniu zabezpieczeń KCD:MP / manipulacji pamięcią innych
+  graczy / wymuszaniu operacji serwera — sprzeczne z `CLAUDE.md` pkt 4, nieprzyjęte (jak `spec-guardrail-stands`). Nic nie obeszło guarda.
+- **Dowód:** 613 testów natywnych (603 PASS, 0 FAIL, 10 SKIP live/dump), Lua 0 błędów (kontrakt SDK 27), `check_layers`/`check_targets
+  build-054`/`check_distribution: OK`. DLL/ItemGiver/testy/trainer_host zlinkowane. Codex niedostępny (limit do 2027-01-14) — przegląd
+  tylko własny. **Potwierdzone tylko testami; w grze 0.54.0 nie sprawdzone (NEEDS HUMAN TEST).**
+
 ## 2026-12-28 — GLOBAL-UNLOCK: audyt odblokowania opcji + test regresyjny niezmiennika (gałąź `ralph/kcd2trainer-v2-054-migration`, zadanie 112)
 
 Implementacja + testy, nie sama analiza. HEAD przed: `e5ede5f`. Build i pełna regresja do `build-054/`; działał `KcdMp_launcher.exe`

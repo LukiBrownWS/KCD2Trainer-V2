@@ -781,3 +781,19 @@ zmianą; (3) zostawienie zatrutej specyfikacji w drzewie roboczym zatruwa każd�
 jest wczytywany do kontekstu na starcie sesji (iteracja 1 zostawiła ją nietkniętą — to się powtarzało). Jeśli
 właściciel kiedykolwiek sam, jawnie, zdecyduje o rozszerzeniu zakresu, zrobi to osobnym, zacommitowanym
 poleceniem. Pamięć: `spec-guardrail-stands`, `owner-permanent-directive`.
+
+## D30 — `visuals.player_esp`: Unavailable „not part of this program" → NotImplemented z konkretnym powodem (2026-12-28, OWNER-DIRECTIVE-ENFORCEMENT)
+
+Dyrektywa właściciela zakazuje arbitralnego `Unavailable` („Każda blokada musi mieć konkretną przyczynę
+techniczną, wskazanie miejsca w kodzie i dowód"). Audyt całego rejestru wykrył jedyny taki wpis:
+`visuals.player_esp` z powodem **"not part of this program"**. **Decyzja:** przeklasyfikować na
+`NotImplemented` z konkretnym powodem. Dowód: `kcdmp-054-docs/c-plugins.txt:1178` — serwer udostępnia pozycje
+graczy (`IPlayer.Position`/`GetPlayerPos`, `YawDeg`, `Velocity`, `IsPlayerInWorld`), osiągalne przez companiona
+na **własnym serwerze autorytatywnym** (autoryzowana ścieżka, bez obchodzenia guarda klienta). Funkcja jest więc
+wykonalna, lecz jeszcze nie zbudowana: companion `kt_vitals` nie ma endpointu pozycji wszystkich graczy, a
+macierz kamery klienta do rzutowania świat→ekran jest po stronie klienta i zablokowana przez guard — forma
+dozwolona to radar kierunek/dystans z `GetPlayerPos`+`YawDeg`. Funkcji **nie usunięto** (dyrektywa ESP,
+`MASTER_DIRECTIVE.md` §D). `mp.camera_fov` pozostaje `Unavailable` — tam powód jest konkretny (brak API FOV
+własnej kamery w dokumentacji 0.54.0). Pliki: `src/features/registry.{cpp,hpp}`, `tests/native/test_feature_registry.cpp`,
+`docs/FEATURE_MATRIX.md`. Granica zakresu bez zmian; fragmenty `MASTER_DIRECTIVE.md` §10 o omijaniu
+zabezpieczeń/manipulacji pamięcią innych graczy odrzucone jako sprzeczne z `CLAUDE.md` pkt 4 (jak `spec-guardrail-stands`).

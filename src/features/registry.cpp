@@ -163,7 +163,18 @@ constexpr const char* kEspReason =
     "thread, render/overlay draws them; unavailable in a KCD:MP session, where it would reveal other "
     "players (the client script channel is blocked there anyway); unit-tested, not yet confirmed in the game";
 
-constexpr const char* kPlayerEspReason = "not part of this program";
+// Concrete technical reason, with a doc pointer, instead of an arbitrary dismissal (OWNER-DIRECTIVE-
+// ENFORCEMENT): other players' positions exist only server-side in KCD:MP, but through a documented,
+// authorized API, so the feature is NotImplemented (feasible, to be built), not Unavailable.
+constexpr const char* kPlayerEspReason =
+    "other players' positions exist only server-side in KCD:MP: IPlayer.Position / GetPlayerPos, YawDeg, "
+    "Velocity, IsPlayerInWorld (kcdmp-054-docs/c-plugins.txt, server functions), reachable through the "
+    "operator's own companion on the user's authoritative server - the client script channel the Single "
+    "Player ESP uses is blocked by the KCD:MP guard and never worked around. Not built yet: the kt_vitals "
+    "companion serves only the linked player's own vitals/inventory (no all-players position endpoint), and "
+    "the own client camera matrix needed to project world positions to screen is client-side and blocked, so "
+    "the feasible authorized form is a server-fed bearing/distance radar from the own player's "
+    "GetPlayerPos+YawDeg; planned, not implemented";
 
 struct New {
     const char* id;
@@ -252,7 +263,9 @@ FeatureRegistry build_default_registry() {
     }
     for (const New& n : kNew) {
         registry.add({n.id, n.category, n.provider,
-                      n.id == std::string_view("visuals.player_esp") || n.id == std::string_view("mp.camera_fov")
+                      // Only mp.camera_fov is Unavailable (KCD:MP documents no own-camera fov call).
+                      // visuals.player_esp is NotImplemented: a documented authorized server path exists.
+                      n.id == std::string_view("mp.camera_fov")
                           ? FeatureStatus::Unavailable
                       : (n.reason == kEspReason || n.id == std::string_view("mp.session_info") ||
                          n.id == std::string_view("mp.own_character_info") ||

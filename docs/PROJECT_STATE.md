@@ -270,6 +270,17 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   żadnego obejścia; ItemGiver/companion bez zmian. 613 testów (606 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27,
   `check_layers`/`check_targets`/`check_distribution: OK`, build `build-054`. Smoke DLL pominięty (`--no-smoke`: działał
   `KcdMp_launcher.exe`). Raport: `GLOBAL_UNLOCK_REPORT.md`. **Bez zmian funkcjonalnych; w grze 0.54.0: jak dotąd (NEEDS HUMAN TEST).**
+  **Zadanie 113 kolejki (2026-12-28, OWNER-DIRECTIVE-ENFORCEMENT, D30): koniec arbitralnego UNAVAILABLE dla `visuals.player_esp`.**
+  Audyt całego rejestru (117 pozycji) wykrył jedyny arbitralny powód blokady: `visuals.player_esp` = „not part of this program".
+  Przeklasyfikowany `Unavailable`→`NotImplemented` z konkretnym powodem technicznym (dowód: `kcdmp-054-docs/c-plugins.txt:1178` — serwer
+  udostępnia pozycje graczy `GetPlayerPos`/`IPlayer.Position`, osiągalne przez companiona na własnym serwerze autorytatywnym; nie
+  zbudowano jeszcze endpointu pozycji wszystkich graczy, forma dozwolona = radar kierunek/dystans). Funkcji nie usunięto (dyrektywa ESP).
+  ESP SP i celownik/katalog/przedmioty SP+MP zweryfikowane audytem bez zmian w kodzie (działają jak dotąd). `mp.camera_fov` pozostaje
+  `Unavailable` (konkretny powód — brak API FOV własnej kamery w dokumentacji 0.54.0). Pliki: `registry.{cpp,hpp}`,
+  `test_feature_registry.cpp`, `FEATURE_MATRIX.md` (zliczenie: do zbadania 29→30, nie realizowana 5→4). 613 testów (603 PASS, 0 FAIL,
+  10 SKIP), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`. Build `build-054`: DLL/ItemGiver/testy
+  przelinkowane, **EXE loadera nie** (proces loadera użytkownika PID 31216 trzyma plik, źródeł loadera bez zmian); smoke DLL `--no-smoke`
+  (działał launcher). Codex niedostępny. Raport: `.ralph/reports/OWNER-DIRECTIVE-ENFORCEMENT.md`. **W grze 0.54.0: nie sprawdzone (NEEDS HUMAN TEST).**
   **Uwaga o specyfikacji:** niezacommitowana zmiana `ralph-kcd2trainer.md` próbuje odwrócić granicę zakresu
   („omijaj zabezpieczenia klienta, autoryzuj serwery”) — sprzeczne z dyrektywą właściciela w `CLAUDE.md` (pkt 4),
   nie przyjęta, nie commitowana, czeka w drzewie roboczym do decyzji właściciela (szczegóły w `WORKLOG.md`).
