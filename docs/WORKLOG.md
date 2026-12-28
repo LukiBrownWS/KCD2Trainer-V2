@@ -1,4 +1,38 @@
 
+## 2026-12-28 — SP-8: akcje psa (`dog.feed`, `dog.cancel`) natywnie + strona „Pies” w menu
+
+- **SP-8 (port z V1 `lua/runtime/13_horse_dog.lua`).** Dwie akcje psa, dotąd `NotImplemented`/„do zbadania”,
+  zaimplementowane natywnie tym samym mechanizmem co SP-4/5/6/7 (nowe `ActionKind`, skrypt gry przez kanał
+  `kt_out` na głównym wątku). Wybrano akcje działające **wyłącznie przez API gracza** — bez skanu bytów świata,
+  więc bez niejednoznaczności celu (spec: kontrola jednoznaczności identyfikacji):
+  - `dog.feed` — `player:FeedDog()`; gra nie daje odczytu zwrotnego → „sent”.
+  - `dog.cancel` — `player:CancelDogObjective()` (odwołanie bieżącego polecenia psa); „sent”.
+  - Brak udostępnienia wywołania przez grę = czysta porażka (`fail` przez `assert`), nigdy cichy no-op.
+- **Świadomie pominięte w tej iteracji (realna przeszkoda, nie ciche pominięcie):** `dog.heal`/`dog.summon`/
+  `dog.god_mode`/`dog.attack_target` w V1 wymagają wyboru bytu psa (`dog.nearby`+`dog.select`, skan świata) albo
+  ramki przełączników `PlayerToggle` działającej na innym bycie niż gracz. V2 nie ma jeszcze UI wyboru psa ani
+  `PlayerToggle`-na-bycie (ten sam blocker co przełączniki konia, SP-7). Pozostają `NotImplemented`/„do zbadania”.
+- **UI:** nowa strona menu **„Pies”** w sekcji GRACZ (`menu_model.cpp`), renderowana jedną kartą „Pies” przez
+  istniejący `card`; gałąź `id == "dog"` w `main_window`. Każdy wiersz przypisywalny do klawisza.
+- **Pliki:** `src/contracts/game_actions.hpp` (2× `ActionKind`), `src/contracts/game_actions.cpp` (kInfo:
+  `dog_feed`/„Nakarm psa”, `dog_cancel`/„Odwołaj psa”), `src/engine/sp_game_actions.cpp` (2 ciała `body()`),
+  `src/features/registry.cpp` (2 id → `kDone`/`Tested`), `src/render/menu_model.cpp` (strona „Pies”),
+  `src/render/main_window.cpp` (render), `src/render/hotkeys.cpp` (`find_action`),
+  `tests/lua/test_sp_features.lua` (+blok SP-8: karmienie, odwołanie, porażka bez wywołania gry),
+  `tests/native/test_feature_registry.cpp` (Tested 83→85), `tests/native/test_global_unlock.cpp` (listy UI i
+  rejestrowa), `docs/FEATURE_MATRIX.md` (2 wiersze NotImplemented→Tested; zliczenie: „do zbadania” 30→28,
+  „wymaga testu w grze” 80→82).
+- **Wyniki:** testy natywne **613 — 603 PASS, 0 FAIL, 10 SKIP** (live/dump); testy Lua `test_sp_features`
+  **184 checks, 0 failures** (+3 dla psa; ładują wygenerowane `build-054/sp_dog_feed.lua`,
+  `build-054/sp_dog_cancel.lua`); regresja companion Lua (`kt_vitals`/`kt_grant`/`kt_freeroam`/
+  `companion_integration`): OK; `check_layers`/`check_targets build-054`/`check_distribution`: **OK**. DLL
+  `build-054/KCD2Trainer-V2.dll` przelinkowany ze zmianami. Smoke DLL **pominięty** — działały
+  `KcdMp_launcher.exe` i proces loadera trenera użytkownika (PID 31216); **EXE loadera nie przelinkowany**
+  (Permission denied — plik w użyciu; źródeł `src/loader`/`src/injector` nie zmieniano, więc stary EXE jest
+  funkcjonalnie identyczny). Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny (diff).
+- **Nie sprawdzone (NEEDS HUMAN TEST):** działanie w prawdziwej grze z klientem 0.54.0 (procedura:
+  `MP_REAL_TEST_REPORT.md`) — funkcje SP-only (w sesji KCD:MP wyłączone, D7: brak Lua klienta).
+
 ## 2026-12-28 — OWNER-DIRECTIVE-ENFORCEMENT: koniec arbitralnego UNAVAILABLE dla `visuals.player_esp` (gałąź `ralph/kcd2trainer-v2-054-migration`, zadanie 113)
 
 Implementacja + testy, nie sama analiza. HEAD przed: `7c55314`. Build i regresja do `build-054/`; działały `KcdMp_launcher.exe` i

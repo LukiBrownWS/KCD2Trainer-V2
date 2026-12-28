@@ -176,6 +176,7 @@ TEST(every_ui_action_with_a_registry_id_is_tested) {
                            "world.reveal_map", "world.save_game", "world.time_ratio", "world.freeze_time", "world.fast_travel_anywhere",
                            "activities.max_thievery", "activities.max_alchemy", "activities.max_craftsmanship", "activities.max_survival",
                            "horse.heal", "horse.summon", "horse.mount", "horse.dismount", "horse.inventory", "horse.max_stats",
+                           "dog.feed", "dog.cancel",
                            "overlay.esp", "overlay.crosshair", "items.browser"})
         tested(id);
 }
@@ -201,6 +202,9 @@ TEST(the_ui_surfaces_exactly_the_supported_actions) {
         mark(k);
     // render/main_window.cpp "horse" page (SP-7): the player's own mount
     for (A k : {A::HorseHeal, A::HorseSummon, A::HorseMount, A::HorseDismount, A::HorseInventory, A::HorseMaxStats})
+        mark(k);
+    // render/main_window.cpp "dog" page (SP-8): the player's own dog
+    for (A k : {A::DogFeed, A::DogCancel})
         mark(k);
 
     RecordingChannel ch;

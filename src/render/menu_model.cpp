@@ -53,6 +53,8 @@ const std::vector<Page>& pages() {
              with(toggles({T::SkillXp, T::AbilitiesUnlocked}), {A::MaxActivitySkills}), true},
             {"horse", "GRACZ", "Koń", "Wierzchowiec: leczenie, przywołanie, dosiadanie, ekwipunek i cechy",
              with({}, {A::HorseHeal, A::HorseSummon, A::HorseMount, A::HorseDismount, A::HorseInventory, A::HorseMaxStats}), true},
+            {"dog", "GRACZ", "Pies", "Pies: karmienie i odwołanie bieżącego polecenia",
+             with({}, {A::DogFeed, A::DogCancel}), true},
             {"items", "GRACZ", "Przedmioty", "Katalog przedmiotów i dodawanie do ekwipunku", {}, false},
             {"crafting", "ŚWIAT", "Rzemiosło", "Kowalstwo i ostrzenie", toggles({T::EasySmithing, T::SafeSharpening, T::SharpeningSpeed}), true},
             {"world", "ŚWIAT", "Świat", "Teleportacja, czas, pogoda i mapa",

@@ -38,7 +38,9 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     //   Game.SaveGameViaResting() (ported from V1 world.quick_save); +1.
     // + SP-7: horse.heal, horse.summon, horse.mount, horse.dismount, horse.inventory, horse.max_stats -
     //   six actions on the player's own mount (ported from V1 13_horse_dog.lua); +6.
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(83));
+    // + SP-8: dog.feed, dog.cancel - two actions through the player's own dog API (player:FeedDog /
+    //   player:CancelDogObjective), no world scan, no target ambiguity (ported from V1 13_horse_dog.lua); +2.
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(85));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 

@@ -125,10 +125,10 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `horse.autopilot` | Horse | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `dog.god_mode` | Dog | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `dog.heal` | Dog | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `dog.feed` | Dog | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dog.feed` | Dog | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`player:FeedDog`, port z V1 13_horse_dog.lua; bez skanu bytów, bez niejednoznaczności) | wymaga testu w grze |
 | `dog.summon` | Dog | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `dog.attack_target` | Dog | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `dog.cancel` | Dog | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `dog.cancel` | Dog | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`player:CancelDogObjective`, port z V1 13_horse_dog.lua; bez skanu bytów, bez niejednoznaczności) | wymaga testu w grze |
 | `dice.easy_ai` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `dice.advantage` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `dice.next_throw` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -176,8 +176,8 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 
 ## Zliczenie
 
-- do zbadania: 30
-- wymaga testu w grze: 80
+- do zbadania: 28
+- wymaga testu w grze: 82
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
 - nie realizowana: 4

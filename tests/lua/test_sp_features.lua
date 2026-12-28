@@ -246,6 +246,17 @@ check(hstats.str == 30 and hstats.agi == 30 and hstats.vit == 30 and hstats.cou 
 player.player.GetHorseId = function() return nil end -- no mount: a clean failure, never a silent no-op
 check(run("horse_heal"):sub(1, 5) == "fail;", "no mount is a clean failure: " .. cv.kt_out)
 
+world() -- SP-8 dog: both actions go through the player's own dog API (no world scan, no target ambiguity)
+local fed, cancelled = 0, 0
+player.player.FeedDog = function() fed = fed + 1 end
+player.player.CancelDogObjective = function() cancelled = cancelled + 1 end
+check(run("dog_feed"):sub(1, 5) == "sent;" and fed == 1, "dog feed: " .. cv.kt_out)
+check(run("dog_cancel"):sub(1, 5) == "sent;" and cancelled == 1, "dog cancel: " .. cv.kt_out)
+-- the game not offering the call is a reported failure, never a silent no-op
+player.player.FeedDog = nil
+local rfeed = run("dog_feed")
+check(rfeed:sub(1, 5) == "fail;" and rfeed:find("karmienia psa", 1, true), "dog feed without the game call is a clean failure: " .. rfeed)
+
 world() -- SP-2 damage: the actor in the crosshair is killed, an off-axis actor and the player are spared
 System.GetViewCameraPos = function() return { x = 0, y = 0, z = 1.6 } end
 System.GetViewCameraDir = function() return { x = 1, y = 0, z = 0 } end

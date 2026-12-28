@@ -247,7 +247,10 @@ FeatureRegistry build_default_registry() {
                                               // SP-7: Horse actions (ported from V1 13_horse_dog.lua), each acts
                                               // on the player's own mount via player:GetHorseId / System.GetEntity
                                               "horse.heal", "horse.summon", "horse.mount", "horse.dismount",
-                                              "horse.inventory", "horse.max_stats"};
+                                              "horse.inventory", "horse.max_stats",
+                                              // SP-8: Dog actions (ported from V1 13_horse_dog.lua), both act
+                                              // through the player's own dog API (no world scan, no ambiguity)
+                                              "dog.feed", "dog.cancel"};
         bool player_features = std::find(std::begin(kDone), std::end(kDone), id) != std::end(kDone);
         for (int i = 0; i < kPlayerToggles; ++i) player_features = player_features || id == player_toggle_id(static_cast<PlayerToggle>(i));
         // Provider describes the actual dependency, not a game mode. The crosshair is drawn entirely

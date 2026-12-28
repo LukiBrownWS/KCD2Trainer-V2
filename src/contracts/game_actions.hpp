@@ -69,6 +69,10 @@ enum class ActionKind {
     HorseDismount,           // the player dismounts (human:ForceDismount)
     HorseInventory,          // open the mount's inventory (player:HorseInspect)
     HorseMaxStats,           // the mount's str/agi/vit/cou raised to the game's stat cap
+    // Dog (SP-8, ported from KCD2Trainer-SP lua/runtime/13_horse_dog.lua). Both act through the player's own
+    // dog API (player:FeedDog / player:CancelDogObjective); no world scan, so no target ambiguity.
+    DogFeed,                 // feed the player's dog (player:FeedDog)
+    DogCancel,               // cancel the dog's current objective (player:CancelDogObjective)
     Count
 };
 constexpr int kActionKinds = static_cast<int>(ActionKind::Count);

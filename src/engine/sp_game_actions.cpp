@@ -414,6 +414,17 @@ std::string body(const GameAction& a) {
                    "local cap = 30 pcall(function() if RPG and tonumber(RPG.StatCap) then cap = tonumber(RPG.StatCap) end end)\n"
                    "local n = 0 for _, st in ipairs({ 'str', 'agi', 'vit', 'cou' }) do if pcall(h.soul.SetStatLevel, h.soul, st, cap) then n = n + 1 end end\n"
                    "if n > 0 then done('podniesiono cechy wierzchowca: ' .. n .. ' (cap ' .. cap .. ')') else fail('gra odrzuciła zmianę cech wierzchowca') end\n";
+        // Dog (SP-8, ported from KCD2Trainer-SP lua/runtime/13_horse_dog.lua). Both act through the player's own
+        // dog API, so there is no world scan and no ambiguous target. The game offers nothing to read back, so
+        // the result is "sent", never a false "done".
+        case ActionKind::DogFeed:
+            return "assert(p.player and p.player.FeedDog, 'gra nie udostępnia karmienia psa (player:FeedDog)')\n"
+                   "p.player:FeedDog()\n"
+                   "sent('wysłano karmienie psa')\n";
+        case ActionKind::DogCancel:
+            return "assert(p.player and p.player.CancelDogObjective, 'gra nie udostępnia odwołania psa (player:CancelDogObjective)')\n"
+                   "p.player:CancelDogObjective()\n"
+                   "sent('odwołano bieżące polecenie psa')\n";
         // The actor in the crosshair is dealt lethal damage; +1 over its current health so armour does not
         // leave it standing at 1.
         case ActionKind::KillTarget:

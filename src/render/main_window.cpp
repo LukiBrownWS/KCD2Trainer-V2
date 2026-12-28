@@ -382,6 +382,7 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
         if (!player_.error.empty()) coloured_text(kOrange, player_.error);
         if (id == "world") draw_world_tab(c, s.settings, world_);
         else if (id == "horse") card(c, "Wierzchowiec", p.ids);
+        else if (id == "dog") card(c, "Pies", p.ids);
         else if (id == "survival") draw_survival(s, c);
         else if (id == "ruch") draw_movement(c);
         else if (id == "stealth") draw_stealth(c);

@@ -95,6 +95,8 @@ constexpr Info kInfo[] = {
     {"horse_dismount", "Zsiądź z wierzchowca", 1, 0},
     {"horse_inventory", "Ekwipunek wierzchowca", 1, 0},
     {"horse_max_stats", "Cechy wierzchowca na maksimum", 1, 0},
+    {"dog_feed", "Nakarm psa", 1, 0},
+    {"dog_cancel", "Odwołaj psa", 1, 0},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) == kActionKinds);
 

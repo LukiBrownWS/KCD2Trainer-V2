@@ -81,7 +81,8 @@ bool find_action(const std::string& id, ActionKind& out) {
                                ActionKind::ClearWanted, ActionKind::SuperJump, ActionKind::UnlockAllPerks,
                                ActionKind::MaxActivitySkills, ActionKind::QuickSave, ActionKind::HorseHeal,
                                ActionKind::HorseSummon, ActionKind::HorseMount, ActionKind::HorseDismount,
-                               ActionKind::HorseInventory, ActionKind::HorseMaxStats})
+                               ActionKind::HorseInventory, ActionKind::HorseMaxStats,
+                               ActionKind::DogFeed, ActionKind::DogCancel})
         if (id == action_id(k)) return out = k, true;
     return false;
 }
