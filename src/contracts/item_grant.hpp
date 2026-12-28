@@ -60,6 +60,9 @@ struct GrantResult {
     bool character_mismatch = false;  // the server named another character than this session's -KcdMp_name
     std::optional<double> server_unit_weight;  // GetItemInfo's weight, as the companion reported it
     std::optional<double> local_unit_weight;   // the local record's Weight (from the request)
+    // ITEM-NET-1: the WinHTTP/Win32 error number behind a no-answer outcome (Unknown/NotDelivered), for
+    // diagnosing a 0.54.0 session; 0 when a complete HTTP answer arrived or none was recorded.
+    int transport_error_code = 0;
 };
 
 struct GrantBatchReport {

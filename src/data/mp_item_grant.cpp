@@ -71,6 +71,7 @@ GrantResult interpret_grant_reply(const net::HttpResponse& resp, const ItemGrant
         // WinHTTP error numbers in the transport error text: 12002 timeout (perhaps sent, no answer),
         // 12029/12007/12005 could not connect / resolve (nothing sent), 12030/12152 lost mid-way.
         g.state = GrantState::Unknown;
+        g.transport_error_code = resp.error_code;  // the WinHTTP number, for 0.54.0 diagnostics
         const std::string& e = resp.error;
         if (resp.not_sent) g.code = "no_connection";
         else if (e.find("(12002)") != std::string::npos) g.code = "timeout";
@@ -384,7 +385,8 @@ void MultiplayerItemGrantService::finish(GrantResult g, double now) {
     if (log_)
         log_("grant: request " + g.request_id.substr(0, 8) + " " + to_string(g.state) + " - " + std::to_string(g.amount) +
              "x " + (g.server_name.empty() ? g.item_id : g.server_name) + (g.code.empty() ? "" : " [" + g.code + "]") +
-             (g.replayed ? " (replayed)" : ""));
+             (g.replayed ? " (replayed)" : "") +
+             (g.transport_error_code ? " (err " + std::to_string(g.transport_error_code) + ")" : ""));
 }
 
 void MultiplayerItemGrantService::tick(double now) {

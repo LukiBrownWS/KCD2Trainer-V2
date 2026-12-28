@@ -28,6 +28,14 @@ samoczynne połączenie po jego restarcie), nie rejestru: statusy i zliczenie be
 = nowy kod; companion bez zmian (nie przełącza aktywnego powiązania na obcy kod). To zmiana trwałości/odporności, nie rejestru:
 statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (ITEM-1).
 
+**Diagnostyka sieci (ITEM-NET-1, 2026-12-28):** wspólny obserwator ruchu HTTP trenera (`src/net/net_diagnostics.*`,
+dekorator `DiagnosticsHttpClient` wokół WinHttpClient poller a i usługi `mp.item_grant`) zapisuje ostatnie wymiany
+(metoda, host, port, ścieżka, status HTTP, numer błędu WinHTTP, czas obiegu) i wypisuje zwięzłą linię `net: diagnostics …`
+do `trainer.log` najwyżej raz na 60 s. `mp.item_grant` niesie teraz w wyniku numer błędu transportu (`transport_error_code`,
+dopisywany do linii nadania jako `(err <kod>)`), by brak połączenia pod 0.54.0 był jednoznaczny w logu. **Bez nowego wpisu
+w rejestrze i bez nowego panelu**: to czysta obserwacja istniejącego ruchu, nic nie zależy od jej odczytu, nic dodatkowego nie
+jest wysyłane. Pod kątem procedury testu 0.54.0 (`MP_REAL_TEST_REPORT.md`, test J). Szczegóły: `WORKLOG.md` (ITEM-NET-1).
+
 **Jeden program, bez trybów (UNIFY-1, 2026-12-27):** nie ma już profili Single Player / Multiplayer ani osobnego
 produktu „Multiplayer". Jest jeden rejestr i jedno menu. Kolumna **Dostawca** mówi, od czego funkcja zależy
 (`Gra` — kanał skryptowy działającej gry; `Lokalny` — overlay/interfejs klienta; `Dane` — lokalne pliki i katalogi;

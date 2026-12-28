@@ -173,6 +173,23 @@ TEST(grant_reply_interpretation) {
     CHECK(describe_grant_result(g).find("kt_grant") != std::string::npos);  // old companion without grant module
 }
 
+// ITEM-NET-1: a no-answer outcome carries the WinHTTP/Win32 error number for 0.54.0 diagnostics; a
+// complete HTTP answer leaves it at 0.
+TEST(grant_reply_carries_the_transport_error_code) {
+    ItemGrantRequest r = req(1);
+    r.request_id = "00000000000000a1";
+    net::HttpResponse lost{false, 0, "", "could not connect (12029)"};
+    lost.error_code = 12029;
+    lost.not_sent = true;
+    auto g = interpret_grant_reply(lost, r);
+    CHECK(g.state == GrantState::Unknown);
+    CHECK_EQ(g.code, std::string("no_connection"));
+    CHECK_EQ(g.transport_error_code, 12029);
+    // A complete HTTP answer is not a transport failure: no error number.
+    g = interpret_grant_reply(ok(200, granted(r.request_id, 1)), r);
+    CHECK_EQ(g.transport_error_code, 0);
+}
+
 TEST(grant_capabilities_parse) {
     std::string why;
     auto c = parse_capabilities(200, kCapsOn, why);

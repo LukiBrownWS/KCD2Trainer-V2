@@ -33,6 +33,7 @@
 #include "items/item_repository.hpp"
 #include "items/item_sources.hpp"
 #include "net/winhttp_client.hpp"
+#include "net/net_diagnostics.hpp"
 #include "dll/attach_summary.hpp"
 #include "engine/game_engine.hpp"
 #include "engine/player_state_poll.hpp"
@@ -59,6 +60,13 @@ ScriptDataSource g_sp_source(&g_player_state_poller);
 // deleted - same lifetime reasoning as g_renderer below: a worker thread may still be inside an
 // in-flight HTTP call when an explicit unload gives up waiting for it).
 net::WinHttpClient* g_http = nullptr;
+// ITEM-NET-1: one network-diagnostics recorder shared by the poller and the grant service. Each service
+// talks to the server through its own WinHttpClient wrapped in a DiagnosticsHttpClient that feeds this
+// recorder - a single rolling log of the trainer's 0.54.0 HTTP traffic. Read-only observation: it adds no
+// request and nothing branches on it. Heap, never deleted (it is referenced by the worker threads' clients).
+net::NetDiagnostics* g_net_diag = nullptr;
+net::DiagnosticsHttpClient* g_http_diag = nullptr;
+net::DiagnosticsHttpClient* g_grant_http_diag = nullptr;
 MultiplayerPoller* g_mp_poller = nullptr;
 MultiplayerDataSource* g_mp_source = nullptr;
 MultiplayerItemGrantService* g_grant = nullptr;  // Stage 5: KCD:MP "Add to inventory" (heap, never deleted)
@@ -158,9 +166,30 @@ void on_main_tick() {
 // in this project calls FreeLibrary on this DLL; process exit skips unload entirely): an explicit
 // unload waits only a bounded time for this thread, and an in-flight WinHTTP call can outlast it
 // (timeouts are per phase) - see docs/KNOWN_ISSUES.md.
+// ITEM-NET-1: a compact summary of the trainer's HTTP traffic for the 0.54.0 test log. Throttled to at
+// most once a minute, and only once new calls have been recorded since the last line, so it never floods
+// the log. Read-only: it reports the recorder, it does not change what is sent.
+void log_net_diagnostics_if_due(double now) {
+    if (!g_net_diag) return;
+    static double next_at = 0.0;
+    static unsigned last_total = 0;
+    const net::NetDiagnosticsSnapshot s = g_net_diag->snapshot();
+    if (s.total == last_total || now < next_at) return;
+    last_total = s.total;
+    next_at = now + 60.0;
+    std::string line = "net: diagnostics - " + std::to_string(s.total) + " calls, " + std::to_string(s.http_ok) +
+                       " ok, " + std::to_string(s.http_error) + " http-error, " +
+                       std::to_string(s.transport_failures) + " no-answer";
+    if (s.last_round_trip_ms >= 0) line += ", last " + std::to_string(s.last_round_trip_ms) + " ms";
+    if (s.transport_failures && s.last_error_code) line += ", last-err " + std::to_string(s.last_error_code);
+    log::info(line);
+    if (!s.recent.empty()) log::info(net::NetDiagnostics::format_line(s.recent.front()));
+}
+
 DWORD WINAPI mp_worker(LPVOID) {
     while (!g_stop.load()) {
         run_guarded("mp: worker", [] { g_mp_poller->tick(now_seconds()); });
+        run_guarded("mp: net diagnostics", [] { log_net_diagnostics_if_due(now_seconds()); });
         Sleep(100);
     }
     // Signalled as the last thing this DLL's code does on this thread: waiting on this event
@@ -366,13 +395,18 @@ void start_mp_services(const SessionInfo& session) {
                                             session.endpoint ? session.endpoint->port : std::uint16_t{0});
     if (code.empty()) log::warn("mp: BCryptGenRandom failed - no link code, the companion cannot be linked");
     g_http = new net::WinHttpClient();
-    g_mp_poller = new MultiplayerPoller(*g_http, session, config, code, [](const std::string& line) { log::info(line); });
+    // ITEM-NET-1: observe every HTTP call the poller and the grant service make, into one shared recorder.
+    // The decorator only times and records; it forwards the same bytes to the real WinHttpClient.
+    g_net_diag = new net::NetDiagnostics();
+    g_http_diag = new net::DiagnosticsHttpClient(*g_http, *g_net_diag);
+    g_mp_poller = new MultiplayerPoller(*g_http_diag, session, config, code, [](const std::string& line) { log::info(line); });
     // -KcdMp_connect can be on the command line before KcdMp_client.dll is mapped: keep asking for the build.
     g_mp_poller->set_client_probe([] { return detect_session(); });
     g_mp_source = new MultiplayerDataSource(g_mp_poller);
     // Stage 5: item grants through the same companion and link code. Bound to this session's server
     // and -KcdMp_name; unavailable (with the reason) when no companion is configured.
-    g_grant = new MultiplayerItemGrantService(*new net::WinHttpClient(), session, config, code, [] { return random_request_id(); },
+    g_grant_http_diag = new net::DiagnosticsHttpClient(*new net::WinHttpClient(), *g_net_diag);
+    g_grant = new MultiplayerItemGrantService(*g_grant_http_diag, session, config, code, [] { return random_request_id(); },
                                               [](const std::string& line) { log::info(line); });
     g_grant->set_result_sink(record_grant);
     if (g_item_browser) g_item_browser->set_grant_service(g_grant);

@@ -1,4 +1,31 @@
 
+## 2026-12-28 — ITEM-NET-1: diagnostyka sieci i rozszerzenie Item Grant dla 0.54.0 (gałąź `ralph/kcd2trainer-v2-054`, zadanie 100)
+
+Implementacja + testy (nie analiza). HEAD przed: `a274e9c`. Budowa i regresja do `build-054/`, gra
+(`KcdMp_launcher.exe`) działała, więc smoke pominięty (`--no-smoke`).
+
+- **Network Diagnostics (warstwa E, `src/net/net_diagnostics.{hpp,cpp}`):** obserwator ruchu HTTP trenera do
+  udokumentowanego `http_status` serwera KCD:MP i companiona (`kt_vitals`/`kt_grant`). `NetDiagnostics` — wątkowo
+  bezpieczny bufor pierścieniowy ostatnich 64 wymian (`NetExchange`: metoda, host, port, ścieżka, status HTTP,
+  numer błędu WinHTTP, `not_sent`, czas obiegu w ms, rozmiar odpowiedzi) + liczniki (łącznie / 2xx / błąd HTTP /
+  brak odpowiedzi) i `snapshot()`/`clear()`/`format_line()`. **Nie dodaje żadnego żądania i nic nie zależy od
+  jego odczytu** — czysta obserwacja istniejącego ruchu, pod kątem odtwarzalnego testu 0.54.0 („co sprawdzić w logu”).
+- **Dekorator `DiagnosticsHttpClient : net::IHttpClient`:** opakowuje dowolnego `IHttpClient`, mierzy czas i zapisuje
+  każde `get()`/`post()`, przekazując te same bajty do prawdziwego klienta (zachowanie bez zmian). Podłączony w
+  `src/dll/trainer_entry.cpp`: poller i usługa nadawania przedmiotów mają teraz wspólny rejestrator
+  (`g_net_diag`), oba przez swój WinHttpClient owinięty dekoratorem. Wątek `mp_worker` wypisuje zwięzłą linię
+  podsumowania do `trainer.log` najwyżej raz na 60 s i tylko po nowych wywołaniach (`net: diagnostics - N calls,
+  … ok, … http-error, … no-answer, last … ms`).
+- **Rozszerzenie Item Grant:** `GrantResult.transport_error_code` (kontrakt `contracts/item_grant.hpp`) — numer błędu
+  WinHTTP przy braku odpowiedzi (Unknown/NotDelivered), 0 przy kompletnej odpowiedzi HTTP. Ustawiany w
+  `interpret_grant_reply` (`data/mp_item_grant.cpp`), dopisywany do linii logu nadania (`… (err <kod>)`), by awarię
+  połączenia pod 0.54.0 dało się jednoznacznie rozpoznać w logu.
+- **Testy:** nowy `tests/native/test_net_diagnostics.cpp` (8: zapis sukcesu, klasyfikacja błędu HTTP i braku
+  odpowiedzi, bufor pierścieniowy nowsze-pierwsze i limit rozmiaru, `clear`, przekazanie bajtów GET/POST, pomiar
+  czasu zegarem, zapis nieudanego POST z numerem błędu, `format_line`); nowy test w `test_mp_item_grant.cpp`
+  (`grant_reply_carries_the_transport_error_code`). Regresja: **596 testów, 589 PASS, 0 FAIL, 7 SKIP** (testy live),
+  `check_layers: OK`, `check_targets build-054: OK`, `check_distribution: OK`.
+
 ## 2026-12-28 — UI-3: usunięcie diagnostyki, listy funkcji i companiona z menu (gałąź `ralph/kcd2trainer-v2-054`, zadanie 96)
 
 Decyzja właściciela po obejrzeniu menu w grze: „To miało być skasowane. Nie życzę sobie takich funkcji.” Implementacja +

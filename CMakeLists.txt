@@ -76,7 +76,7 @@ target_link_libraries(kt_lua PUBLIC kt_providers kt_core)
 # E. Multiplayer Integration: KCD:MP session, documented http_status, the optional companion.
 set(KT_MP_SOURCES
   src/data/link_code.cpp src/data/link_store.cpp src/data/mp_session.cpp src/data/mp_status.cpp src/data/mp_poller.cpp
-  src/data/mp_inventory.cpp src/data/mp_item_grant.cpp)
+  src/data/mp_inventory.cpp src/data/mp_item_grant.cpp src/net/net_diagnostics.cpp)
 if(WIN32)
   list(APPEND KT_MP_SOURCES src/net/winhttp_client.cpp)
 endif()
