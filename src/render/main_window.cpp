@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "catalog/item_search.hpp"
+#include "core/guard.hpp"
 #include "core/log.hpp"
 #include "render/diagnostics_model.hpp"
 #include "render/draw_guard.hpp"
@@ -65,13 +66,31 @@ void card(RowContext& c, const char* title, const std::vector<std::string>& ids,
 // here, so a card id is checked by the UI-2 test (an unknown id is a test failure, not a silent empty card).
 void page_card(RowContext& c, const char* page, const char* title) { card(c, title, card_ids(page, title)); }
 
+// INDEP-3: the ESP provider's unavailable_reason() is a provider call like any other and may throw. It is
+// read in several places off the menu path (menu_inputs below, feeding page_availability and the Status
+// diagnostics); a throw here must never escape to DrawLatch and switch the whole overlay off. The
+// frame-level ESP boundary (MainWindow::frame) is what reports and deduplicates the ESP's errors, so here
+// the call is only swallowed and the reason falls back to "" (ready) for this frame.
+std::string esp_reason_safe(IEspSource* esp) {
+    std::string reason;
+    if (esp) {
+        // Swallowed on purpose (no logging): the same provider throwing is reported and deduplicated once
+        // by the frame-level ESP boundary, so logging here too would flood trainer.log with duplicates.
+        try {
+            reason = esp->unavailable_reason();
+        } catch (...) {
+        }
+    }
+    return reason;
+}
+
 // What page_availability() needs to know about the providers - for a page and for search hits alike.
 MenuInputs menu_inputs(const UiServices& s, const RowContext& c) {
     MenuInputs in;
     in.multiplayer = s.multiplayer != nullptr;
     in.actions = s.actions ? &c.view : nullptr;
     in.esp_provider = s.esp != nullptr;
-    if (s.esp) in.esp_reason = s.esp->unavailable_reason();
+    in.esp_reason = esp_reason_safe(s.esp);
     in.items = s.items != nullptr;
     if (s.items) in.catalog = s.items->repo_status();
     return in;
@@ -140,34 +159,61 @@ void MainWindow::frame(const UiServices& s, MenuToggle& toggle, std::uint64_t fr
     // window focus back, and that must happen while the input hook still works.
     if ((r.panic || (panic_wanted_ && !open)) && s.panic) {
         panicking_ = true;
-        if (s.esp) s.esp->set_request({});
+        // Even the tear-down ESP call is a provider call and must not throw out of frame() (INDEP-3).
+        if (s.esp) run_guarded("overlay: esp panic set_request", [&] { s.esp->set_request({}); });
         s.panic();
         return;
     }
 
-    // ESP-1: the ESP is driven every frame, before and independently of the menu window and of whichever
-    // page is open - so it keeps drawing and refreshing whether the menu is closed or open and on any page.
-    // set_request() / frame() touch no ImGui and run unconditionally; only the drawing sits inside an error
-    // boundary, so one bad frame skips just that frame (it retries the next one) instead of tripping
-    // DrawLatch and switching the whole overlay - the ESP included - off for the rest of the session.
+    // ESP-1 / INDEP-3: the ESP is driven every frame, before and independently of the menu window and of
+    // whichever page is open - so it keeps drawing and refreshing whether the menu is closed or open and on
+    // any page. Every provider call (unavailable_reason, set_request, frame) and the drawing all sit inside
+    // one error boundary, so a throw in ANY of them updates esp_status_ with the concrete reason, is logged
+    // once (deduplicated by guard_overlay) and retried on the next frame - it never reaches DrawLatch, which
+    // would otherwise switch the whole overlay (menu, crosshair, quick bar, toast) off until the game
+    // restarts. The ESP is never disabled: once the provider stops throwing it draws again on its own and
+    // esp_status_ returns to the ordinary status line.
     {
-        const EspRequest request = esp_request(o);
-        EspFrame frame;
-        if (s.esp) {
-            s.esp->set_request(request);
-            frame = s.esp->frame();
-        }
-        draw_in_boundary([&] {
+        const std::string why = guard_overlay("esp", [&] {
+            const EspRequest request = esp_request(o);
+            EspFrame esp_frame;
+            std::string reason;
+            if (s.esp) {
+                reason = s.esp->unavailable_reason();
+                s.esp->set_request(request);
+                esp_frame = s.esp->frame();
+            }
             const std::size_t drawn =
-                s.esp ? draw_esp(frame, o, [&s](const std::string& id) { return s.items ? s.items->item_name(id) : std::string(); }) : 0;
-            esp_status_ = esp_status_text(s.esp != nullptr, s.esp ? s.esp->unavailable_reason() : std::string(), request, frame, drawn);
+                s.esp ? draw_esp(esp_frame, o, [&s](const std::string& id) { return s.items ? s.items->item_name(id) : std::string(); }) : 0;
+            esp_status_ = esp_status_text(s.esp != nullptr, reason, request, esp_frame, drawn);
             draw_esp_status(esp_status_);
         });
+        if (!why.empty()) {
+            esp_status_ = "ESP: błąd rysowania – ponawiam w następnej klatce (" + why + ")";
+            draw_in_boundary([&] { draw_esp_status(esp_status_); });  // show the error even for the failing frame
+        }
     }
-    draw_in_boundary([&] { draw_crosshair(o); });
-    if (r.show_quick_bar) draw_in_boundary([&] { draw_quick_bar(o, s.actions ? s.actions->peek() : GameActionsView{}); });
+    guard_overlay("crosshair", [&] { draw_crosshair(o); });
+    if (r.show_quick_bar) guard_overlay("quick_bar", [&] { draw_quick_bar(o, s.actions ? s.actions->peek() : GameActionsView{}); });
     if (open) draw_window(s, o, frame_count, status);
-    draw_in_boundary([&] { draw_toast(s.history); });
+    guard_overlay("toast", [&] { draw_toast(s.history); });
+}
+
+std::string MainWindow::guard_overlay(const char* name, const std::function<void()>& body) {
+    const std::string why = draw_in_boundary(body);
+    std::string& last = overlay_errors_[name];
+    if (why.empty()) {
+        if (!last.empty()) {
+            kt::log::info(std::string("overlay: ") + name + " is drawing again after an error");
+            last.clear();  // recovered: the next failure is logged afresh
+        }
+        return why;
+    }
+    if (why != last) {  // only a new (or changed) error is logged, so a section that throws every frame logs once
+        last = why;
+        kt::log::error(std::string("overlay: ") + name + " threw - retrying every frame: " + why);
+    }
+    return why;
 }
 
 void MainWindow::take_binding(LiveOptions& o) {
@@ -427,7 +473,7 @@ void MainWindow::draw_favourites(RowContext& c) {
 void MainWindow::draw_esp_page(const UiServices& s, RowContext& c) {
     // Unavailable: the ESP rows are greyed out and say "niedostępne" (c.esp_unavailable); the reason is on the
     // Status page. The crosshair is drawn locally and keeps working.
-    if (s.esp && s.esp->unavailable_reason().empty() && !s.multiplayer && !esp_status_.empty())
+    if (s.esp && esp_reason_safe(s.esp).empty() && !s.multiplayer && !esp_status_.empty())
         ImGui::TextWrapped("%s", esp_status_.c_str());
     if (!begin_columns("columns")) return;
     next_column();

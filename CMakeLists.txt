@@ -28,7 +28,7 @@ endif()
 # A. Native Core: application logic, feature registry, configuration, contracts, item catalogue types.
 add_library(kt_core STATIC
   src/core/log.cpp src/core/paths.cpp src/core/kv_config.cpp src/core/json.cpp
-  src/config/settings.cpp src/config/options.cpp
+  src/config/settings.cpp src/config/options.cpp src/config/store_flush.cpp
   src/features/registry.cpp
   src/contracts/availability.cpp src/contracts/game_actions.cpp src/contracts/companion_config.cpp src/contracts/item_grant.cpp
   src/contracts/companion_link.cpp src/contracts/companion_diagnosis.cpp src/contracts/companion_backoff.cpp

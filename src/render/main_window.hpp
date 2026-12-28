@@ -48,12 +48,19 @@ class MainWindow {
 public:
     // Every frame between ImGui::NewFrame() and ImGui::Render(), menu open or not.
     void frame(const UiServices& s, MenuToggle& toggle, std::uint64_t frame_count, RendererStatus status);
+    // The last frame's ESP status line ("" = the ESP asks for nothing). Read-only; set inside frame().
+    const std::string& esp_status() const { return esp_status_; }
 
 private:
     void take_binding(LiveOptions& o);
     void draw_window(const UiServices& s, LiveOptions& o, std::uint64_t frame_count, RendererStatus status);
     // Draws the current page (or the search results) inside a per-page error boundary (ESP-1).
     void draw_page_guarded(const UiServices& s, RowContext& c, std::uint64_t frame_count, RendererStatus status);
+    // INDEP-3: draws one overlay section (ESP, crosshair, quick bar, toast) inside its own error boundary
+    // (draw_in_boundary) and logs a throw once - again only when the message changes or after the section
+    // has drawn cleanly again. Returns the reason ("" = drawn). One section's exception never stops the
+    // others and never reaches DrawLatch, so a bad frame is retried on the next one, not disabled.
+    std::string guard_overlay(const char* name, const std::function<void()>& body);
     void draw_sidebar(const UiServices& s, LiveOptions& o);
     void draw_page(const UiServices& s, RowContext& c, std::uint64_t frame_count, RendererStatus status);
     void draw_search(const UiServices& s, RowContext& c);
@@ -80,6 +87,10 @@ private:
     // ESP-1: pages whose content threw this session; key -> reason. That page is disabled (with its reason)
     // while every other page, and the overlay, keeps drawing. The search view uses the key "\x01search".
     std::map<std::string, std::string> page_errors_;
+    // INDEP-3: per overlay section (esp, crosshair, quick_bar, toast) -> the last reason logged ("" = the
+    // section is drawing fine). Deduplicates the log so a section that throws every frame logs once, not
+    // once per frame; a section is never disabled - it retries every frame and recovers on its own.
+    std::map<std::string, std::string> overlay_errors_;
 
     PlayerTabState player_;
     WorldTabState world_;

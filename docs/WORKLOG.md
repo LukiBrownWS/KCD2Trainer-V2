@@ -1,4 +1,47 @@
 
+## 2026-12-28 — INDEP-3: prawdziwy test zapisu ustawień i izolacja błędów ESP (gałąź `ralph/kcd2trainer-v2-054`, zadanie 95)
+
+Domknięcie dwóch braków po INDEP-2 (zadanie 63, `bdff72c`). Implementacja + testy, nie sama analiza. HEAD przed: `3afe3df`.
+
+- **PROBLEM 1 — prawdziwy test zapisu ustawień, skrótów i historii.** `test_flush_loop.cpp` sprawdzał tylko pętlę
+  `run_until_stopped()` licznikiem, nie zapis. Wydzielony minimalny wspólny element ścieżki zapisu: nowe
+  `kt::flush_both_stores(SettingsStore&, OperationHistory&)` (`src/config/store_flush.{hpp,cpp}`) — ten sam kod woła teraz
+  `stores_worker`/`flush_stores` (`src/dll/trainer_entry.cpp`) i test. Flushuje każdy magazyn w osobnym `run_guarded_counted`,
+  więc wyjątek jednego nie blokuje drugiego (był blok: sekwencyjne `g_settings->flush(); g_history->flush();` — wyjątek
+  pierwszego pomijał drugi).
+- **Naprawiony błąd ponawiania zapisu** (`src/config/settings.cpp`, `SettingsStore::flush` i `OperationHistory::flush`): po
+  nieudanym `write` `dirty_` było już wyzerowane, więc zmiana była tracona i nigdy nie ponawiana (komunikat mówił nawet
+  „changes are kept", co było nieprawdą). Teraz nieudany zapis przywraca `dirty_ = true` pod mutexem → następny udany flush
+  zapisuje dane.
+- **Nowy `tests/native/test_store_flush.cpp`** (3 testy, prawdziwe klasy, zapis do własnego katalogu tymczasowego, nigdy
+  `%LOCALAPPDATA%`, zdarzenia z limitem czasu, sprzątanie): (1) osobny wątek-atrapa ładowania katalogu zablokowany na
+  `WaitForSingleObject`; zmiana ustawienia + skrótu (`profiles[0].keys`) + wpisu historii; `flush_both_stores`; odczyt
+  nowymi obiektami i potwierdzenie wszystkich trzech ZANIM wątek odblokowany. (2) to samo, gdy ładowanie katalogu kończy się
+  wyjątkiem (`run_guarded`). (3) zapis ustawień do nieistniejącego katalogu zawodzi, ale historia obok zapisuje się; po
+  utworzeniu katalogu następny flush ponawia i zapisuje te same ustawienia. `test_flush_loop.cpp` zostaje (regresja pętli).
+- **PROBLEM 2 — izolacja błędów ESP** (`src/render/main_window.cpp`). `esp_request()`/`set_request()`/`frame()` oraz
+  `unavailable_reason()` w `menu_inputs`/`draw_esp_page` były wołane poza `draw_in_boundary`, więc ich wyjątek trafiał do
+  `DrawLatch` i wyłączał całe rysowanie do restartu gry; wynik `draw_in_boundary` był wyrzucany (brak śladu w logu, `esp_status_`
+  pokazywał stary tekst). Teraz: nowy `MainWindow::guard_overlay(name, body)` obejmuje każdą sekcję nakładki (ESP, celownik,
+  szybki pasek, toast) — wszystkie wywołania dostawcy ESP i rysowanie w jednej granicy; wyjątek ustawia `esp_status_` z
+  konkretnym powodem, jest logowany raz (dedup po treści; nowy wpis dopiero przy innej treści albo po powrocie do działania),
+  i ponawiany co klatkę — ESP wraca sam, nigdy nie jest wyłączany na stałe. `unavailable_reason()` poza blokiem ESP przechodzi
+  przez `esp_reason_safe` (cichy `try/catch`, bo błąd raportuje już blok ESP). Wywołanie `set_request({})` w panice też objęte
+  `run_guarded`. Dodany `MainWindow::esp_status()` (read-only) do obserwacji w teście.
+- **Testy ESP** (dopisane do `test_main_window_esp.cpp`, na prawdziwym `MainWindow::frame` z `ThrowingEsp`): wyjątek w `frame()`
+  nie wychodzi z `frame()`, menu (`FindWindowByName`+`DrawList`) i celownik (różnica wierzchołków tła przy włączonym/wyłączonym)
+  naprawdę rysowane w tej samej klatce, status zawiera powód; wyjątek w `set_request()` i w `unavailable_reason()` też
+  zawarte; 100 klatek rzucającego ESP → dokładnie 1 wpis „overlay: esp threw" w logu; po ustaniu błędu ESP rysuje znowu i
+  status jest zwykły.
+- **Wyniki:** czysty build `build-054` (Release, `rm -rf` + pełna regresja), **611 testów natywnych: 604 PASS, 0 FAIL, 7 SKIP**
+  (tylko live z prawdziwym serwerem/klientem), Lua 0 błędów (124+123+22+186+211+14+9+160+57 checks), kontrakt SDK 27 sygnatur,
+  `check_layers: OK` (0 wyjątków), `check_targets: OK`, `check_distribution: OK`. **DLL smoke POMINIĘTY** (`--no-smoke`): działał
+  `KcdMp_launcher.exe` i proces `KCD2Trainer-V2` użytkownika — nic do nich nie wstrzykiwano ani nie zabijano (CLAUDE.md §3,
+  spec). `KingdomCome.exe` nie działał, więc DLL `build-054` nie był wstrzyknięty.
+- **Przegląd Codex niedostępny** (limit do 2027-01-14 02:33) — tylko własny przegląd diffu; zmiana oznaczona jako
+  nieprzejrzana przez Codex. **Zachowanie ESP w prawdziwej grze z klientem 0.54.0: wymaga testu użytkownika** (`esp_status_`,
+  izolacja przy realnym wyjątku skanera) — nie potwierdzone w grze, tylko testami headless ImGui.
+
 ## 2026-12-27 — UI-2: pusty przycisk na stronie Walka mieczem, resztki nazw trybu, kolor szybkiego paska, B/C stanu funkcji (gałąź `ralph/kcd2trainer-v2-054`, zadanie 87)
 
 Cel: dwa błędy widoczne dla użytkownika z audytu commita `e8efecd`, plus poprawki po audycie STATE-1 (`6aae816`).

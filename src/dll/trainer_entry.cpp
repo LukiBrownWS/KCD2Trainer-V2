@@ -10,6 +10,7 @@
 #include <string>
 
 #include "config/settings.hpp"
+#include "config/store_flush.hpp"
 #include "core/flush_loop.hpp"
 #include "core/guard.hpp"
 #include "core/log.hpp"
@@ -267,11 +268,10 @@ DWORD WINAPI items_worker(LPVOID) {
 }
 
 void flush_stores() {
-    std::string error;
-    g_settings->flush(error);
-    if (!error.empty()) log::warn(error);
-    g_history->flush(error);
-    if (!error.empty()) log::warn(error);
+    // INDEP-3: the real save path is the shared kt::flush_both_stores unit (config/store_flush) - the one
+    // the unit test exercises too. It flushes each store independently (one store's exception or failed
+    // write does not block the other) and keeps a failed write dirty so a later tick retries it.
+    flush_both_stores(*g_settings, *g_history);
 }
 
 // INDEP-2: settings, key binds and history are flushed on their own thread, decoupled from item loading.

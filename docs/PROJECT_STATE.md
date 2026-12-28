@@ -201,6 +201,20 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   604 testy (597 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`,
   **DLL SMOKE PASSED**, czysty build Release `build-054`. Codex niedostępny (limit do 2027-01-14). **W grze z klientem 0.54.0:
   nie sprawdzone — ESP przez 10 min i po wczytaniu zapisu (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`, sekcja ESP-1).**
+
+  **Zadanie 95 kolejki (2026-12-28, INDEP-3): prawdziwy test zapisu + domknięcie izolacji błędów ESP.** (1) Wydzielony wspólny
+  element ścieżki zapisu `kt::flush_both_stores` (`config/store_flush.*`), używany przez `stores_worker` i nowy
+  `test_store_flush` (3 testy na prawdziwych `SettingsStore`/`OperationHistory`, zapis do katalogu tymczasowego, wątek-atrapa
+  ładowania katalogu zablokowany/rzucający). Flush każdego magazynu osobno (`run_guarded_counted`) — błąd jednego nie blokuje
+  drugiego. Naprawiony błąd: nieudany `write` w `flush()` tracił `dirty_` → zmiana nigdy nie ponawiana; teraz przywraca `dirty_`
+  i ponawia przy następnym flushu. (2) ESP-1 domknięte: wszystkie wywołania dostawcy ESP (`unavailable_reason`/`set_request`/
+  `frame`) i rysowanie w jednej granicy `MainWindow::guard_overlay` (ESP, celownik, pasek, toast) — wyjątek nie trafia już do
+  `DrawLatch`, ustawia `esp_status_` z powodem, logowany raz (dedup po treści, reset po powrocie), ponawiany co klatkę; ESP nigdy
+  nie wyłączany na stałe. `unavailable_reason` poza blokiem ESP przez cichy `esp_reason_safe`. Testy `test_main_window_esp` +4
+  (prawdziwy `frame`, `ThrowingEsp`: wyjątek nie wychodzi, menu+celownik rysowane, status z powodem, 1 wpis/100 klatek,
+  samoczynny powrót). 611 testów (604 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, `check_*: OK`, czysty build `build-054`. **DLL
+  smoke POMINIĘTY** (`--no-smoke`: działał launcher i proces trainera użytkownika). Codex niedostępny. **Izolacja ESP przy
+  realnym wyjątku skanera w grze 0.54.0: NEEDS HUMAN TEST** (potwierdzone tylko headless ImGui).
   **Zadanie 94 kolejki (2026-12-28, SP-4: Player i skradanie): natywna implementacja ośmiu funkcji + poprawki audytu UI-2.**
   Port z V1 `10_player.lua`/`14_combat.lua` przez kanał skryptowy gry (status `Tested`, „wymaga testu w grze"):
   `player.no_bleeding` (`soul:HealBleeding` 6 części), `player.regen` (% maks. zdrowia/s, pierwszy pas = zegar),

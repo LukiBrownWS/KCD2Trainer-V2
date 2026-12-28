@@ -196,7 +196,14 @@ bool SettingsStore::flush(std::string& error) {
         dirty_ = false;
     }
     if (files_.write(path_, text)) return true;
-    error = "settings: cannot write settings.json - changes are kept until the game closes";
+    // INDEP-3: a failed write must not drop the change. dirty_ was cleared above; set it again so the next
+    // flush retries the same value and the first successful write saves it (a transient disk/path error no
+    // longer loses the configuration for the rest of the session).
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        dirty_ = true;
+    }
+    error = "settings: cannot write settings.json - changes are kept and retried";
     return false;
 }
 
@@ -277,7 +284,12 @@ bool OperationHistory::flush(std::string& error) {
         dirty_ = false;
     }
     if (files_.write(path_, text)) return true;
-    error = "history: cannot write history.json";
+    // INDEP-3: keep the change (dirty_ was cleared above) so the next flush retries it after a failed write.
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        dirty_ = true;
+    }
+    error = "history: cannot write history.json - changes are kept and retried";
     return false;
 }
 
