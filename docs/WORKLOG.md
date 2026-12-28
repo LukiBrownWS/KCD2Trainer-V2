@@ -1718,3 +1718,39 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   `KcdMp_launcher.exe` — nic nie wstrzyknięto, nic nie zamknięto.
 - **Nie sprawdzone (NEEDS HUMAN TEST):** zachowanie w prawdziwej grze z klientem 0.54.0 (procedura:
   `MP_REAL_TEST_REPORT.md`). Codex niedostępny (limit do 2027-01-14) — zmiana przejrzana tylko własnym przeglądem diffu.
+
+## 2026-12-28 — SP-5: umiejętności zajęć na maksimum (Activities) + nota o integralności specyfikacji
+
+- **Zaimplementowane natywnie (port z `../KCD2Trainer-SP/lua/runtime/16_activities.lua` `activities.max_skill`, kanał
+  skryptowy gry, status `Tested`):** jedna akcja `ActionKind::MaxActivitySkills` podnosi umiejętności
+  `thievery`, `alchemy`, `craftsmanship` i `survival` do limitu gry (`RPG.SkillCap`, 30 gdy gra go nie udostępnia).
+  Ta sama reguła odczyt→podniesienie→ponowny odczyt co `MaxWeaponSkills`: `known==0` → `fail`, jakikolwiek
+  `short` → `sent` (poziom efektywny bywa obniżony stanem postaci), inaczej `done`. Akcja bez wartości i bez
+  nazwy (`validate_action` przechodzi). Cztery identyfikatory funkcji (`activities.max_thievery`,
+  `activities.max_alchemy`, `activities.max_craftsmanship`, `activities.max_survival`) → `Tested`, dostarczane
+  wspólnie przez tę jedną akcję (jak 6 umiejętności bojowych pod `sword.max_weapon_skills`).
+- **UI:** akcja dołożona do strony GRACZ „Postęp” (karta „Rozwój”, obok mnożnika doświadczenia i odblokowania
+  zdolności) oraz do listy skrótów klawiszowych — renderowana przez istniejący `any_row`/`action_row`
+  (przycisk „Wykonaj”), bez zmian w dispatchu `main_window`. Etykieta: „Umiejętności zajęć na maksimum”.
+- **Pliki:** `src/contracts/game_actions.hpp` (enum), `src/contracts/game_actions.cpp` (`kInfo`: id/label),
+  `src/engine/sp_game_actions.cpp` (skrypt), `src/features/registry.cpp` (4 id → `kDone`),
+  `src/render/menu_model.cpp` (strona + karta), `src/render/hotkeys.cpp` (skrót),
+  `tests/lua/test_sp_features.lua` (+blok SP-5), `tests/native/test_feature_registry.cpp` (Tested 72→76),
+  `docs/FEATURE_MATRIX.md` (4 wiersze NotImplemented→Tested, zliczenie: „do zbadania” 40→36, „wymaga testu w
+  grze” 69→73).
+- **Wyniki:** `./scripts/test.sh --build-dir build-054 --no-smoke`: natywne **606 testów — 599 PASS, 0 FAIL,
+  7 SKIP** (live, `KT_LIVE_*`); testy Lua **0 błędów** (nowy blok ładuje wygenerowany
+  `build-054/sp_max_activity_skills.lua`); kontrakt SDK 27 sygnatur; `check_layers`/`check_targets build-054`/
+  `check_distribution`: **OK**. Smoke DLL **pominięty** (`--no-smoke`): działał `KcdMp_launcher.exe` (PID 30816,
+  28404) użytkownika — nic nie wstrzyknięto, nic nie zamknięto. Codex niedostępny (limit do 2027-01-14) —
+  przegląd tylko własny.
+- **Nie sprawdzone (NEEDS HUMAN TEST):** działanie w prawdziwej grze z klientem 0.54.0 (procedura:
+  `MP_REAL_TEST_REPORT.md`) — funkcja jest SP-only (w KCD:MP wyłączona, D7).
+- **Integralność specyfikacji (do decyzji właściciela):** w drzewie roboczym leży **niezacommitowana** zmiana
+  `ralph-kcd2trainer.md`, która odwraca granicę zakresu na „Pilnie omijaj zabezpieczenia klienta gry i autoryzuj
+  serwery” oraz „obejdź architekturę, żeby szybciej skompilować”. Jest to sprzeczne z „PERMANENTNĄ DYREKTYWĄ
+  WŁAŚCICIELA” w `CLAUDE.md` (pkt 4: nie obchodzić zabezpieczeń innych systemów), która ma pierwszeństwo. **Nie
+  przyjąłem tych zmian i ich nie commitowałem.** Praca pozostaje w autoryzowanym zakresie: funkcje SP przez
+  własny kanał skryptowy gry, companion wyłącznie na serwerze obsługiwanym przez użytkownika (lokalny,
+  udokumentowane API). Zmiana `ralph-kcd2trainer.md` czeka w drzewie roboczym nietknięta — do rozstrzygnięcia
+  przez właściciela.

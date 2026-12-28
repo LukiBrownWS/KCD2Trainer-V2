@@ -203,6 +203,12 @@ check(run("max_marksmanship"):sub(1, 5) == "done;", "marksmanship: " .. cv.kt_ou
 check(xp.marksmanship[1] == 30, "raised to cap: " .. xp.marksmanship[1])
 xp = {} check(run("max_marksmanship"):sub(1, 5) == "fail;", "an unknown skill is a failure: " .. cv.kt_out)
 
+world() -- SP-5 activities: thievery, alchemy, craftsmanship and survival raised to the game's skill cap
+xp = { thievery = { 2, 0 }, alchemy = { 30, 0 }, craftsmanship = { 0, 0 }, survival = { 10, 0 } }
+check(run("max_activity_skills"):sub(1, 5) == "done;", "activity skills: " .. cv.kt_out)
+check(xp.thievery[1] == 30 and xp.alchemy[1] == 30 and xp.craftsmanship[1] == 30 and xp.survival[1] == 30, "raised to cap")
+xp = {} check(run("max_activity_skills"):sub(1, 5) == "fail;", "no activity skills known is a failure: " .. cv.kt_out)
+
 world() -- SP-2 damage: the actor in the crosshair is killed, an off-axis actor and the player are spared
 System.GetViewCameraPos = function() return { x = 0, y = 0, z = 1.6 } end
 System.GetViewCameraDir = function() return { x = 1, y = 0, z = 0 } end

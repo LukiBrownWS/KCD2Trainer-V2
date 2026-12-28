@@ -134,10 +134,10 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `dice.next_throw` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `activities.infinite_lockpicks` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `activities.lockpick_target` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `activities.max_thievery` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `activities.max_alchemy` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `activities.max_craftsmanship` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `activities.max_survival` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `activities.max_thievery` | Activities | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (jedna akcja `MaxActivitySkills`: `soul:AdvanceToSkillLevel` do `RPG.SkillCap` dla thievery/alchemy/craftsmanship/survival, port z V1 16_activities.lua) | wymaga testu w grze |
+| `activities.max_alchemy` | Activities | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (jedna akcja `MaxActivitySkills`: `soul:AdvanceToSkillLevel` do `RPG.SkillCap` dla thievery/alchemy/craftsmanship/survival, port z V1 16_activities.lua) | wymaga testu w grze |
+| `activities.max_craftsmanship` | Activities | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (jedna akcja `MaxActivitySkills`: `soul:AdvanceToSkillLevel` do `RPG.SkillCap` dla thievery/alchemy/craftsmanship/survival, port z V1 16_activities.lua) | wymaga testu w grze |
+| `activities.max_survival` | Activities | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (jedna akcja `MaxActivitySkills`: `soul:AdvanceToSkillLevel` do `RPG.SkillCap` dla thievery/alchemy/craftsmanship/survival, port z V1 16_activities.lua) | wymaga testu w grze |
 | `activities.auto_minigames` | Activities | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `trade.max_speech` | Trade | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `trade.restock_target` | Trade | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -176,8 +176,8 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 
 ## Zliczenie
 
-- do zbadania: 40
-- wymaga testu w grze: 69
+- do zbadania: 36
+- wymaga testu w grze: 73
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
 - nie realizowana: 5

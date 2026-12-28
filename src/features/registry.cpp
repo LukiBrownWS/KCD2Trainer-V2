@@ -228,7 +228,10 @@ FeatureRegistry build_default_registry() {
                                               "ranged.max_marksmanship", "damage.kill_target",
                                               "damage.heal_target",  // SP-2: Max/Kill/Heal actions
                                               "player.clear_wanted", "player.super_jump",  // SP-4: ClearWanted/SuperJump actions
-                                              "player.unlock_all_perks"};  // SP-4: UnlockAllPerks action (reads the game's own perk table)
+                                              "player.unlock_all_perks",  // SP-4: UnlockAllPerks action (reads the game's own perk table)
+                                              // SP-5: one MaxActivitySkills action raises all four to the game's skill cap
+                                              "activities.max_thievery", "activities.max_alchemy",
+                                              "activities.max_craftsmanship", "activities.max_survival"};
         bool player_features = std::find(std::begin(kDone), std::end(kDone), id) != std::end(kDone);
         for (int i = 0; i < kPlayerToggles; ++i) player_features = player_features || id == player_toggle_id(static_cast<PlayerToggle>(i));
         // Provider describes the actual dependency, not a game mode. The crosshair is drawn entirely

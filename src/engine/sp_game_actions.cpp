@@ -332,6 +332,29 @@ std::string body(const GameAction& a) {
                    "local now = eff() or before\n"
                    "if now >= cap then done('strzelectwo ' .. num(before) .. ' → ' .. num(now))\n"
                    "else sent('strzelectwo ' .. num(before) .. ' → ' .. num(now) .. ' (cel ' .. cap .. '); poziom efektywny bywa obniżony stanem postaci') end\n";
+        // Activity skills (SP-5, ported from KCD2Trainer-SP lua/runtime/16_activities.lua activities.max_skill):
+        // thievery, alchemy, craftsmanship and survival raised to the game's own skill cap (RPG.SkillCap, 30 if
+        // the game does not expose it). Same read-raise-reread rule as MaxWeaponSkills.
+        case ActionKind::MaxActivitySkills:
+            return "local cap = 30\n"
+                   "pcall(function() local c = tonumber(RPG and RPG.SkillCap) if c and c > 0 then cap = c end end)\n"
+                   "local names = { 'thievery', 'alchemy', 'craftsmanship', 'survival' }\n"
+                   "local raised, short, known = 0, 0, 0\n"
+                   "for _, n in ipairs(names) do\n"
+                   "  local ok, before = pcall(s.GetSkillLevel, s, n)\n"
+                   "  before = ok and tonumber(before) or nil\n"
+                   "  if before then\n"
+                   "    known = known + 1\n"
+                   "    if before < cap then\n"
+                   "      pcall(s.AdvanceToSkillLevel, s, n, cap)\n"
+                   "      local okn, now = pcall(s.GetSkillLevel, s, n) now = okn and tonumber(now) or before\n"
+                   "      if now >= cap then raised = raised + 1 else short = short + 1 end\n"
+                   "    end\n"
+                   "  end\n"
+                   "end\n"
+                   "if known == 0 then fail('gra nie zna umiejętności zajęć')\n"
+                   "elseif short > 0 then sent('umiejętności zajęć: podniesiono ' .. raised .. ', bez potwierdzenia ' .. short .. ' – poziom efektywny bywa obniżony stanem postaci')\n"
+                   "else done('umiejętności zajęć na ' .. cap .. ' (podniesiono ' .. raised .. ')') end\n";
         // The actor in the crosshair is dealt lethal damage; +1 over its current health so armour does not
         // leave it standing at 1.
         case ActionKind::KillTarget:

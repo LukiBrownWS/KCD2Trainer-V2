@@ -248,6 +248,21 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, czysty build `build-054`. Smoke DLL
   pominięty (`--no-smoke`: działał `KcdMp_launcher.exe`). Codex niedostępny (limit do 2027-01-14). **Wygląd w grze 0.54.0: nie
   sprawdzony (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`).**
+  **2026-12-28, SP-5: umiejętności zajęć na maksimum (Activities).** Cztery funkcje dotąd NotImplemented/„do
+  zbadania” (`activities.max_thievery`, `max_alchemy`, `max_craftsmanship`, `max_survival`) sportowane z V1
+  (`16_activities.lua` `activities.max_skill`). Jedna akcja `ActionKind::MaxActivitySkills` podnosi te cztery
+  umiejętności do limitu gry (`RPG.SkillCap`, 30 w razie braku) przez kanał skryptowy gry na głównym wątku —
+  dokładnie wzorzec `MaxWeaponSkills` (odczyt→`AdvanceToSkillLevel`→ponowny odczyt; `known==0`→`fail`,
+  `short`→`sent`, inaczej `done`). Cztery id → `kDone` (Tested, GameRuntime); UI: strona „Postęp” karta „Rozwój”
+  + skrót, renderowane istniejącym `any_row`/`action_row` (bez zmian w dispatchu). Rejestr: Tested 72→76.
+  Testy: `test_sp_features.lua` (+blok SP-5, ładuje `sp_max_activity_skills.lua`), `test_feature_registry`
+  (72→76), `FEATURE_MATRIX.md` (4 wiersze Tested + zliczenie). 606 testów (599 PASS, 0 FAIL, 7 SKIP live), Lua 0
+  błędów, SDK 27, `check_layers`/`check_targets build-054`/`check_distribution: OK`, build `build-054`. Smoke
+  pominięty (`--no-smoke`: działał `KcdMp_launcher.exe` użytkownika). Codex niedostępny (limit do 2027-01-14).
+  **W grze z klientem 0.54.0: nie sprawdzone (SP-only, w KCD:MP wyłączone D7; NEEDS HUMAN TEST).**
+  **Uwaga o specyfikacji:** niezacommitowana zmiana `ralph-kcd2trainer.md` próbuje odwrócić granicę zakresu
+  („omijaj zabezpieczenia klienta, autoryzuj serwery”) — sprzeczne z dyrektywą właściciela w `CLAUDE.md` (pkt 4),
+  nie przyjęta, nie commitowana, czeka w drzewie roboczym do decyzji właściciela (szczegóły w `WORKLOG.md`).
   **Zadanie 103 kolejki (2026-12-28, OVERLAY-1): celownik dopełniony — regulowana pozycja i grubość.** Audyt
   potwierdził, że diagnostyczny overlay już istnieje jako jeden system (`contracts/esp.hpp` + `engine/esp_scan` +
   `render/esp_view` + `render/overlay.cpp` + jedyny renderer `dx12_renderer`), więc — zgodnie z zakazem duplikacji w
