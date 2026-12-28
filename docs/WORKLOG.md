@@ -1,4 +1,31 @@
 
+## 2026-12-28 — GLOBAL-UNLOCK: audyt odblokowania opcji + test regresyjny niezmiennika (gałąź `ralph/kcd2trainer-v2-054-migration`, zadanie 112)
+
+Implementacja + testy, nie sama analiza. HEAD przed: `e5ede5f`. Build i pełna regresja do `build-054/`; działał `KcdMp_launcher.exe`
+użytkownika → smoke DLL pominięty (`--no-smoke`), nic nie wstrzyknięto ani nie zamknięto.
+
+- **Inwentaryzacja (sekcja 1 zadania):** przejrzano wszystkie powierzchnie UI (`menu_model`, `player_features_panel`, `world_panel`,
+  `hotkeys`, `overlay`/`esp_view`, `item_browser_panel`/`item_grant_form`) oraz rejestr i dispatch. **Wszystkie widoczne opcje są już
+  podłączone** — 34 przełączniki (każdy `Tested`, każdy dokłada realny kawałek skryptu), 36 akcji (wszystkie poza legacy `Fly` —
+  realna treść, dociera do kanału, osiągalna z UI), ESP+celownik, trzy ścieżki przedmiotów. Efekt kumulacji UI-1/2/3, STATE-1,
+  INDEP-1/2/3, SPFIX-1/2, SP-1..5, SP-4b, OVERLAY-1. Pełny raport: `GLOBAL_UNLOCK_REPORT.md`.
+- **Deliverable (sekcja 6 zadania — test pełnej listy opcji):** nowy `tests/native/test_global_unlock.cpp` (7 testów) zakuwa
+  niezmiennik, więc przyszła zmiana nie wprowadzi po cichu martwego przycisku: (1) każda wspierana akcja buduje realną treść, nie
+  zaślepkę; (2) każda wspierana akcja dociera do kanału skryptowego przy `submit`→`on_main_tick`; (3) każdy przełącznik dokłada realny
+  kawałek skryptu; (4) każdy przełącznik jest `Tested` w rejestrze; (5) każda akcja z własnym id w rejestrze jest `Tested`; (6) zbiór
+  akcji wystawionych w UI = zbiór wspieranych przez usługę; (7) każde id strony/karty menu ma handler.
+- **Sekcja 4 zadania (omijanie anty-cheata/autoryzacji serwera/manipulacja pakietami) — ODRZUCONA.** Sprzeczna z „PERMANENTNĄ
+  DYREKTYWĄ WŁAŚCICIELA” w `CLAUDE.md` pkt 4 (nie obchodzić zabezpieczeń innych systemów), która ma pierwszeństwo, i z utrwaloną
+  granicą zakresu. **Nie zaimplementowano żadnego obejścia.** ItemGiver/companion działają dalej przez udokumentowane API własnego
+  companiona na serwerze użytkownika — bez zmian. Niezacommitowana zmiana `ralph-kcd2trainer.md` (odwracająca granicę) pozostaje
+  nietknięta w drzewie roboczym, do decyzji właściciela. Decyzja: `docs/DECISIONS.md` D29.
+- **Zmienione pliki:** `tests/native/test_global_unlock.cpp` (nowy), `docs/DECISIONS.md` (D29), `GLOBAL_UNLOCK_REPORT.md` (nowy),
+  `docs/WORKLOG.md`, `docs/PROJECT_STATE.md`.
+- **Wyniki:** natywne **613 testów — 606 PASS, 0 FAIL, 7 SKIP** (live `KT_LIVE_*`); Lua 0 błędów; kontrakt SDK 27;
+  `check_layers`/`check_targets build-054`/`check_distribution: OK`. Smoke DLL pominięty (`--no-smoke`). Codex niedostępny (limit do
+  2027-01-14) — przegląd tylko własny.
+- **Nie sprawdzone (NEEDS HUMAN TEST):** bez zmian funkcjonalnych wobec poprzednich zadań; status w grze 0.54.0 jak w `PROJECT_STATE.md`.
+
 ## 2026-12-28 — OVERLAY-1: celownik dopełniony wg specyfikacji — pozycja i grubość (gałąź `ralph/kcd2trainer-v2-054`, zadanie 103)
 
 Implementacja + testy (nie analiza). HEAD przed: `852b820`. Budowa i pełna regresja do `build-054/`;

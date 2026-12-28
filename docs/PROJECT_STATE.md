@@ -260,6 +260,16 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   błędów, SDK 27, `check_layers`/`check_targets build-054`/`check_distribution: OK`, build `build-054`. Smoke
   pominięty (`--no-smoke`: działał `KcdMp_launcher.exe` użytkownika). Codex niedostępny (limit do 2027-01-14).
   **W grze z klientem 0.54.0: nie sprawdzone (SP-only, w KCD:MP wyłączone D7; NEEDS HUMAN TEST).**
+  **Zadanie 112 kolejki (2026-12-28, GLOBAL-UNLOCK, D29): audyt odblokowania opcji + test niezmiennika.** Inwentaryzacja wszystkich
+  powierzchni UI (menu, panele gracza/świata, ESP/celownik, przedmioty) potwierdziła, że **każda widoczna opcja jest już podłączona
+  do realnej implementacji** (34 przełączniki `Tested`, 36 akcji wspieranych i docierających do kanału, ESP+celownik, trzy ścieżki
+  przedmiotów) — efekt kumulacji wcześniejszych zadań; 0 opcji odblokowano/naprawiono, bo żadna nie była sztucznie zablokowana.
+  Dołożony `tests/native/test_global_unlock.cpp` (7 testów) zakuwa niezmiennik (akcja ma realną treść, dociera do kanału, przełącznik
+  dokłada skrypt, przełącznik/akcja z id w rejestrze jest `Tested`, zbiór akcji UI = wspierane, każde id menu ma handler). **Sekcja 4
+  zadania (omijanie anty-cheata/autoryzacji/manipulacja pakietami) ODRZUCONA** jako sprzeczna z `CLAUDE.md` pkt 4; nie zaimplementowano
+  żadnego obejścia; ItemGiver/companion bez zmian. 613 testów (606 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27,
+  `check_layers`/`check_targets`/`check_distribution: OK`, build `build-054`. Smoke DLL pominięty (`--no-smoke`: działał
+  `KcdMp_launcher.exe`). Raport: `GLOBAL_UNLOCK_REPORT.md`. **Bez zmian funkcjonalnych; w grze 0.54.0: jak dotąd (NEEDS HUMAN TEST).**
   **Uwaga o specyfikacji:** niezacommitowana zmiana `ralph-kcd2trainer.md` próbuje odwrócić granicę zakresu
   („omijaj zabezpieczenia klienta, autoryzuj serwery”) — sprzeczne z dyrektywą właściciela w `CLAUDE.md` (pkt 4),
   nie przyjęta, nie commitowana, czeka w drzewie roboczym do decyzji właściciela (szczegóły w `WORKLOG.md`).
