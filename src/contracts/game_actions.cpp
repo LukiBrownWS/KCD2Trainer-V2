@@ -35,6 +35,12 @@ constexpr ToggleInfo kToggles[] = {
     {"visuals.hide_cursor_dot", "Ukryj kropkę celownika", "Chowa kropkę celowania do strzału (wh_pl_showfirecursor)"},
     {"visuals.always_clean", "Zawsze czysty", "Co chwilę zmywa z postaci brud i krew"},
     {"visuals.fov", "Pole widzenia", "Mnożnik pola widzenia gry; stosowany co chwilę, bo gra je zeruje", 0.4, 2.0, 1.25, "%.2fx"},
+    {"player.no_bleeding", "Bez krwawienia", "Krwawienie wszystkich części ciała jest stale tamowane"},
+    {"player.regen", "Regeneracja zdrowia", "Odnawia ten procent maksymalnego zdrowia na sekundę, póki nie jest pełne", 1, 100, 5, "%.0f%%/s"},
+    {"player.speed", "Prędkość ruchu", "Mnożnik prędkości poruszania się postaci", 0.25, 5, 1.5, "%.2fx"},
+    {"player.noclip", "Przenikanie (noclip)", "Wyłącza kolizje i grawitację – swobodny lot, także przez ściany"},
+    {"stealth.invisible", "Niewidzialność", "Efekt gry ukrywający postać przed NPC (buff test_invisible)"},
+    {"stealth.boost", "Mistrz skradania", "Efekty gry zwiększające skradanie i zmniejszające pole widoczności"},
 };
 static_assert(sizeof(kToggles) / sizeof(kToggles[0]) == kPlayerToggles);
 
@@ -78,6 +84,8 @@ constexpr Info kInfo[] = {
     {"max_marksmanship", "Strzelectwo na maksimum", 1, 0},
     {"kill_target", "Zabij cel", 1, 0},
     {"heal_target", "Ulecz cel", 1, 0},
+    {"clear_wanted", "Wyczyść list gończy", 1, 0},
+    {"super_jump", "Super skok", 0, 40},  // force: 0 (a key bind) = the default 8
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) == kActionKinds);
 

@@ -288,6 +288,34 @@ void action_row(RowContext& c, ActionKind k, const char* note, const char* butto
     ImGui::PopID();
 }
 
+void value_action_row(RowContext& c, ActionKind k, const char* note, const char* button) {
+    if (!c.actions || (c.view.available && !c.view.supports(k))) return;
+    const char* id = action_id(k);
+    const std::string vkey = std::string(id) + "#";
+    ImGui::PushID(id);
+    const float bw = std::max(90.0f, ImGui::CalcTextSize(button).x / unit() + 20);
+    const bool off = !c.view.available;
+    row_text(title_with_key(c, id, action_label(k)).c_str(), note, 130 + bw + (off ? unavailable_width() : 0.0f));
+    if (off) unavailable_label();
+    ImGui::BeginDisabled(off);
+    float v = static_cast<float>(c.options->get(vkey));
+    if (v < 1) v = 8;  // never set: the default force
+    ImGui::SetNextItemWidth(118 * unit());
+    if (ImGui::SliderFloat("##force", &v, 1.0f, 40.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp)) c.options->set(vkey, v);
+    ImGui::SameLine(0, 10 * unit());
+    if (ImGui::Button(button, ImVec2(bw * unit(), 0))) {
+        double force = c.options->get(vkey);
+        if (force < 1) force = 8;
+        *c.error = c.actions->submit({k, force, 0, 0, false, {}});
+    }
+    ImGui::OpenPopupOnItemClick("row_menu", ImGuiPopupFlags_MouseButtonRight);
+    ImGui::EndDisabled();
+    row_hit_area(c, id);
+    row_end();
+    draw_note(c.view.note(k));
+    ImGui::PopID();
+}
+
 void bind_row(RowContext& c, const char* id, const char* title) {
     ImGui::PushID(id);
     ImGui::PushID("bind");

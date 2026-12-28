@@ -259,6 +259,81 @@ System.GetViewCameraFov = function() error("brak kamery") end
 local rfov = run("visuals.fov")
 check(rfov:find("visuals.fov=", 1, true) and rfov:find("pola widzenia", 1, true), "fov without a camera is a reported error: " .. rfov)
 
+world() -- SP-4: no bleeding stanches all six body parts each pass
+do
+  local healed = 0
+  player.soul.HealBleeding = function(_, _, _) healed = healed + 1 end
+  check(run("player.no_bleeding") == ok, "no bleeding reply: " .. cv.kt_out)
+  check(healed == 6, "all six body parts stanched: " .. healed)
+end
+
+world() -- SP-4: move speed sets the multiplier while on and restores 1 when off
+do
+  local mult = 1
+  player.actor.SetSpeedMultiplier = function(_, v) mult = v end
+  check(run("player.speed") == ok, "speed reply: " .. cv.kt_out)
+  check(math.abs(mult - 1.5) < 1e-6, "speed multiplier set to the preset: " .. mult)
+  check(run("player.speed.off") == ok, "speed off reply: " .. cv.kt_out)
+  check(mult == 1, "speed restored to 1: " .. mult)
+end
+
+world() -- SP-4: noclip turns collisions and gravity off (collider 1, fly 2) and back on when off
+do
+  local collider, fly = 0, 0
+  player.SetColliderMode = function(_, m) collider = m end
+  player.player.SetFlyMode = function(_, m) fly = m end
+  check(run("player.noclip") == ok, "noclip reply: " .. cv.kt_out)
+  check(collider == 1 and fly == 2, "collider off, fly on: " .. collider .. "/" .. fly)
+  check(run("player.noclip.off") == ok, "noclip off reply: " .. cv.kt_out)
+  check(collider == 0 and fly == 0, "collider and fly restored: " .. collider .. "/" .. fly)
+end
+
+world() -- SP-4: regen restores a share of the max health per second, only while below the max
+do
+  st.health = 50
+  check(run("player.regen", 1) == ok, "regen first pass: " .. cv.kt_out)
+  check(st.health == 50, "the first pass only sets the clock: " .. st.health)
+  run("player.regen", 2)  -- 1 s later: + 100 * 5% * 1 s = 5
+  check(math.abs(st.health - 55) < 1e-6, "regen adds 5%/s of the max health: " .. st.health)
+  st.health = 100 run("player.regen", 3)
+  check(st.health == 100, "a full character is left at the max: " .. st.health)
+end
+
+world() -- SP-4: the invisibility buff is added while on and removed when off
+do
+  local inv = "07db9dfd-0e0c-4cbe-bf8a-10aaa1add262"
+  run("stealth.invisible", 1) run("stealth.invisible", 4) check(buffs[inv] == 1, "one invisibility buff: " .. buffs[inv])
+  run("stealth.invisible.off", 5) check(buffs[inv] == 0, "invisibility buff gone")
+end
+
+world() -- SP-4: stealth boost adds both of its buffs and removes both when off
+do
+  local b1, b2 = "67ad3acc-5e8b-4f73-a226-7c093632b4ee", "2e9634d8-a7e4-4cdb-a5a5-eba2ca54ce16"
+  run("stealth.boost", 1) check(buffs[b1] == 1 and buffs[b2] == 1, "both boost buffs: " .. buffs[b1] .. "/" .. buffs[b2])
+  run("stealth.boost.off", 5) check(buffs[b1] == 0 and buffs[b2] == 0, "boost buffs gone")
+end
+
+world() -- SP-4: clear wanted calls the game's own setter
+do
+  local wanted = 5
+  Game = { SetWantedLevel = function(v) wanted = v end }
+  check(run("clear_wanted"):sub(1, 5) == "sent;", "clear wanted reply: " .. cv.kt_out)
+  check(wanted == 0, "wanted level cleared: " .. wanted)
+  Game = nil
+end
+
+world() -- SP-4: super jump wakes physics and adds an upward impulse scaled by mass and the default force
+do
+  local awoke, impulse = false, nil
+  player.GetPhysicalStats = function() return { mass = 80 } end
+  player.AwakePhysics = function() awoke = true end
+  player.AddImpulse = function(_, _, _, dir, mag) impulse = { dir = dir, mag = mag } end
+  check(run("super_jump"):sub(1, 5) == "sent;", "super jump reply: " .. cv.kt_out)
+  check(awoke, "physics awoken")
+  check(impulse and impulse.dir.z == 1 and math.abs(impulse.mag - 80 * 8) < 1e-6,
+    "an upward impulse scaled by mass * default force 8: " .. tostring(impulse and impulse.mag))
+end
+
 -- SPFIX-2: GetStatLevel/GetSkillLevel is the EFFECTIVE level, which the character's state can hold below the
 -- base that AdvanceTo* sets. GetStatLevelRelative/GetSkillLevelRelative are I_Soul reflection methods used by
 -- quest graphs, NOT confirmed Lua level getters, so the trainer no longer uses them. For set_stat, set_skill,
@@ -388,6 +463,33 @@ do  -- infinite stamina: the game caps the max below the derived one -> soft not
   local r = run("player.inf_stamina", 1)
   check(r:find("|player.inf_stamina:", 1, true) and not r:find("|player.inf_stamina=", 1, true),
     "a capped stamina max is a soft note (Sent), not an error: " .. r)
+end
+
+-- UI-2 audit (SP-4 task): the write is ignored and health drops every 5th pass. Once the first drop is seen
+-- the error is STICKY - held every pass, including the four passes between drops - so the state does not flicker
+-- Error/Sent and the C++ error counter accumulates. Before the fix those no-drop passes returned a soft note
+-- that reset the counter. A write that never raises the value is always "efekt niepotwierdzony", never the
+-- unproven "działa w tym limicie".
+do
+  local hp = 90
+  player = { id = "me", soul = {
+    GetState = function(_, k) if k == 'health' then return hp else return 100 end end,
+    SetState = function() end,  -- the game ignores every write
+    GetDerivedStat = function() return 100 end },
+    actor = { GetMaxHealth = function() return 100 end } }
+  System = { SetCVar = function(k, v) if k == "kt_out" then cv[k] = v end end, GetCVar = function() return nil end }
+  cv = { kt_out = "" } KT2F = nil
+  -- the neutral wording before any drop is "efekt niepotwierdzony", never the unproven "działa w tym limicie"
+  local first = run("player.god_mode", 1)
+  check(first:find("efekt niepotwierdzony", 1, true) and not first:find("działa w tym limicie", 1, true),
+    "an ignored write that never rose is unconfirmed, not a claimed limit: " .. first)
+  local errors = 0
+  for pass = 2, 20 do
+    if pass % 5 == 0 then hp = hp - 5 end  -- a drop every fifth pass
+    if run("player.god_mode", pass):find("|player.god_mode=", 1, true) then errors = errors + 1 end
+  end
+  -- the first drop is pass 5; from there every pass (passes 6-9 have no drop) errors while broken
+  check(errors >= 15, "a drop holds the error across the passes without a drop: " .. errors)
 end
 
 print(string.format("%d checks, %d failures", n, fails)) os.exit(fails == 0 and 0 or 1)

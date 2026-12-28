@@ -7,13 +7,18 @@
 namespace kt {
 namespace {
 constexpr double kPeriods[] = {0.1, 0.1, 1.0, 1.0, 1.0, 2.0,  0.05, 0.05, 3.0, 0.05, 0.05,  1.0, 1.0, 1.0, 2.0,  2.0, 2.0, 2.0,  0.1, 0.25,  3.0, 0.5,
-                               2.0, 2.0, 2.0, 2.0, 2.0, 0.5};  // visuals (SP-3): hud cvars 2s, always-clean 2s, fov 0.5s
+                               2.0, 2.0, 2.0, 2.0, 2.0, 0.5,  // visuals (SP-3): hud cvars 2s, always-clean 2s, fov 0.5s
+                               0.25, 0.25, 1.0, 1.0, 3.0, 3.0};  // player & stealth (SP-4): bleeding/regen fast, buffs re-added every 3s
 static_assert(sizeof(kPeriods) / sizeof(kPeriods[0]) == kPlayerToggles);
 // buff.xml: player_immortality_nonpersistent (is_persistent="false": never written into a save)
 constexpr const char* kGodBuff = "44e1ccc9-9252-48a9-922d-2ae4523c69a3";
 constexpr const char* kNoFallBuff = "4bc0b081-a57e-4e6e-8297-6d9db58b39b2";  // fall_damage: fdm=0, persistent
 // perk_steady_hand (KCD2Trainer-SP lua/runtime/14_combat.lua): the game's own aim-steadying status effect
 constexpr const char* kSteadyAimBuff = "0f8234c4-2128-48d5-954c-34af7d405617";
+// SP-4 stealth buffs (KCD2Trainer-SP lua/runtime/14_combat.lua): the game's own status effects.
+constexpr const char* kInvisibleBuff = "07db9dfd-0e0c-4cbe-bf8a-10aaa1add262";    // test_invisible
+constexpr const char* kBoostStealthBuff = "67ad3acc-5e8b-4f73-a226-7c093632b4ee"; // boost_stealth
+constexpr const char* kLowerVisBuff = "2e9634d8-a7e4-4cdb-a5a5-eba2ca54ce16";     // stealth_lowerVisibilityArea
 
 std::string num(double v) {  // "0.5" whatever the CRT locale says
     char buf[64];
@@ -237,6 +242,34 @@ std::string on_body(PlayerToggle t, double value) {
                    "end\n"
                    "assert(F.fov_base, 'gra nie podaje pola widzenia kamery (System.GetViewCameraFov)')\n"
                    "System.SetViewCameraFov(F.fov_base * " + num(value) + ")\n";
+        // Player & stealth (SP-4, ported from KCD2Trainer-SP lua/runtime/10_player.lua and 14_combat.lua).
+        // No bleeding: all six body parts are stanched each pass (the game gives nothing to read back -> Sent).
+        case PlayerToggle::NoBleeding:
+            return "for part = 1, 6 do s:HealBleeding(1, part) end\n";
+        // Health regeneration: the given percentage of the maximum health comes back per second while below the
+        // max. The first pass only sets the clock (dt = 0); later passes add max * value/100 * dt.
+        case PlayerToggle::HealthRegen:
+            return "local h = get('health')\n"
+                   "if h > 0 and h < mh then\n"
+                   "  local last = F.regen_t\n"
+                   "  local dt = (last and now > last and now - last <= 2) and (now - last) or 0\n"
+                   "  s:SetState('health', math.min(mh, h + mh * " + num(value / 100.0) + " * dt))\n"
+                   "end\n"
+                   "F.regen_t = now\n";
+        // Movement speed: the actor's own speed multiplier, re-applied each pass (idempotent); 1 on the way out.
+        case PlayerToggle::MoveSpeed:
+            return "p.actor:SetSpeedMultiplier(" + num(value) + ")\n";
+        // Noclip: collider mode 1 (no collision, no gravity) and fly mode 2 (FlyMode_OnNoCollisions), the values
+        // the game's own debug uses; both put back when off. Re-applied each pass so a loaded save keeps it.
+        case PlayerToggle::Noclip:
+            return "p:SetColliderMode(1)\n"
+                   "pcall(function() if p.player and p.player.SetFlyMode then p.player:SetFlyMode(2) end end)\n";
+        // Stealth: the game's own status-effect buffs, re-added like the fall buff so a loaded save gets them back.
+        case PlayerToggle::StealthInvisible:
+            return "pcall(s.RemoveAllBuffsByGuid, s, '" + std::string(kInvisibleBuff) + "')\ns:AddBuff('" + kInvisibleBuff + "')\n";
+        case PlayerToggle::StealthBoost:
+            return "for _, g in ipairs({'" + std::string(kBoostStealthBuff) + "', '" + kLowerVisBuff +
+                   "'}) do pcall(s.RemoveAllBuffsByGuid, s, g) s:AddBuff(g) end\n";
         default: return {};
     }
 }
@@ -269,14 +302,35 @@ std::string restore_body(PlayerToggle t) {
         case PlayerToggle::HideCursorDot: return "cvar_back('wh_pl_showfirecursor')\n";
         case PlayerToggle::Fov:
             return "if F.fov_base then System.SetViewCameraFov(F.fov_base) F.fov_base = nil end\n";
+        // SP-4: speed back to normal; noclip's collider/fly mode back on; the stealth buffs removed.
+        case PlayerToggle::MoveSpeed:
+            return "p.actor:SetSpeedMultiplier(1)\n";
+        case PlayerToggle::Noclip:
+            return "pcall(function() if p.player and p.player.SetFlyMode then p.player:SetFlyMode(0) end end)\n"
+                   "p:SetColliderMode(0)\n";
+        case PlayerToggle::StealthInvisible:
+            return "s:RemoveAllBuffsByGuid('" + std::string(kInvisibleBuff) + "')\n";
+        case PlayerToggle::StealthBoost:
+            return "s:RemoveAllBuffsByGuid('" + std::string(kBoostStealthBuff) + "')\ns:RemoveAllBuffsByGuid('" + kLowerVisBuff + "')\n";
         default: return {};
     }
 }
 
-// NoFallDamage and SteadyAim put a buff back through the soul, so they must run after the character
-// check, not in the console-variable section that also runs in the main menu.
+// Buffs (through the soul), the actor's speed multiplier and the collider/fly mode all need a character, so
+// their put-back must run after the character check, not in the console-variable section that also runs in
+// the main menu. Only the genuine console-variable toggles (and the camera fov) restore without a character.
 bool restores_cvars(PlayerToggle t) {
-    return t != PlayerToggle::NoFallDamage && t != PlayerToggle::SteadyAim && !restore_body(t).empty();
+    switch (t) {
+        case PlayerToggle::NoFallDamage:
+        case PlayerToggle::SteadyAim:
+        case PlayerToggle::MoveSpeed:
+        case PlayerToggle::Noclip:
+        case PlayerToggle::StealthInvisible:
+        case PlayerToggle::StealthBoost:
+            return false;
+        default:
+            return !restore_body(t).empty();
+    }
 }
 
 std::string toggle_id(int i) { return player_toggle_id(static_cast<PlayerToggle>(i)); }
@@ -383,22 +437,35 @@ std::string build_player_pass_chunk(const PlayerPass& p) {
         // failure: it is an Error (and eventual auto-off) only when the write does nothing AND the value keeps
         // falling pass to pass. When the write held or raised the value but could not reach mh, the feature is
         // working at the game's limit - a soft note (returned string -> Sent), never a false ON and never off.
+        // STATE-1 + B + UI-2 audit: god mode reads the value back after writing it. Reaching the max is a clean
+        // success (Active). Below the max the wording is honest about evidence: only a write that RAISED the value
+        // says "działa w tym limicie" (the limit is real and we are holding it there); a write that changed nothing
+        // says neutrally "gra nie podniosła wartości powyżej N – efekt niepotwierdzony". A drop despite the write is
+        // a hard error, and that error is STICKY (F.god_broken): it is held every pass - including passes with no
+        // drop - until the write raises the value again or the read returns to the max, so bursty damage cannot make
+        // the state flicker Error/Sent, and the C++ error counter accumulates to the auto-off instead of resetting.
         "local h = get('health') if h > 0 and h < mh then s:SetState('health', mh) end\n"
         "if h > 0 then\n"
         "  local hn = get('health')\n"
-        "  if hn >= mh - 1 then F.god = nil return end\n"
+        "  if hn >= mh - 1 then F.god = nil F.god_broken = nil return end\n"
+        "  local raised = hn > h + 0.001\n"
         "  local falling = F.god ~= nil and hn < F.god - 0.001\n"
         "  F.god = hn\n"
-        "  if falling and hn <= h + 0.001 then error('zdrowie dalej spada mimo ustawiania – tryb boga nie działa') end\n"
-        "  return 'gra ogranicza maksimum zdrowia do ' .. text(hn) .. ' – tryb boga działa w tym limicie'\n"
+        "  if raised then F.god_broken = nil return 'gra ogranicza maksimum zdrowia do ' .. text(hn) .. ' – tryb boga działa w tym limicie' end\n"
+        "  if falling then F.god_broken = true end\n"
+        "  if F.god_broken then error('zdrowie spada mimo ustawiania – tryb boga nie działa (' .. text(hn) .. ')') end\n"
+        "  return 'gra nie podniosła zdrowia powyżej ' .. text(hn) .. ' – efekt niepotwierdzony'\n"
         "end\n",
         "local sv = get('stamina') if sv < ms then s:SetState('stamina', ms) end\n"
         "local sn = get('stamina')\n"
-        "if sn >= ms - 1 then F.stam = nil return end\n"
+        "if sn >= ms - 1 then F.stam = nil F.stam_broken = nil return end\n"
+        "local raised = sn > sv + 0.001\n"
         "local falling = F.stam ~= nil and sn < F.stam - 0.001\n"
         "F.stam = sn\n"
-        "if falling and sn <= sv + 0.001 then error('wytrzymałość dalej spada mimo ustawiania') end\n"
-        "return 'gra ogranicza maksimum wytrzymałości do ' .. text(sn) .. ' – funkcja działa w tym limicie'\n",
+        "if raised then F.stam_broken = nil return 'gra ogranicza maksimum wytrzymałości do ' .. text(sn) .. ' – funkcja działa w tym limicie' end\n"
+        "if falling then F.stam_broken = true end\n"
+        "if F.stam_broken then error('wytrzymałość spada mimo ustawiania (' .. text(sn) .. ')') end\n"
+        "return 'gra nie podniosła wytrzymałości powyżej ' .. text(sn) .. ' – efekt niepotwierdzony'\n",
         "s:SetState('hunger', 100) assert(get('hunger') >= 99, 'najedzenie nie wróciło do 100')\n",
         "s:SetState('exhaust', 100) assert(get('exhaust') >= 99, 'energia nie wróciła do 100')\n",
         "s:SetState('alcoholism', 0) assert(get('alcoholism') <= 1, 'poziom alkoholizmu nie spadł do zera')\n",

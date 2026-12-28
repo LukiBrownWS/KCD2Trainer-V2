@@ -349,6 +349,8 @@ void MainWindow::draw_page(const UiServices& s, RowContext& c, std::uint64_t fra
         if (!player_.error.empty()) coloured_text(kOrange, player_.error);
         if (id == "world") draw_world_tab(c, s.settings, world_);
         else if (id == "survival") draw_survival(s, c);
+        else if (id == "ruch") draw_movement(c);
+        else if (id == "stealth") draw_stealth(c);
         else if (begin_columns("columns")) {
             next_column();
             if (id == "sword") {
@@ -455,7 +457,7 @@ void MainWindow::draw_survival(const UiServices& s, RowContext& c) {
         action_row(c, ActionKind::Heal, "", "Ulecz");
         action_row(c, ActionKind::RestoreNeeds, "", "Uzupełnij");
         for (const PlayerToggle t : {PlayerToggle::GodMode, PlayerToggle::InfiniteStamina, PlayerToggle::NoExhaustion, PlayerToggle::NoHunger,
-                                     PlayerToggle::NoAlcoholism, PlayerToggle::NeedsRate})
+                                     PlayerToggle::NoAlcoholism, PlayerToggle::NoBleeding, PlayerToggle::HealthRegen, PlayerToggle::NeedsRate})
             toggle_row(c, t);
     }
     end_card();
@@ -487,6 +489,42 @@ void MainWindow::draw_survival(const UiServices& s, RowContext& c) {
                 ImGui::PopID();
             }
         }
+    }
+    end_card();
+    ImGui::EndTable();
+}
+
+// SP-4: movement features. Speed and noclip are game toggles; super jump is a value action (force slider +
+// button) because V2 has no overlay path to amplify the game's own jump key on the fly - the button applies
+// the configured upward impulse on demand (KNOWN_ISSUES.md SP-4).
+void MainWindow::draw_movement(RowContext& c) {
+    if (!begin_columns("columns")) return;
+    next_column();
+    if (begin_card("Ruch")) {
+        toggle_row(c, PlayerToggle::MoveSpeed);
+        toggle_row(c, PlayerToggle::Noclip);
+    }
+    end_card();
+    next_column();
+    if (begin_card("Skok")) {
+        value_action_row(c, ActionKind::SuperJump, "Podrzuca postać w górę; siłę ustawia suwak (klawisz: siła domyślna)", "Skocz");
+    }
+    end_card();
+    ImGui::EndTable();
+}
+
+// SP-4: stealth features and the wanted-level reset.
+void MainWindow::draw_stealth(RowContext& c) {
+    if (!begin_columns("columns")) return;
+    next_column();
+    if (begin_card("Skradanie")) {
+        toggle_row(c, PlayerToggle::StealthInvisible);
+        toggle_row(c, PlayerToggle::StealthBoost);
+    }
+    end_card();
+    next_column();
+    if (begin_card("Prawo")) {
+        action_row(c, ActionKind::ClearWanted, "Zeruje poziom poszukiwania przez straż", "Wyczyść");
     }
     end_card();
     ImGui::EndTable();

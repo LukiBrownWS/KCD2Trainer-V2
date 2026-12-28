@@ -502,7 +502,8 @@ TEST(state1_one_toggles_state_does_not_change_another) {
     CHECK(r.f.view().state[static_cast<int>(PlayerToggle::NoExhaustion)] == FeatureState::Active);
 }
 
-// STATE-1: exactly 12 of the 28 toggles confirm their effect; the rest are Sent-on-success.
+// STATE-1: exactly 12 of the toggles confirm their effect; the rest (including the SP-4 ones) are
+// Sent-on-success - they send a buff / an impulse / a HealBleeding the game gives nothing to read back.
 TEST(state1_probe_classification) {
     int probes = 0;
     for (int i = 0; i < kPlayerToggles; ++i) probes += toggle_has_probe(static_cast<PlayerToggle>(i)) ? 1 : 0;
@@ -510,6 +511,7 @@ TEST(state1_probe_classification) {
     CHECK(toggle_has_probe(PlayerToggle::GodMode) && toggle_has_probe(PlayerToggle::InfiniteStamina));
     CHECK(!toggle_has_probe(PlayerToggle::Fov) && !toggle_has_probe(PlayerToggle::AbilitiesUnlocked));
     CHECK(!toggle_has_probe(PlayerToggle::InfiniteAmmo));  // the "quiet no-op" never claims Active
+    CHECK(!toggle_has_probe(PlayerToggle::NoBleeding) && !toggle_has_probe(PlayerToggle::StealthInvisible));
 }
 
 // STATE-1: ActionOutcome and GrantState read through one model in the UI.

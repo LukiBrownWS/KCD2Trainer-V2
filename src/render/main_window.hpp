@@ -60,6 +60,8 @@ private:
     void draw_favourites(RowContext& c);
     void draw_esp_page(const UiServices& s, RowContext& c);
     void draw_survival(const UiServices& s, RowContext& c);
+    void draw_movement(RowContext& c);  // SP-4: speed, noclip, super jump
+    void draw_stealth(RowContext& c);   // SP-4: invisibility, stealth boost, clear wanted
     void draw_settings(const UiServices& s, RowContext& c);
     void draw_server_section(const UiServices& s);
     void draw_status(const UiServices& s, const RowContext& c, std::uint64_t frame_count, RendererStatus status);

@@ -39,6 +39,9 @@ void row_end();
 void option_row(RowContext& c, const char* id);        // any kind; "<id>.colour" is drawn next to its switch
 void toggle_row(RowContext& c, PlayerToggle t);        // a game toggle, with its value
 void action_row(RowContext& c, ActionKind k, const char* note, const char* button);
+// A one-shot action with a value (SP-4 super jump): a force slider (1..40) next to the button. The value
+// persists in the options under "<action_id>#"; the button submits it. A key bind submits 0 (the default).
+void value_action_row(RowContext& c, ActionKind k, const char* note, const char* button);
 bool button_row(const char* title, const char* note, const char* button);
 void key_row(RowContext& c, const char* id);           // an option holding a key
 void bind_row(RowContext& c, const char* id, const char* title);  // the key bound to a switch or an action

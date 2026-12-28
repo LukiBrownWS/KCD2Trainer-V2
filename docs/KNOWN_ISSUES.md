@@ -64,6 +64,41 @@ Procedura: `MP_REAL_TEST_REPORT.md`. Nie oznaczać jako działające bez tego te
 czasie builda — smoke DLL pominięty (`--no-smoke`), zgodnie z zasadami nic nie wstrzykiwano. Codex (niezależny przegląd)
 niedostępny do 2027-01-14 — przegląd tylko własny.
 
+## SP-4 (2026-12-28): gracz i skradanie — zaimplementowane natywnie; `player.unlock_all_perks` nie realizowane z udokumentowanego powodu
+
+Osiem funkcji z `../KCD2Trainer-SP/lua/runtime/10_player.lua` i `14_combat.lua` zaimplementowano natywnie przez
+kanał skryptowy gry (wzorzec `PlayerToggle`/`player_features`, akcje przez `sp_game_actions`), status `Tested`
+(„wymaga testu w grze"):
+- `player.no_bleeding` — `soul:HealBleeding(1, part)` dla sześciu części ciała co pół pasu; gra nic nie zwraca do
+  odczytu → wynik „sent", bez atrapy sukcesu.
+- `player.regen` — `soul:SetState('health', min(max, h + max*procent*dt))` póki zdrowie < maksimum; pierwszy pas tylko
+  ustawia zegar (dt = 0), kolejne dodają udział maksimum na sekundę. Suwak 1–100%/s, domyślnie 5.
+- `player.speed` — `actor:SetSpeedMultiplier(mnożnik)` co pas (idempotentne), `1` przy wyłączeniu. Suwak 0,25–5×.
+- `player.noclip` — `SetColliderMode(1)` (bez kolizji i grawitacji) + `player:SetFlyMode(2)`; przy wyłączeniu
+  `SetFlyMode(0)` + `SetColliderMode(0)`. Wymaga postaci, więc przywracane po sprawdzeniu postaci, nie w sekcji cvar.
+- `player.super_jump` — akcja z wartością siły (suwak 1–40, klawisz = siła domyślna 8): `AwakePhysics(1)` +
+  `AddImpulse` w górę skalowane masą postaci (`GetPhysicalStats().mass`, domyślnie 80). Port z V1 `player.impulse`
+  (dir {0,0,1}). Brak podglądu z gry → „sent". **Auto-skok sterowany klawiszem skoku nie jest realizowany**: V2 nie ma
+  ścieżki overlay do wzmacniania klawisza skoku gry w locie; akcja stosuje impuls na żądanie z przycisku.
+- `stealth.invisible` — buff `test_invisible` (`07db9dfd-…`) przez `soul:AddBuff`, usuwany przy wyłączeniu; dodawany
+  ponownie co 3 s jak buff braku obrażeń od upadku, żeby wczytany zapis go odzyskał.
+- `stealth.boost` — buffy `boost_stealth` (`67ad3acc-…`) i `stealth_lowerVisibilityArea` (`2e9634d8-…`), oba usuwane
+  przy wyłączeniu.
+- `player.clear_wanted` — `Game.SetWantedLevel(0)` (akcja). Brak podglądu z gry → „sent".
+
+GUID-y buffów i nazwy metod (`HealBleeding`, `SetSpeedMultiplier`, `SetColliderMode`, `SetFlyMode`, `AddImpulse`,
+`SetWantedLevel`, `AddBuff`) pochodzą z działającego runtime V1 (w V1 niepotwierdzone w grze). Jeśli KCD2 0.54.0 je
+zmienił, odpowiedni pas zgłosi błąd (`assert`/`pcall`), a przełącznik po serii błędów wyłączy się z powodem — bez
+cichej atrapy. Wszystkie wyłączone w sesji KCD:MP (D7). **Do sprawdzenia w grze.**
+
+`player.unlock_all_perks`: **NotImplemented z konkretnym powodem** (nie `kPortedReason`). W macierzy: „nie realizowana
+(brak katalogu perków w V2, KNOWN_ISSUES.md SP-4)”. V1 nadaje każdy perk, iterując własną sparsowaną bazę perków
+(`KT.db_rows('perk')` → `soul:AddPerk(guid)`). Warstwa danych V2 (`src/items/item_repository.cpp`) parsuje wyłącznie
+tabele przedmiotów (`Libs/Tables/item/item*.xml`), nie tabelę perków, a KCD2 nie udostępnia udokumentowanego wywołania
+Lua wyliczającego wszystkie perki. Konkretny następny krok: katalog GUID-ów perków (parsowanie `perk.xml`, zbiór
+`KT2PERKS` jak `KT2AMMO`, potem `AddPerk` po nim). Do tego czasu funkcja zostaje niezrealizowana z tym powodem — bez
+atrapy i bez zgadywania.
+
 ## SP-3 (2026-12-27): wizualne — zaimplementowane natywnie; `mp.camera_fov` niedostępne z udokumentowanego powodu
 
 Sześć funkcji wizualnych z `../KCD2Trainer-SP/lua/runtime/15_visuals.lua` zaimplementowano natywnie przez kanał

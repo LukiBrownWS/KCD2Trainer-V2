@@ -1479,3 +1479,40 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   Release `build-054` (`rm -rf` przed). SHA256: EXE `ce769083…cb42b90b`, DLL `3484d430…a1404352`, ItemGiver `6816ae25…27ecb8e0`.
 - **Nie sprawdzone (NEEDS HUMAN TEST):** ESP widoczne przy zamkniętym menu przez 10 min i po wczytaniu zapisu w grze z klientem
   0.54.0 (procedura: `MP_REAL_TEST_REPORT.md`, sekcja ESP-1). Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny.
+
+## 2026-12-28 — Zadanie 94 kolejki: SP-4, Player i skradanie + poprawki audytu UI-2
+
+- **Stan wejściowy:** w drzewie leżała niezacommitowana, dobrze uformowana próba tego samego zadania (SP-4) — implementacja
+  silnika, kontraktów, UI, testy i `FEATURE_MATRIX.md`. Obejrzałem ją i dokończyłem (nie kasowałem, nie zaczynałem od zera).
+  Brakowało aktualizacji licznika w `test_feature_registry.cpp` oraz wpisów SP-4 w `KNOWN_ISSUES.md`/`PROJECT_STATE.md`/
+  `WORKLOG.md` — uzupełnione w tym zadaniu.
+- **Zaimplementowane natywnie (port z `../KCD2Trainer-SP/lua/runtime/10_player.lua` i `14_combat.lua`, kanał skryptowy gry,
+  status `Tested`):** przełączniki `player.no_bleeding` (`soul:HealBleeding(1, part)` dla 6 części, wynik „sent"),
+  `player.regen` (`soul:SetState('health', …)` % maks. zdrowia/s póki < maks.; pierwszy pas = zegar `F.regen_t`, dt=0),
+  `player.speed` (`actor:SetSpeedMultiplier(mnożnik)` co pas, 1 przy wyłączeniu), `player.noclip` (`SetColliderMode(1)` +
+  `player:SetFlyMode(2)`; przy wyłączeniu `SetFlyMode(0)`+`SetColliderMode(0)` — wymaga postaci, więc `restores_cvars=false`),
+  `stealth.invisible` (buff `test_invisible` przez `AddBuff`, re-add), `stealth.boost` (buffy `boost_stealth` +
+  `stealth_lowerVisibilityArea`); akcje `player.super_jump` (wartość siły: `AwakePhysics(1)` + `AddImpulse` w górę skalowany
+  masą; port z V1 `player.impulse`) i `player.clear_wanted` (`Game.SetWantedLevel(0)`).
+- **UI:** nowy wiersz `value_action_row` (`ui_widgets`) — suwak siły 1–40 + przycisk, wartość w opcjach pod `<id>#`, klawisz =
+  siła domyślna 8. Nowe strony menu GRACZ „Ruch" (`draw_movement`: speed, noclip, super jump) i „Skradanie" (`draw_stealth`:
+  niewidzialność, mistrz skradania, wyczyść list gończy); `no_bleeding`/`regen` dołożone do karty „Przetrwanie". Hotkeys dla
+  `ClearWanted`/`SuperJump`. Rejestr (`features/registry.cpp`): 8 identyfikatorów → `Tested`, `player.unlock_all_perks` →
+  `NotImplemented` z konkretnym powodem.
+- **`player.unlock_all_perks` — nie realizowana (udokumentowany powód):** V1 iteruje własną bazę perków (`soul:AddPerk` per
+  guid); V2 parsuje tylko `item*.xml`, brak udokumentowanej enumeracji perków w Lua KCD2. Potrzebny katalog perków
+  (`perk.xml` → `KT2PERKS` → `AddPerk`). `KNOWN_ISSUES.md` SP-4, `FEATURE_MATRIX.md`.
+- **Poprawki audytu UI-2 (`player_features.cpp` god_mode/inf_stamina):** „działa w tym limicie" tylko gdy zapis podniósł
+  wartość (`raised`); inaczej neutralne „gra nie podniosła wartości powyżej N – efekt niepotwierdzony". Nieudany zapis daje
+  stabilny stan: spadek mimo zapisu ustawia lepki `F.god_broken`/`F.stam_broken`, trzymany każdy pas (także bez spadku), aż
+  zapis znów podniesie wartość lub odczyt wróci do maksimum — koniec migania Error/Sent, licznik błędów C++ kumuluje się do
+  auto-off. Test: atrapa ignorująca zapis, spadek co piąty pas (`test_sp_features.lua`).
+- **Testy (TDD):** `test_sp_features.lua` +9 bloków SP-4 (no_bleeding 6 części, speed on/off, noclip on/off, regen zegar+tempo,
+  invisible, boost, clear_wanted, super_jump) + blok UI-2; `test_feature_registry.cpp` licznik Tested 63→71;
+  `test_player_features.cpp` klasyfikacja probe (SP-4 bez probe, „sent"-on-success).
+- **Wyniki:** `./scripts/test.sh --build-dir build-ralph --no-smoke`: natywne **604 testy — 597 PASS, 0 FAIL, 7 SKIP** (live,
+  `KT_LIVE_*`); testy Lua **0 błędów** (wszystkie pliki); kontrakt SDK **27 sygnatur**; `check_layers`/`check_targets
+  build-ralph`/`check_distribution`: **OK**. Smoke DLL **pominięty** (`--no-smoke`): działały `KingdomCome.exe` i
+  `KcdMp_launcher.exe` — nic nie wstrzyknięto, nic nie zamknięto.
+- **Nie sprawdzone (NEEDS HUMAN TEST):** zachowanie w prawdziwej grze z klientem 0.54.0 (procedura:
+  `MP_REAL_TEST_REPORT.md`). Codex niedostępny (limit do 2027-01-14) — zmiana przejrzana tylko własnym przeglądem diffu.

@@ -19,6 +19,7 @@ enum class PlayerToggle {
     CombatStamina, ExhaustEnemies,                                    // sword combat (SP-1)
     SteadyAim, InfiniteAmmo,                                           // ranged combat (SP-2)
     HideHud, HideCompass, HideStats, HideCursorDot, AlwaysClean, Fov,  // visuals (SP-3)
+    NoBleeding, HealthRegen, MoveSpeed, Noclip, StealthInvisible, StealthBoost,  // player & stealth (SP-4)
     Count
 };
 constexpr int kPlayerToggles = static_cast<int>(PlayerToggle::Count);
@@ -55,6 +56,8 @@ enum class ActionKind {
     MaxWeaponSkills,    // every melee-weapon skill raised to the game's skill cap (SP-1)
     MaxMarksmanship,    // marksmanship raised to the game's skill cap (SP-2)
     KillTarget, HealTarget,  // the actor in the crosshair is killed / fully healed (SP-2)
+    ClearWanted,             // the player's wanted level is set to zero (SP-4)
+    SuperJump,               // a = force (0 = the default): an upward physics impulse (SP-4)
     Count
 };
 constexpr int kActionKinds = static_cast<int>(ActionKind::Count);

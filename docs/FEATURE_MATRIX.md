@@ -77,21 +77,21 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `player.no_hunger` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.no_exhaustion` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.no_alcoholism` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
-| `player.no_bleeding` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.no_bleeding` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`soul:HealBleeding(1, part)` dla 6 części, port z V1 10_player.lua) | wymaga testu w grze |
 | `player.no_fall_damage` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
-| `player.regen` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `player.speed` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `player.noclip` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `player.super_jump` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `stealth.invisible` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `stealth.boost` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.regen` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`soul:SetState('health', ...)` % maks. zdrowia na sekundę, port z V1) | wymaga testu w grze |
+| `player.speed` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`actor:SetSpeedMultiplier`, 1 przy wyłączeniu, port z V1) | wymaga testu w grze |
+| `player.noclip` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`SetColliderMode(1)` + `SetFlyMode(2)`, przywracane przy wyłączeniu, port z V1) | wymaga testu w grze |
+| `player.super_jump` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (akcja z wartością siły: `AwakePhysics` + `AddImpulse` w górę, port z V1 player.impulse; auto-skok z klawisza skoku niezrealizowany, KNOWN_ISSUES.md SP-4) | wymaga testu w grze |
+| `stealth.invisible` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (buff `test_invisible` przez `soul:AddBuff`, port z V1 14_combat.lua) | wymaga testu w grze |
+| `stealth.boost` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (buffy `boost_stealth` + `stealth_lowerVisibilityArea`, port z V1) | wymaga testu w grze |
 | `player.heal` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.restore_needs` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.cure` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `player.wash` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
-| `player.clear_wanted` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.clear_wanted` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (`Game.SetWantedLevel(0)`, port z V1 10_player.lua) | wymaga testu w grze |
 | `player.max_all` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
-| `player.unlock_all_perks` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `player.unlock_all_perks` | Player | Gra | NotImplemented | brak implementacji | brak implementacji | V1 iteruje własny katalog perków (`soul:AddPerk` per guid); V2 nie ma źródła GUID-ów perków (czyta tylko item*.xml), brak udokumentowanej enumeracji perków w Lua gry — potrzebny katalog perków (KNOWN_ISSUES.md SP-4) | nie realizowana (brak katalogu perków w V2, KNOWN_ISSUES.md SP-4) |
 | `items.money_floor` | Items | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `items.repair_all` | Items | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `items.own_stolen` | Items | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -168,9 +168,9 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 
 ## Zliczenie
 
-- do zbadania: 49
-- wymaga testu w grze: 60
+- do zbadania: 40
+- wymaga testu w grze: 68
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
-- nie realizowana: 5
+- nie realizowana: 6
 - razem: 117

@@ -351,6 +351,21 @@ std::string body(const GameAction& a) {
                    "local now = tonumber(best.soul:GetState('health'))\n"
                    "if now and now > before then done('wyleczono cel: ' .. name .. ' (zdrowie ' .. num(now) .. ')')\n"
                    "else sent('wysłano leczenie do celu: ' .. name .. (now and ' – zdrowie bez zmiany (' .. num(now) .. ')' or '')) end\n";
+        // SP-4 (ported from KCD2Trainer-SP lua/runtime/10_player.lua). Clear the wanted level: the game's own
+        // Game.SetWantedLevel. The game offers nothing to read back, so the result is "sent", never "done".
+        case ActionKind::ClearWanted:
+            return "assert(Game and Game.SetWantedLevel, 'gra nie udostępnia Game.SetWantedLevel')\n"
+                   "Game.SetWantedLevel(0)\n"
+                   "sent('wyczyszczono list gończy (poziom poszukiwania 0)')\n";
+        // Super jump: an upward physics impulse scaled by the player's mass and the force (V1's player.impulse,
+        // dir {0,0,1}). force 0 (a key bind with no value) uses the default 8. No read-back, so "sent".
+        case ActionKind::SuperJump:
+            return "local force = " + num(a.a) + "\nif force < 1 then force = 8 end\n"
+                   "local mass = 80\n"
+                   "pcall(function() local st = p:GetPhysicalStats() if type(st) == 'table' and tonumber(st.mass) then mass = tonumber(st.mass) end end)\n"
+                   "p:AwakePhysics(1)\n"
+                   "p:AddImpulse(-1, p:GetWorldPos(), { x = 0, y = 0, z = 1 }, mass * force)\n"
+                   "sent('podrzucono postać w górę (siła ' .. num(force) .. ')')\n";
         case ActionKind::Fly:
         case ActionKind::Count: break;
     }

@@ -201,6 +201,24 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   604 testy (597 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`,
   **DLL SMOKE PASSED**, czysty build Release `build-054`. Codex niedostępny (limit do 2027-01-14). **W grze z klientem 0.54.0:
   nie sprawdzone — ESP przez 10 min i po wczytaniu zapisu (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`, sekcja ESP-1).**
+  **Zadanie 94 kolejki (2026-12-28, SP-4: Player i skradanie): natywna implementacja ośmiu funkcji + poprawki audytu UI-2.**
+  Port z V1 `10_player.lua`/`14_combat.lua` przez kanał skryptowy gry (status `Tested`, „wymaga testu w grze"):
+  `player.no_bleeding` (`soul:HealBleeding` 6 części), `player.regen` (% maks. zdrowia/s, pierwszy pas = zegar),
+  `player.speed` (`actor:SetSpeedMultiplier`, 1 przy wyłączeniu), `player.noclip` (`SetColliderMode(1)`+`SetFlyMode(2)`,
+  przywracane), `stealth.invisible`/`stealth.boost` (buffy `test_invisible`/`boost_stealth`+`stealth_lowerVisibilityArea`,
+  re-add co 3 s), akcje `player.super_jump` (akcja z wartością siły: `AwakePhysics`+`AddImpulse` w górę; nowy wiersz UI
+  `value_action_row` z suwakiem siły) i `player.clear_wanted` (`Game.SetWantedLevel(0)`). Nowe strony menu GRACZ „Ruch" i
+  „Skradanie". `player.unlock_all_perks` zostaje **NotImplemented z konkretnym powodem** (V2 nie parsuje tabeli perków,
+  brak udokumentowanej enumeracji perków — `KNOWN_ISSUES.md` SP-4). Poprawki audytu UI-2 w `player_features god_mode`/
+  `inf_stamina`: „działa w tym limicie" tylko gdy zapis podniósł wartość; inaczej neutralne „gra nie podniosła wartości
+  powyżej N – efekt niepotwierdzony"; błąd przy spadku mimo zapisu jest **lepki** (`F.god_broken`/`F.stam_broken`) —
+  trzymany każdy pas (także bez spadku) aż zapis znów podniesie wartość lub odczyt wróci do maksimum, więc stan nie miga
+  Error/Sent, a licznik błędów C++ kumuluje się do auto-off. Rejestr: Tested 63→71. Nowe testy: `test_sp_features.lua`
+  +9 bloków SP-4 + blok UI-2 (atrapa ignorująca zapis, spadek co piąty pas), `test_feature_registry` licznik 71,
+  `test_player_features` (klasyfikacja probe: SP-4 bez probe). 604 testy (597 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów,
+  SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`. Smoke DLL pominięty (`--no-smoke`: działały
+  `KingdomCome.exe` i `KcdMp_launcher.exe`; nic nie wstrzyknięto, nic nie zamknięto). Codex niedostępny (limit do
+  2027-01-14) — przegląd tylko własny. **W grze z klientem 0.54.0: nie sprawdzone (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`).**
 - Specyfikacja pętli: `ralph-kcd2trainer.md`; funkcje: `FEATURE_MATRIX.md`.
 - **KCD:MP w prawdziwej grze:** potwierdzone ładowanie DLL, renderer `Active` i status serwera (`mp: session ok`).
   Companion, dane postaci i dodawanie przedmiotów — niepotwierdzone (serwer bez `kt_vitals`).

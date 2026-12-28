@@ -27,7 +27,10 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     //   damage.kill_target, damage.heal_target (actions)
     // + SP-3: visuals.fov, visuals.hide_hud, visuals.hide_compass, visuals.hide_stats,
     //   visuals.hide_cursor_dot, visuals.always_clean (toggles)
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(63));
+    // + SP-4: player.no_bleeding, player.regen, player.speed, player.noclip, stealth.invisible,
+    //   stealth.boost (toggles) + player.clear_wanted, player.super_jump (actions); +8 over SP-3.
+    //   player.unlock_all_perks stays NotImplemented (no perk-GUID source in V2, KNOWN_ISSUES.md SP-4).
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(71));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
