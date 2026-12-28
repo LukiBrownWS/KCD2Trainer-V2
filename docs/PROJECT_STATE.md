@@ -248,6 +248,20 @@ Aktualizuj to przy każdym zakończonym zadaniu. To ma być prawdziwy, aktualny 
   live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets`/`check_distribution: OK`, czysty build `build-054`. Smoke DLL
   pominięty (`--no-smoke`: działał `KcdMp_launcher.exe`). Codex niedostępny (limit do 2027-01-14). **Wygląd w grze 0.54.0: nie
   sprawdzony (NEEDS HUMAN TEST, `MP_REAL_TEST_REPORT.md`).**
+  **Zadanie 103 kolejki (2026-12-28, OVERLAY-1): celownik dopełniony — regulowana pozycja i grubość.** Audyt
+  potwierdził, że diagnostyczny overlay już istnieje jako jeden system (`contracts/esp.hpp` + `engine/esp_scan` +
+  `render/esp_view` + `render/overlay.cpp` + jedyny renderer `dx12_renderer`), więc — zgodnie z zakazem duplikacji w
+  specyfikacji — **nie** tworzono `telemetry_consumer.*` ani `overlay_renderer.*` (D28). Zrealizowano konkretną,
+  brakującą względem specyfikacji zdolność: karta „Celownik” miała widoczność/kolor/rozmiar/styl, ale pozycja była
+  na sztywno w środku ekranu, a grubość zakodowana na 2. Dodano opcje `cross.thickness` (1–8 px), `cross.offset_x` i
+  `cross.offset_y` (±400 px) do `LiveOptions`/`options.cpp` (klampowanie, serializacja, profile bez zmiany domyślnych).
+  Nowa czysta funkcja `render::crosshair_geometry` rozdziela logikę od rysowania; `draw_crosshair` rysuje krzyż/okrąg z
+  zadaną grubością i offsetem (styl „Kropka” bez zmian). Celownik pozostaje `ClientLocal` — ImGui, bez pamięci gry,
+  kamery, sieci i companiona. Nowy `tests/native/test_overlay.cpp` (3 testy: wyśrodkowanie, offset + klamp, grubość +
+  klamp). 606 testów (599 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27, `check_layers`/`check_targets build-054`/
+  `check_distribution: OK`, czysty build `build-054`. Smoke pominięty (`--no-smoke`: działał `KcdMp_launcher.exe`).
+  Codex niedostępny (limit). **Wygląd celownika w grze 0.54.0: nie sprawdzony (NEEDS HUMAN TEST — `MP_REAL_TEST_REPORT.md`
+  sekcja 10).**
   **Zadanie 102 kolejki (2026-12-28, SP-4b): `player.unlock_all_perks` zaimplementowane natywnie.** Jedyna
   nierozwiązana funkcja gracza (dotąd NotImplemented) sportowana wiernie z V1. Audyt V1 pokazał, że notatka SP-4
   („V2 musi sam sparsować perk.xml → KT2PERKS”) była błędna: V1 nie parsuje `perk.xml` w trenerze — `KT.db_rows('perk')`

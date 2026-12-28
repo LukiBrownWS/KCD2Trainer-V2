@@ -46,20 +46,35 @@ std::size_t draw_esp(const EspFrame& frame, const LiveOptions& o,
     return marks.size();
 }
 
+CrosshairGeometry crosshair_geometry(const LiveOptions& o, double width, double height) {
+    CrosshairGeometry g;
+    g.visible = o.on("cross.enabled");
+    g.cx = width / 2 + o.get("cross.offset_x");
+    g.cy = height / 2 + o.get("cross.offset_y");
+    g.size = o.get("cross.size");
+    g.thickness = o.get("cross.thickness");
+    g.style = static_cast<int>(o.get("cross.style"));
+    g.colour = static_cast<std::uint32_t>(o.get("cross.colour"));
+    return g;
+}
+
 void draw_crosshair(const LiveOptions& o) {
-    if (!o.on("cross.enabled")) return;
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
-    const ImVec2 c(screen.x / 2, screen.y / 2);
-    const float r = static_cast<float>(o.get("cross.size"));
-    const ImU32 colour = rgb(static_cast<std::uint32_t>(o.get("cross.colour")));
+    const CrosshairGeometry g = crosshair_geometry(o, screen.x, screen.y);
+    if (!g.visible) return;
+    const auto f = [](double v) { return static_cast<float>(v); };
+    const ImVec2 c(f(g.cx), f(g.cy));
+    const float r = f(g.size);
+    const float t = f(g.thickness);
+    const ImU32 colour = rgb(g.colour);
     ImDrawList* d = ImGui::GetBackgroundDrawList();
-    switch (static_cast<int>(o.get("cross.style"))) {
+    switch (g.style) {
         case 0:
-            d->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r + 1, c.y), colour, 2);
-            d->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r + 1), colour, 2);
+            d->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r + 1, c.y), colour, t);
+            d->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r + 1), colour, t);
             break;
         case 1: d->AddCircleFilled(c, std::max(1.0f, r / 3), colour); break;
-        default: d->AddCircle(c, r, colour, 0, 2); break;
+        default: d->AddCircle(c, r, colour, 0, t); break;
     }
 }
 

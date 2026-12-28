@@ -694,3 +694,34 @@ Strona Status nie jest już miejscem, w którym cokolwiek się „tłumaczy”.
 kontrakt SDK 27), `check_layers`/`check_targets`/`check_distribution: OK`. Smoke DLL pominięty (`--no-smoke`: działał
 `KcdMp_launcher.exe`, PID 30816 — nie wstrzyknięto, nie zamknięto). Przegląd Codex niedostępny (limit do 2027-01-14) — tylko
 własny przegląd diffu. **Wygląd w grze z klientem 0.54.0: nie sprawdzony (NEEDS HUMAN TEST — `MP_REAL_TEST_REPORT.md`).**
+
+## D28 — Diagnostyczny overlay to istniejący system ESP; bez `telemetry_consumer`/`overlay_renderer` (2026-12-28, OVERLAY-1, zadanie 103)
+
+Specyfikacja OVERLAY-1 opisuje „Diagnostic Overlay” z nowymi plikami `telemetry_consumer.{h,cpp}` i
+`overlay_renderer.{h,cpp}`, ale sama nakazuje najpierw zaudytować repo i **nie duplikować** istniejących systemów ani nie
+tworzyć drugiego renderera/injectora/overlay. Audyt (PHASE 1) wykazał, że overlay diagnostyczny **już istnieje jako jeden
+spójny system** i pełni opisaną rolę:
+
+- **Źródło danych / „telemetry consumer”:** kontrakt `contracts/esp.hpp` (`IEspSource`/`EspFrame`/`EspRequest`) + jego
+  prowider `engine/esp_scan` (kanał skryptowy gry, Single Player). Dane przekazywane do wątku rysującego jako niezmienny
+  snapshot (`EspFrame` ze `shared_ptr<const vector<EspEntity>>`).
+- **„overlay renderer”:** `render/esp_view` (czysta logika: lista → znaczniki) + `render/overlay.cpp` (rysowanie
+  prymitywami ImGui przez `GetBackgroundDrawList`), spięte z jedyną pętlą D3D12 w `render/dx12_renderer`.
+
+**Decyzja:** nie tworzono `telemetry_consumer.*` ani `overlay_renderer.*` (byłby to zakazany, duplikujący drugi system).
+Zamiast tego zrealizowano konkretną, brakującą względem specyfikacji zdolność istniejącego overlay: **regulowaną pozycję
+i grubość celownika**. Celownik jest `ClientLocal` — rysowany wyłącznie prymitywami ImGui, bez odczytu pamięci gry,
+kamery, sieci i companiona (audyt bezpieczeństwa PHASE: klasyfikacja A — lokalna diagnostyka; brak `ReadProcessMemory`/
+offsetów w ścieżce celownika). Trzy nowe opcje (`cross.thickness`, `cross.offset_x`, `cross.offset_y`) rozszerzają istniejący
+`SettingsStore`/`LiveOptions` (klampowanie, serializacja, profile jak reszta), bez zmiany domyślnych wartości dotychczasowych
+pól. Nowa czysta funkcja `render::crosshair_geometry` (warstwa rysowania, bez ImGui) rozdziela logikę od rysowania, tak jak
+`esp_view` oddziela ją dla ESP — testowalne bez backendu GPU (`tests/native/test_overlay.cpp`).
+
+Pozostałe elementy wizualizacji ze specyfikacji (pudła graczy/zwierząt, paski zdrowia, nazwy, kolory drużyn, łupy) już
+istnieją w `esp_view`/`overlay.cpp` i czerpią z autoryzowanego prowidera `IEspSource`; żaden nie został zduplikowany ani
+zdegradowany (dyrektywa ESP w `CLAUDE.md`).
+
+**Dowód:** build Release `build-054`; 606 testów (599 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, kontrakt SDK 27,
+`check_layers`/`check_targets build-054`/`check_distribution: OK`. Smoke DLL pominięty (`--no-smoke`: działał
+`KcdMp_launcher.exe` — nie wstrzyknięto, nie zamknięto). Przegląd Codex niedostępny (limit) — tylko własny przegląd diffu.
+**Wygląd celownika (pozycja/grubość) w grze 0.54.0: nie sprawdzony (NEEDS HUMAN TEST — `MP_REAL_TEST_REPORT.md`, sekcja 10).**

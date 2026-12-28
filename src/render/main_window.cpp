@@ -468,7 +468,9 @@ void MainWindow::draw_esp_page(const UiServices& s, RowContext& c) {
     page_card(c, "esp", "Styl");
     page_card(c, "esp", "Cele");
     if (begin_card("Celownik")) {
-        for (const char* id : {"cross.enabled", "cross.style", "cross.size", "cross.colour"}) option_row(c, id);
+        for (const char* id : {"cross.enabled", "cross.style", "cross.size", "cross.thickness", "cross.offset_x",
+                                "cross.offset_y", "cross.colour"})
+            option_row(c, id);
         bind_row(c, "cross.enabled", "Klawisz");
     }
     end_card();

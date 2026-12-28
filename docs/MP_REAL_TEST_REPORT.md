@@ -198,3 +198,22 @@ trybu/utraty urządzenia), więc Alt+Tab tam zachowa się jak dotąd (log: `skip
      „re-asserting the steal”, brak zalewu logu, menu dalej sterowalne, zamknięcie INSERT/ESC działa normalnie.
 
 Żaden z tych wyników nie był jeszcze potwierdzony w grze 0.54.0 (NEEDS HUMAN TEST).
+
+## 10. OVERLAY-1 — regulacja celownika: pozycja i grubość (build-054)
+
+Dotyczy zadania 103. Celownik jest `ClientLocal` — rysowany lokalnie przez overlay trenera (ImGui, bez serwera,
+companiona ani pamięci gry), więc test działa tak samo w Single Player i w sesji KCD:MP 0.54.0. Uruchom grę/launcher
+(`KcdMp_launcher.exe`), wstrzyknij trenera (`build-054/KCD2Trainer-V2.exe`). Dowód: wygląd na ekranie; opcje znajdują
+się na stronie **ESP → karta „Celownik”** (menu INSERT).
+
+1. **Włączenie i domyślne położenie.** Włącz „Celownik”. Krzyżyk pojawia się dokładnie na środku ekranu, grubość linii
+   jak dawniej (2 px). Zmiana „Styl” (Krzyżyk/Kropka/Okrąg), „Rozmiar” i „Kolor” działa jak wcześniej (regresja).
+2. **Grubość (`cross.thickness`).** Zwiększ „Grubość” do 8 — linie krzyża / obrys okręgu wyraźnie grubsze; zmniejsz do 1
+   — cienkie. Styl „Kropka” ignoruje grubość (to wypełnione koło), co jest zamierzone.
+3. **Pozycja (`cross.offset_x` / `cross.offset_y`).** Ustaw „Przesunięcie w poziomie” i „…w pionie” na wartości dodatnie
+   i ujemne — celownik przesuwa się względem środka ekranu o zadaną liczbę pikseli (w prawo/w lewo, w dół/w górę). Zakres
+   ±400 px; wartości spoza zakresu są przycinane.
+4. **Trwałość.** Ustaw niestandardowe wartości, zamknij i otwórz menu ponownie (lub zrestartuj grę) — wartości się
+   zachowują (profil w `%LOCALAPPDATA%\KCD2Trainer-V2`).
+
+Wygląd w grze 0.54.0 nie był jeszcze potwierdzony (NEEDS HUMAN TEST).

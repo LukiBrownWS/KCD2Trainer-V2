@@ -1,4 +1,37 @@
 
+## 2026-12-28 — OVERLAY-1: celownik dopełniony wg specyfikacji — pozycja i grubość (gałąź `ralph/kcd2trainer-v2-054`, zadanie 103)
+
+Implementacja + testy (nie analiza). HEAD przed: `852b820`. Budowa i pełna regresja do `build-054/`;
+`KcdMp_launcher.exe` działał, więc smoke DLL pominięty (`--no-smoke`), nic nie wstrzyknięto ani nie zamknięto.
+
+- **Audyt (PHASE 1):** diagnostyczny overlay już istnieje i jest jednym systemem — `contracts/esp.hpp`
+  (kontrakt `IEspSource`/`EspFrame`), `engine/esp_scan` (prowider Lua, SP), `render/esp_view` (czysta logika),
+  `render/overlay.cpp` (rysowanie ImGui przez `GetBackgroundDrawList`), `render/dx12_renderer` (jedna pętla D3D12).
+  Zgodnie z regułami zadania („nie duplikuj, rozszerzaj istniejące; bez drugiego renderera/injectora/overlay”)
+  **nie tworzono** `telemetry_consumer.*` ani `overlay_renderer.*` — ich funkcję pełni istniejący `IEspSource`
+  + `esp_view` + `overlay.cpp`. Grep bezpieczeństwa (PHASE/SEC): overlay celownika nie czyta pamięci gry, nie ma
+  `ReadProcessMemory`/offsetów — rysuje wyłącznie prymitywami ImGui (klasyfikacja A: lokalna diagnostyka).
+- **Luka vs. specyfikacja:** karta „Celownik” miała widoczność (`cross.enabled`), kolor (`cross.colour`), rozmiar
+  (`cross.size`) i styl, ale **nie** regulowaną pozycję ani grubość — specyfikacja OVERLAY-1 wymaga obu. Grubość była
+  zakodowana na `2`, pozycja na sztywno w środku ekranu.
+- **Zmiana (rozszerzenie istniejącego overlay, bez duplikacji):**
+  - `config/options.cpp`: trzy nowe opcje `cross.thickness` (Number 2, 1–8 px), `cross.offset_x`/`cross.offset_y`
+    (Number 0, −400..400 px). Klampowanie przez `LiveOptions::set`, serializacja i profile działają tak jak dla
+    reszty opcji (bez zmiany domyślnych wartości istniejących pól).
+  - `render/overlay.{hpp,cpp}`: nowa **czysta** funkcja `crosshair_geometry(const LiveOptions&, w, h)` →
+    `CrosshairGeometry` (widoczność, środek = środek ekranu + offset, rozmiar, grubość, styl, kolor). `draw_crosshair`
+    liczy geometrię tą funkcją i rysuje: linie krzyża / okrąg z grubością `cross.thickness`, kropka bez zmian.
+  - `render/main_window.cpp`: karta „Celownik” wylicza nowe wiersze (`cross.thickness`, `cross.offset_x`,
+    `cross.offset_y`); menu „WIZUALNE” zbiera opcje po prefiksie `cross.`, więc pojawiają się automatycznie.
+- **Testy:** nowy `tests/native/test_overlay.cpp` (3 testy czystej geometrii: widoczność + wyśrodkowanie bez offsetu;
+  offset zastosowany i sklampowany do ±400; grubość/rozmiar/styl przeniesione, grubość sklampowana do 1–8). Reszta
+  regresji bez zmian (`test_main_window_esp` dalej potwierdza, że wyjątek ESP nie gasi celownika). 606 testów
+  (599 PASS, 0 FAIL, 7 SKIP live), Lua 0 błędów, SDK 27 sygnatur, `check_layers`/`check_targets build-054`/
+  `check_distribution: OK`.
+- **Niepotwierdzone:** wizualny wygląd celownika (pozycja/grubość) w grze 0.54.0 — NEEDS HUMAN TEST przez
+  `KcdMp_launcher.exe` (procedura w `MP_REAL_TEST_REPORT.md`, sekcja 7). Celownik jest `ClientLocal` (rysowany lokalnie),
+  więc nie wymaga serwera ani companiona. Codex niedostępny (limit) — przegląd tylko własny.
+
 ## 2026-12-28 — SP-4b: `player.unlock_all_perks` zaimplementowane natywnie (gałąź `ralph/kcd2trainer-v2-054`, zadanie 102)
 
 Implementacja + testy (nie analiza). HEAD przed: `708b0c5`. Budowa i pełna regresja do `build-054/`;
