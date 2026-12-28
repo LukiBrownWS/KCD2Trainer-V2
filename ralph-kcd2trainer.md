@@ -4,6 +4,8 @@ status: active
 
 # KCD2Trainer-V2 — migracja do KCD:MP 0.54.0 (protocol 138)
 
+> **Pierwszeństwo:** „PERMANENTNA DYREKTYWA WŁAŚCICIELA” w `CLAUDE.md` (2026-12-28). Gdy ta specyfikacja mówi co innego, np. o Companionie albo własnym serwerze jako celu, obowiązuje dyrektywa i treść zadania. Granica zakresu (ochrona klienta i autoryzacja serwerów) pozostaje bez zmian.
+
 Zmiana kierunku zatwierdzona przez użytkownika 2026-12-24, zastępuje poprzednią rundę (status `blocked` w
 historii Git, commit `dd1fb00`). Nie kontynuuj prac ukierunkowanych na 0.52.0/128. Dokumenty i UI po polsku, kod
 i komentarze po angielsku.
