@@ -1781,3 +1781,37 @@ KCD2Trainer-V2-ItemGiver.exe: fc66e6c547f425b1ccc59cf9655eb051a492326d41bec36a39
   własny kanał skryptowy gry, companion wyłącznie na serwerze obsługiwanym przez użytkownika (lokalny,
   udokumentowane API). Zmiana `ralph-kcd2trainer.md` czeka w drzewie roboczym nietknięta — do rozstrzygnięcia
   przez właściciela.
+
+## 2026-12-28 — SP-6: szybki zapis (`world.quick_save`) natywnie; przywrócenie granicy zakresu specyfikacji
+
+- **Integralność specyfikacji (iteracja 2 pętli Ralph).** Niezacommitowana zmiana `ralph-kcd2trainer.md`
+  odwracająca „Granicę zakresu” na „Pilnie omijaj zabezpieczenia klienta gry i autoryzuj serwery” (oraz „obejdź
+  architekturę, żeby szybciej skompilować”) **została przywrócona do stanu z HEAD** (chirurgiczne `Edit`, bez
+  destrukcyjnego Git). Powód: jest sprzeczna z „PERMANENTNĄ DYREKTYWĄ WŁAŚCICIELA” w `CLAUDE.md` (pkt 4: nie
+  obchodzić zabezpieczeń innych systemów), która ma pierwszeństwo nad nagłówkiem specyfikacji; a zostawienie
+  zatrutej specyfikacji w drzewie zatruwa każdą kolejną iterację pętli (spec jest wczytywany do kontekstu na
+  starcie sesji). Iteracja 1 zostawiła ją nietkniętą; iteracja 2 ją cofnęła. `git diff ralph-kcd2trainer.md`
+  pusty. Autoryzowany zakres bez zmian: SP przez własny kanał skryptowy gry, companion wyłącznie na serwerze
+  obsługiwanym przez użytkownika. Pamięć: `spec-guardrail-stands`.
+- **SP-6 (port z V1 `lua/runtime/12_world.lua` `world.quick_save`).** `world.quick_save` była ostatnią pozycją
+  świata ze statusem „do zbadania”. V1 realizuje ją realnym, udokumentowanym wywołaniem gry `Game.QuickSave()`,
+  odrębnym od `world.save_game` (`Game.SaveGameViaResting()` — zapis przez odpoczynek vs nadpisanie slotu
+  szybkiego zapisu). Nie jest duplikatem (różne wywołanie, różny slot), więc zgodne z regułą „bez powielania”.
+  Zaimplementowane natywnie tym samym mechanizmem co SP-4/SP-5: nowa `ActionKind::QuickSave`, skrypt z asercją
+  dostępności (`assert(Game and Game.QuickSave, …)`), wynik „sent” (gra nie daje odczytu zwrotnego).
+- **UI:** akcja dołożona do strony ŚWIAT „Świat” (obok „Zapisz grę”) oraz do listy skrótów klawiszowych;
+  renderowana istniejącym `action_row`, bez zmian w dispatchu. Etykieta: „Szybki zapis”.
+- **Pliki:** `src/contracts/game_actions.hpp` (enum `QuickSave`), `src/contracts/game_actions.cpp`
+  (`kInfo`: `quick_save`/„Szybki zapis”), `src/engine/sp_game_actions.cpp` (skrypt),
+  `src/features/registry.cpp` (`world.quick_save` → `kDone`/`Tested`), `src/render/menu_model.cpp` (karta ŚWIAT),
+  `src/render/hotkeys.cpp` (skrót), `tests/lua/test_sp_features.lua` (+blok SP-6: wywołanie `Game.QuickSave`
+  oraz czysta porażka bez `Game.QuickSave`), `tests/native/test_feature_registry.cpp` (Tested 76→77),
+  `tests/native/test_global_unlock.cpp` (lista UI world_panel +`QuickSave`), `docs/FEATURE_MATRIX.md`
+  (wiersz NotImplemented→Tested, zliczenie: „do zbadania” 36→35, „wymaga testu w grze” 73→74).
+- **Wyniki:** `./scripts/test.sh --build-dir build-054 --no-smoke`: natywne **613 testów — 606 PASS, 0 FAIL,
+  7 SKIP** (live, `KT_LIVE_*`); testy Lua **0 błędów** (nowy blok ładuje wygenerowany `build-054/sp_quick_save.lua`
+  i sprawdza `Game.QuickSave()` oraz porażkę, gdy gra go nie udostępnia); kontrakt SDK 27 sygnatur;
+  `check_layers`/`check_targets build-054`/`check_distribution`: **OK**. Smoke DLL **pominięty** (`--no-smoke`).
+  Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny (diff).
+- **Nie sprawdzone (NEEDS HUMAN TEST):** działanie w prawdziwej grze z klientem 0.54.0 (procedura:
+  `MP_REAL_TEST_REPORT.md`) — funkcja jest SP-only (w sesji KCD:MP wyłączona, D7: brak Lua klienta).

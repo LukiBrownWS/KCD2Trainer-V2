@@ -355,6 +355,13 @@ std::string body(const GameAction& a) {
                    "if known == 0 then fail('gra nie zna umiejętności zajęć')\n"
                    "elseif short > 0 then sent('umiejętności zajęć: podniesiono ' .. raised .. ', bez potwierdzenia ' .. short .. ' – poziom efektywny bywa obniżony stanem postaci')\n"
                    "else done('umiejętności zajęć na ' .. cap .. ' (podniesiono ' .. raised .. ')') end\n";
+        // SP-6 (ported from KCD2Trainer-SP lua/runtime/12_world.lua world.quick_save). The game's own
+        // Game.QuickSave(), distinct from SaveGame's Game.SaveGameViaResting(): it overwrites the quicksave
+        // slot instead of creating a rest save. The game offers nothing to read back, so the result is "sent".
+        case ActionKind::QuickSave:
+            return "assert(Game and Game.QuickSave, 'gra nie udostępnia Game.QuickSave')\n"
+                   "Game.QuickSave()\n"
+                   "sent('zlecono szybki zapis – sprawdź listę zapisów')\n";
         // The actor in the crosshair is dealt lethal damage; +1 over its current health so armour does not
         // leave it standing at 1.
         case ActionKind::KillTarget:

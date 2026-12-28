@@ -79,7 +79,7 @@ bool find_action(const std::string& id, ActionKind& out) {
                                ActionKind::RemoveOvereating, ActionKind::CurePlague, ActionKind::CureAll, ActionKind::MaxWeaponSkills,
                                ActionKind::MaxMarksmanship, ActionKind::KillTarget, ActionKind::HealTarget,
                                ActionKind::ClearWanted, ActionKind::SuperJump, ActionKind::UnlockAllPerks,
-                               ActionKind::MaxActivitySkills})
+                               ActionKind::MaxActivitySkills, ActionKind::QuickSave})
         if (id == action_id(k)) return out = k, true;
     return false;
 }

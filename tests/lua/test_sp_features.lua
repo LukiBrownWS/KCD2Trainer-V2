@@ -209,6 +209,15 @@ check(run("max_activity_skills"):sub(1, 5) == "done;", "activity skills: " .. cv
 check(xp.thievery[1] == 30 and xp.alchemy[1] == 30 and xp.craftsmanship[1] == 30 and xp.survival[1] == 30, "raised to cap")
 xp = {} check(run("max_activity_skills"):sub(1, 5) == "fail;", "no activity skills known is a failure: " .. cv.kt_out)
 
+world() -- SP-6: quick save calls the game's own Game.QuickSave and reports sent (no read-back)
+local qs = 0
+Game = { QuickSave = function() qs = qs + 1 end }
+check(run("quick_save"):sub(1, 5) == "sent;", "quick save sent: " .. cv.kt_out)
+check(qs == 1, "Game.QuickSave called once: " .. tostring(qs))
+Game = {} -- the game without QuickSave: a clean failure, not a crash
+check(run("quick_save"):sub(1, 5) == "fail;", "quick save without Game.QuickSave fails cleanly: " .. cv.kt_out)
+Game = nil
+
 world() -- SP-2 damage: the actor in the crosshair is killed, an off-axis actor and the player are spared
 System.GetViewCameraPos = function() return { x = 0, y = 0, z = 1.6 } end
 System.GetViewCameraDir = function() return { x = 1, y = 0, z = 0 } end

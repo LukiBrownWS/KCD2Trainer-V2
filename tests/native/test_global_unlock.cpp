@@ -191,7 +191,7 @@ TEST(the_ui_surfaces_exactly_the_supported_actions) {
         mark(k);
     // render/world_panel.cpp (Teleportacja / Czas / Pogoda / Mapa i zapis)
     for (A k : {A::TeleportTo, A::TeleportForward, A::TeleportMarker, A::SetHour, A::SkipHours, A::SetTimeRatio, A::SetWeather,
-                A::SetRain, A::RevealMap, A::SaveGame})
+                A::SetRain, A::RevealMap, A::SaveGame, A::QuickSave})
         mark(k);
     // render/player_features_panel + menu_model survival/sword/ranged/damage/stealth/ruch/progress pages
     for (A k : {A::Heal, A::RestoreNeeds, A::Wash, A::RepairAll, A::StopBleeding, A::HealInjuries, A::CurePoison, A::SoberUp,

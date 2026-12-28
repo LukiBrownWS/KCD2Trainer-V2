@@ -60,6 +60,7 @@ enum class ActionKind {
     SuperJump,               // a = force (0 = the default): an upward physics impulse (SP-4)
     UnlockAllPerks,          // every perk in the game's own perk table is added to the player (SP-4)
     MaxActivitySkills,       // thievery, alchemy, craftsmanship and survival raised to the game's skill cap (SP-5)
+    QuickSave,               // the game's own Game.QuickSave(), distinct from SaveGame's save-via-resting (SP-6)
     Count
 };
 constexpr int kActionKinds = static_cast<int>(ActionKind::Count);

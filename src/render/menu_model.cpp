@@ -54,7 +54,7 @@ const std::vector<Page>& pages() {
             {"items", "GRACZ", "Przedmioty", "Katalog przedmiotów i dodawanie do ekwipunku", {}, false},
             {"crafting", "ŚWIAT", "Rzemiosło", "Kowalstwo i ostrzenie", toggles({T::EasySmithing, T::SafeSharpening, T::SharpeningSpeed}), true},
             {"world", "ŚWIAT", "Świat", "Teleportacja, czas, pogoda i mapa",
-             with(toggles({T::FastTravel}), {A::TeleportMarker, A::RevealMap, A::SaveGame}), false},
+             with(toggles({T::FastTravel}), {A::TeleportMarker, A::RevealMap, A::SaveGame, A::QuickSave}), false},
             {"settings", "SYSTEM", "Ustawienia", "Klawisze, wygląd i profil", options({"ui."}), true},
             {"status", "SYSTEM", "Status", "Stan trainera", {}, false},
         };

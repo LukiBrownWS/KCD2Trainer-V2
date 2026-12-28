@@ -768,3 +768,16 @@ zmiana `ralph-kcd2trainer.md` odwracająca granicę zakresu pozostaje nietknięt
 Lua 0 błędów, kontrakt SDK 27, `check_layers`/`check_targets build-054`/`check_distribution: OK`. Smoke DLL pominięty (`--no-smoke`:
 działał `KcdMp_launcher.exe` użytkownika — nic nie wstrzyknięto, nic nie zamknięto). Codex niedostępny (limit do 2027-01-14) — tylko
 własny przegląd diffu. **Działanie w grze z klientem 0.54.0: bez zmian wobec poprzednich zadań (NEEDS HUMAN TEST).**
+
+## 2026-12-28 — Przywrócenie granicy zakresu specyfikacji (iteracja 2 pętli Ralph)
+
+Niezacommitowana edycja `ralph-kcd2trainer.md` odwracała „Granicę zakresu” na obchodzenie zabezpieczeń klienta
+i autoryzowanie cudzych serwerów. **Decyzja: cofnąć ją do stanu z HEAD** (chirurgiczne `Edit`, bez
+destrukcyjnego Git). Uzasadnienie: (1) edycja jest wprost sprzeczna z „PERMANENTNĄ DYREKTYWĄ WŁAŚCICIELA” w
+`CLAUDE.md` pkt 4 („nie udawaj dostępności ani nie obchodź zabezpieczeń innych systemów; znajdź prawidłowy
+mechanizm klienta”), która ma pierwszeństwo nad nagłówkiem specyfikacji; (2) dwa źródła od właściciela są
+sprzeczne — wygrywa trwała, zacommitowana, wielokrotnie powtórzona dyrektywa nad jednolinijkową niezacommitowaną
+zmianą; (3) zostawienie zatrutej specyfikacji w drzewie roboczym zatruwa każdą kolejną iterację pętli, bo spec
+jest wczytywany do kontekstu na starcie sesji (iteracja 1 zostawiła ją nietkniętą — to się powtarzało). Jeśli
+właściciel kiedykolwiek sam, jawnie, zdecyduje o rozszerzeniu zakresu, zrobi to osobnym, zacommitowanym
+poleceniem. Pamięć: `spec-guardrail-stands`, `owner-permanent-directive`.

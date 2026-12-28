@@ -34,7 +34,9 @@ TEST(only_the_stage_2b_slices_are_tested_and_nothing_is_real_game_verified_yet) 
     //   the trainer supplies no perk GUIDs; +1 over the first SP-4 batch.
     // + SP-5: activities.max_thievery, max_alchemy, max_craftsmanship, max_survival - one MaxActivitySkills
     //   action raises all four to the game's skill cap (ported from V1 activities.max_skill); +4.
-    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(76));
+    // + SP-6: world.quick_save - the game's own Game.QuickSave(), distinct from world.save_game's
+    //   Game.SaveGameViaResting() (ported from V1 world.quick_save); +1.
+    CHECK_EQ(reg.count(FeatureStatus::Tested), std::size_t(77));
     CHECK_EQ(reg.count(FeatureStatus::RealGameVerified), std::size_t(0));
 }
 
