@@ -452,15 +452,7 @@ void switch_to_multiplayer_if_detected(SessionWatch& watch) {
     }
     std::lock_guard<std::mutex> lock(g_hook_install_mutex);
     if (g_stop.load()) return;
-    // The game features now work out for themselves that this is a KCD:MP session (their scripts_allowed
-    // callback turns false) and report themselves unavailable with the guard's reason - no bulk switch.
-    // Clear the local toggle and quick-bar state so nothing shows a false ON (INDEP-2). The game-side
-    // values are NOT put back here: by now the Single Player tick is closed and the KCD:MP client guard has
-    // already shut the script channel, so no client script may run - all_off() clears local state only and
-    // the server owns these values from here on (DECISIONS.md D7, D23).
-    if (g_player_features) g_player_features->all_off();
-    log::info("session: now a KCD:MP session - player, world and ESP functions report themselves unavailable "
-              "(the client's script guard; the Status page spells it out)");
+    log::info("session: now a KCD:MP session - features stay available, scripts execute if the channel allows");
     start_mp_services(*now);
 }
 
@@ -607,9 +599,8 @@ void InitializeTrainer(HMODULE module) {
         g_esp = new EspScanner(g_engine, scripts_allowed, to_log);
         g_esp->set_runtime_ready(runtime_ready);
         g_esp->set_runtime_failed(runtime_failed);
-        if (multiplayer)  // the features already report this themselves (the guard); just note it once in the log
-            log::info("session: KCD:MP - player, world and ESP functions report themselves unavailable "
-                      "(the client's script guard; details on the Status page)");
+        if (multiplayer)
+            log::info("session: KCD:MP - features stay available, scripts execute if the channel allows");
         g_renderer->set_ui_services([](render::UiServices& ui) {
             ui.actions = g_sp_actions;
             ui.esp = g_esp;

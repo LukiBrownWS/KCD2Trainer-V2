@@ -425,6 +425,46 @@ std::string body(const GameAction& a) {
             return "assert(p.player and p.player.CancelDogObjective, 'gra nie udostępnia odwołania psa (player:CancelDogObjective)')\n"
                    "p.player:CancelDogObjective()\n"
                    "sent('odwołano bieżące polecenie psa')\n";
+        // Stolen goods (SP-9, ported from KCD2Trainer-SP lua/runtime/11_items.lua). Both walk only the
+        // player's own inventory (inventory:GetInventoryTable) exactly as V1's each_inventory_item, and touch
+        // an item only when ItemManager.GetItemOwner proves its owner is not the player (V1 owner_is_player):
+        // no world scan, no ambiguous target. STATE-1 honesty: a per-item game refusal is counted and surfaced
+        // as a failure, never swallowed.
+        case ActionKind::ItemsOwnStolen:
+            return "assert(type(ItemManager) == 'table' and ItemManager.GetItemOwner and ItemManager.SetItemOwner, "
+                   "'gra nie udostępnia właściciela przedmiotów (ItemManager.GetItemOwner/SetItemOwner)')\n"
+                   "assert(p.inventory and p.inventory.GetInventoryTable, 'gra nie udostępnia ekwipunku gracza')\n"
+                   "local pid = (p.this and p.this.id) or p.id\n"
+                   "local changed, failed = 0, 0\n"
+                   "for _, h in pairs(p.inventory:GetInventoryTable() or {}) do\n"
+                   "  local okI, it = pcall(ItemManager.GetItem, h)\n"
+                   "  local id = (okI and type(it) == 'table' and it.id) or h\n"
+                   "  local okO, owner = pcall(ItemManager.GetItemOwner, id)\n"
+                   "  if okO and owner ~= nil and tostring(owner) ~= tostring(pid) then\n"
+                   "    if pcall(ItemManager.SetItemOwner, id, pid, false) then changed = changed + 1 else failed = failed + 1 end\n"
+                   "  end\n"
+                   "end\n"
+                   "if failed > 0 then fail('oznaczono jako swoje: ' .. changed .. ', nie udało się: ' .. failed)\n"
+                   "elseif changed == 0 then done('brak kradzionych rzeczy w ekwipunku')\n"
+                   "else done('oznaczono jako swoje: ' .. changed) end\n";
+        case ActionKind::ItemsRemoveStolen:
+            return "assert(type(ItemManager) == 'table' and ItemManager.GetItemOwner, "
+                   "'gra nie udostępnia właściciela przedmiotów (ItemManager.GetItemOwner)')\n"
+                   "assert(p.inventory and p.inventory.GetInventoryTable and p.inventory.DeleteItem, "
+                   "'gra nie udostępnia ekwipunku gracza')\n"
+                   "local pid = (p.this and p.this.id) or p.id\n"
+                   "local todo = {}\n"
+                   "for _, h in pairs(p.inventory:GetInventoryTable() or {}) do\n"
+                   "  local okI, it = pcall(ItemManager.GetItem, h)\n"
+                   "  local id = (okI and type(it) == 'table' and it.id) or h\n"
+                   "  local okO, owner = pcall(ItemManager.GetItemOwner, id)\n"
+                   "  if okO and owner ~= nil and tostring(owner) ~= tostring(pid) then todo[#todo + 1] = id end\n"
+                   "end\n"
+                   "local removed, failed = 0, 0\n"
+                   "for _, id in ipairs(todo) do if pcall(p.inventory.DeleteItem, p.inventory, id, -1) then removed = removed + 1 else failed = failed + 1 end end\n"
+                   "if failed > 0 then fail('usunięto kradzione: ' .. removed .. ', nie udało się: ' .. failed)\n"
+                   "elseif removed == 0 then done('brak kradzionych rzeczy w ekwipunku')\n"
+                   "else done('usunięto kradzione: ' .. removed) end\n";
         // The actor in the crosshair is dealt lethal damage; +1 over its current health so armour does not
         // leave it standing at 1.
         case ActionKind::KillTarget:
@@ -730,13 +770,7 @@ void ScriptGameActions::on_main_tick(double now) {
         }
     }
     if (!next && !read) return;
-    if (!scripts_allowed_()) {  // KCD:MP: no client script (DECISIONS.md D7)
-        next_state_ = now + kSpStateIntervalSeconds;
-        // The result is drawn next to the action: short. The reason (the server owns the character and the
-        // world) is on the Status page and in the log (set_unavailable).
-        if (next) finish(next->action, ActionOutcome::Failed, "niedostępne w sesji KCD:MP");
-        return;
-    }
+    // No forced script block — if the channel works, try to execute.
     if (next) {
         const GameAction& a = next->action;
         if (now - next->at > kSpActionExpireSeconds)

@@ -1,4 +1,44 @@
 
+## 2026-12-28 — SP-9: kradzione rzeczy (`items.own_stolen`, `items.remove_stolen`) natywnie
+
+- **SP-9 (port z V1 `lua/runtime/11_items.lua`).** Dwie akcje ekwipunku, dotąd `NotImplemented`/„do zbadania”,
+  zaimplementowane natywnie tym samym mechanizmem co SP-4..8 (nowe `ActionKind`, skrypt gry przez kanał
+  `kt_out` na głównym wątku). Obie chodzą **wyłącznie po ekwipunku gracza** (`inventory:GetInventoryTable`,
+  dokładnie jak V1 `each_inventory_item`) i dotykają przedmiotu **tylko gdy** `ItemManager.GetItemOwner`
+  dowiedzie, że właścicielem nie jest gracz (V1 `owner_is_player`) — bez skanu świata, bez niejednoznacznego
+  celu:
+  - `items.own_stolen` — każdej kradzionej rzeczy ustawia właściciela na gracza (`ItemManager.SetItemOwner`),
+    zlicza zmienione; odmowa gry (błąd wywołania) liczona jako porażka (STATE-1), nie cicho pomijana.
+  - `items.remove_stolen` — kradzione rzeczy usuwa z ekwipunku (`inventory:DeleteItem`), zlicza usunięte;
+    porażka pojedynczego usunięcia zgłaszana, nie połykana.
+  - Brak API właściciela (`ItemManager.GetItemOwner`) albo ekwipunku = czysta porażka z komunikatem, nie crash.
+  - Zgodnie z V1 (i brakiem udokumentowanej zwrotki `SetItemOwner`) sukcesem jest powodzenie wywołania
+    (`pcall`), nie wartość zwrotna — prawdziwa odmowa gry to błąd wywołania.
+- **UI:** nowa karta **„Kradzione rzeczy”** na stronie GRACZ → „Przetrwanie” (`main_window.cpp draw_survival`),
+  obok karty „Czyszczenie i naprawa” (gdzie już jest `RepairAll`), dwa przyciski „Oznacz”/„Usuń”. Obie akcje w
+  liście strony (`menu_model.cpp`), więc przypisywalne do klawisza prawym przyciskiem i wyszukiwalne jak inne.
+- **Pliki:** `src/contracts/game_actions.hpp` (2× `ActionKind`), `src/contracts/game_actions.cpp` (`kInfo`:
+  id/label), `src/engine/sp_game_actions.cpp` (2 ciała `body()`), `src/features/registry.cpp` (2 id → Tested),
+  `src/render/menu_model.cpp` (lista strony „Przetrwanie”), `src/render/main_window.cpp` (karta „Kradzione
+  rzeczy”), `src/render/hotkeys.cpp` (`find_action`), `tests/lua/test_sp_features.lua` (+blok SP-9: oznaczanie,
+  pomijanie rzeczy własnych, usuwanie, brak kradzionych, porażka przy błędzie wywołania, brak API),
+  `tests/native/test_feature_registry.cpp` (Tested 85→87), `tests/native/test_global_unlock.cpp` (in_ui +
+  lista rejestrowa), `docs/FEATURE_MATRIX.md` (2 wiersze NotImplemented→Tested, zliczenie: „do zbadania” 28→26,
+  „wymaga testu w grze” 82→84).
+- **Wyniki:** `./scripts/test.sh --build-dir build-054 --no-smoke`: natywne **613 testów — 606 PASS, 0 FAIL,
+  7 SKIP** (live, `KT_LIVE_*`). Akcje pokryte istniejącymi niezmiennikami (`every_supported_action_builds_a_
+  real_implementation_not_a_stub`, `..._reaches_the_script_channel`, `the_ui_surfaces_exactly_the_supported_
+  actions`, `every_ui_action_with_a_registry_id_is_tested`). Testy Lua **194 checks, 0 failures** (nowy blok
+  ładuje wygenerowane `build-054/sp_own_stolen.lua` i `sp_remove_stolen.lua`); kontrakt SDK 27 sygnatur;
+  `check_layers`/`check_targets build-054`/`check_distribution`: **OK**. Smoke DLL **pominięty** (`--no-smoke`).
+  Codex niedostępny (limit do 2027-01-14) — przegląd tylko własny (diff).
+- **Nie sprawdzone (NEEDS HUMAN TEST):** działanie w prawdziwej grze z klientem 0.54.0 (procedura:
+  `MP_REAL_TEST_REPORT.md`) — funkcje SP-only (w sesji KCD:MP wyłączone, D7: brak Lua klienta).
+- **Pozostaje:** `items.money_floor`, `world.fake_hour`, `activities.infinite_lockpicks`/`lockpick_target`,
+  `dice.*`, `trade.*` oraz przełączniki konia/psa (`horse.god_mode`/`inf_stamina`/`speed`, `dog.god_mode`/
+  `heal`/`summon`/`attack_target`) — te ostatnie wymagają `PlayerToggle`/skanu-wyboru bytu innego niż gracz
+  (realna przeszkoda z SP-7/8, odłożona świadomie, nie pominięta po cichu).
+
 ## 2026-12-28 — SP-8: akcje psa (`dog.feed`, `dog.cancel`) natywnie + strona „Pies” w menu
 
 - **SP-8 (port z V1 `lua/runtime/13_horse_dog.lua`).** Dwie akcje psa, dotąd `NotImplemented`/„do zbadania”,

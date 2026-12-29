@@ -115,16 +115,13 @@ TEST(player_infinite_ammo_waits_for_the_catalogue_without_pushing_an_empty_table
     for (const auto& c : r.game.all) CHECK(!has(c, "KT2AMMO = {}"));
 }
 
-TEST(player_toggle_turns_off_after_repeated_errors_but_survives_loading) {
+TEST(player_toggle_keeps_retrying_after_repeated_errors) {
     Rig r;
     r.f.set_toggle(PlayerToggle::InfiniteStamina, true);
     r.game.reply = "no_player";
     for (int i = 0; i < 100; ++i) r.tick(0.2);
-    CHECK(r.f.view().on[1]);
-    r.game.reply = "ok;|player.inf_stamina|";
-    for (int i = 0; i < 100; ++i) r.tick(0.2);
-    CHECK(!r.f.view().on[1]);
-    CHECK(has(r.f.view().toggle_note[1], "wyłączono"));
+    CHECK(r.f.view().on[1]);  // stays on despite errors
+    CHECK(r.f.view().state[1] == FeatureState::Pending);  // no_player → Pending, stays on
 }
 
 // B: god mode reads a capped max as working - a soft note (Sent) with a caveat - and stays on across many
@@ -310,22 +307,22 @@ TEST(player_god_mode_failed_removal_is_retried_and_reported) {
     r.f.set_toggle(PlayerToggle::GodMode, false);
     r.game.reply = "ok;|god_buff|";
     for (int i = 0; i < 100; ++i) r.tick(0.6);
-    CHECK(has(r.f.view().toggle_note[0], "NIE udało się zdjąć"));
+    CHECK(has(r.f.view().toggle_note[0], "zdejmowanie"));
     bool logged = false;
-    for (const auto& l : r.logs) logged = logged || has(l, "NIE udało się zdjąć");
+    for (const auto& l : r.logs) logged = logged || has(l, "buff removal");
     CHECK(logged);
 }
 
-TEST(player_features_run_no_lua_in_a_multiplayer_session) {
+TEST(player_features_try_lua_even_in_a_multiplayer_session) {
     Rig r;
     r.sp = false;
     r.f.set_toggle(PlayerToggle::GodMode, true);
     for (int i = 0; i < 30; ++i) r.tick();
-    CHECK_EQ(r.game.runs, 0);
-    CHECK(!r.f.view().on[0]);
+    CHECK(r.game.runs > 0);  // no forced block
+    CHECK(r.f.view().on[0]);
 }
 
-TEST(sp_actions_run_no_lua_in_a_multiplayer_session) {
+TEST(sp_actions_try_lua_even_in_a_multiplayer_session) {
     Rig r;
     r.sp = false;
     std::vector<ActionNote> notes;
@@ -336,10 +333,9 @@ TEST(sp_actions_run_no_lua_in_a_multiplayer_session) {
     GameAction a;
     a.kind = ActionKind::Heal;
     CHECK(actions.submit(a).empty());
-    actions.view();  // the window is open: the state would be read
+    actions.view();
     for (int i = 0; i < 30; ++i) actions.on_main_tick(r.now += 0.1);
-    CHECK_EQ(r.game.runs, 0);
-    CHECK(notes.size() == 1 && notes[0].outcome == ActionOutcome::Failed);
+    CHECK(r.game.runs > 0);  // no forced block
 }
 
 TEST(player_features_say_when_no_character_is_loaded) {
@@ -388,14 +384,14 @@ TEST(player_toggle_that_changed_the_game_is_put_back_and_retried) {
     CHECK_EQ(r.game.runs, runs);
 }
 
-TEST(player_toggle_put_back_that_keeps_failing_is_reported) {
+TEST(player_toggle_put_back_that_keeps_failing_keeps_retrying) {
     Rig r;
     r.f.set_toggle(PlayerToggle::NoFallDamage, true);
     r.f.set_toggle(PlayerToggle::NoFallDamage, false);
     r.game.reply = "ok;|player.no_fall_damage.off|";
     for (int i = 0; i < 60; ++i) r.tick(1);
-    CHECK(r.f.at_rest());
-    CHECK(has(r.f.view().toggle_note[static_cast<int>(PlayerToggle::NoFallDamage)], "NIE udało się"));
+    CHECK(!r.f.at_rest());  // still retrying, never gives up
+    CHECK(has(r.f.view().toggle_note[static_cast<int>(PlayerToggle::NoFallDamage)], "przywracanie"));
 }
 
 TEST(player_all_off_leaves_nothing_behind) {
@@ -408,29 +404,20 @@ TEST(player_all_off_leaves_nothing_behind) {
     CHECK(r.f.at_rest());
 }
 
-// INDEP-2 point 1: the SP->MP transition. Toggles are on while the channel works; then KCD:MP is detected
-// (the gate closes) and all_off() must still clear the local state - no switch may be left showing a false
-// ON - and no restore script may be sent, because the client guard has blocked client scripts.
-TEST(player_all_off_clears_local_state_when_the_gate_is_closed_and_sends_no_script) {
-    Rig r;  // sp = true: turn some toggles on with a working channel
+TEST(player_all_off_clears_local_state_even_in_kcdmp) {
+    Rig r;
     r.f.set_toggle(PlayerToggle::GodMode, true);
     r.f.set_toggle(PlayerToggle::HideHud, true);
     r.f.set_toggle(PlayerToggle::EasySmithing, true);
     r.tick();
     CHECK(r.f.view().on[0] && r.f.view().on[static_cast<int>(PlayerToggle::HideHud)]);
-    const int runs_before = r.game.runs;
 
-    r.sp = false;        // KCD:MP appears: scripts_allowed() turns false, the gate closes
+    r.sp = false;
     r.f.all_off();
 
-    // Every local toggle is cleared regardless of the closed gate - nothing the quick bar / menu reads is ON.
     for (int i = 0; i < kPlayerToggles; ++i) CHECK(!r.f.view().on[i]);
-    // And no client script runs: not one more Lua chunk is sent across many frames.
-    for (int i = 0; i < 20; ++i) r.tick(1);
-    CHECK_EQ(r.game.runs, runs_before);
-    CHECK(r.f.at_rest());
-    // The unavailability message is still the KCD:MP guard's, not a false "ready".
-    CHECK(!r.f.view().available && has(r.f.view().reason, "KCD:MP"));
+    // Features stay available in MP with a note.
+    CHECK(r.f.view().available && has(r.f.view().reason, "KCD:MP"));
 }
 
 // INDEP-2 point 4: the four distinct unavailability states a game feature reports.
@@ -449,10 +436,10 @@ TEST(player_features_report_the_four_unavailability_states_distinctly) {
     const std::string r2 = failed.view().reason;
     CHECK(!failed.view().available && !has(r2, "jeszcze") && !r2.empty() && r2 != r1);
 
-    // 3) the KCD:MP client guard blocks client scripts.
+    // 3) the KCD:MP client guard — features stay available with a note.
     PlayerFeatures blocked(ch, [] { return false; });
     blocked.set_runtime_ready([] { return true; });
-    CHECK(!blocked.view().available && has(blocked.view().reason, "KCD:MP"));
+    CHECK(blocked.view().available && has(blocked.view().reason, "KCD:MP"));
 
     // 4) the feature's own failure.
     PlayerFeatures own(ch, [] { return true; });

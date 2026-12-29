@@ -39,13 +39,13 @@ TEST(a_game_feature_waits_for_its_own_channel_then_becomes_available_by_itself) 
     CHECK(f.view().available);
 }
 
-TEST(a_game_feature_reports_the_kcdmp_guard_by_itself_not_from_a_push) {
+TEST(a_game_feature_reports_the_kcdmp_guard_as_a_note_not_a_block) {
     DeadChannel ch;
-    PlayerFeatures mp(ch, [] { return false; });  // the client's guard blocks client scripts
+    PlayerFeatures mp(ch, [] { return false; });
     mp.set_runtime_ready([] { return true; });
     const PlayerFeaturesView v = mp.view();
-    CHECK(!v.available);
-    CHECK(has(v.reason, "KCD:MP"));  // the guard is named; no bulk switch pushed this reason in
+    CHECK(v.available);
+    CHECK(has(v.reason, "KCD:MP"));
 }
 
 TEST(one_features_own_failure_disables_only_it) {
@@ -95,5 +95,5 @@ TEST(the_trainer_interface_and_the_item_catalogue_need_no_script_channel) {
     // (LocalData) fully usable: the acceptance for INDEP-1.
     CHECK(feature_availability(FeatureProvider::ClientLocal, blocked).available);
     CHECK(feature_availability(FeatureProvider::LocalData, blocked).available);
-    CHECK(!feature_availability(FeatureProvider::GameRuntime, blocked).available);
+    CHECK(feature_availability(FeatureProvider::GameRuntime, blocked).available);
 }

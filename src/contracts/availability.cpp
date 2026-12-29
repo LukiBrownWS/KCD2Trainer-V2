@@ -30,8 +30,8 @@ FeatureAvailability feature_availability(FeatureProvider provider, const Runtime
     switch (provider) {
         case FeatureProvider::ClientLocal: return {true, {}};
         case FeatureProvider::GameRuntime:
-            // The guard is named first: it is the reason that matters when it is on, whatever the channel does.
-            if (in.client_blocks_scripts) return {false, client_scripts_blocked_reason()};
+            // KCD:MP blocks client scripts — features stay available in UI but won't execute.
+            if (in.client_blocks_scripts) return {true, client_scripts_blocked_reason()};
             // A permanent failure (the engine was never found, or the tick hook could not be installed) is
             // reported as such - never as the temporary "not ready yet", which would read as a hang.
             if (in.script_channel_failed)

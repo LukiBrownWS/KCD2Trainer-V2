@@ -102,8 +102,8 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 | `player.unlock_all_perks` | Player | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (czyta tabelę perków gry przez globala `Database` — `LoadTable`/`GetTableInfo`/`GetTableLine` — i `AddPerk` każdy `perk_id`, którego postać nie ma; port z V1 10_player.lua, trener nie dostarcza GUID-ów) | wymaga testu w grze |
 | `items.money_floor` | Items | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
 | `items.repair_all` | Items | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
-| `items.own_stolen` | Items | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
-| `items.remove_stolen` | Items | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
+| `items.own_stolen` | Items | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (SP-9: `ItemManager.GetItemOwner`/`SetItemOwner` nad `inventory:GetInventoryTable`, port z V1 11_items.lua) | wymaga testu w grze |
+| `items.remove_stolen` | Items | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek (SP-9: `inventory:DeleteItem` dla rzeczy, których właściciel to nie gracz, port z V1 11_items.lua) | wymaga testu w grze |
 | `world.time_ratio` | World | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `world.freeze_time` | World | Gra | Tested | nie potwierdzone | wyłączona (D7: bez Lua klienta) | Lua gry, główny wątek | wymaga testu w grze |
 | `world.fake_hour` | World | Gra | NotImplemented | brak implementacji | brak implementacji | V1: Lua gry (w V1 bez potwierdzenia w grze) | do zbadania |
@@ -176,8 +176,8 @@ nie rejestru: statusy i zliczenie bez zmian. Szczegóły: `KNOWN_ISSUES.md` (CLI
 
 ## Zliczenie
 
-- do zbadania: 28
-- wymaga testu w grze: 82
+- do zbadania: 26
+- wymaga testu w grze: 84
 - wymaga zależności: `kt_vitals` na serwerze: 3
 - przetestowana w grze: 0
 - nie realizowana: 4

@@ -73,6 +73,11 @@ enum class ActionKind {
     // dog API (player:FeedDog / player:CancelDogObjective); no world scan, so no target ambiguity.
     DogFeed,                 // feed the player's dog (player:FeedDog)
     DogCancel,               // cancel the dog's current objective (player:CancelDogObjective)
+    // Stolen goods (SP-9, ported from KCD2Trainer-SP lua/runtime/11_items.lua). Both walk only the player's
+    // own inventory (inventory:GetInventoryTable), so there is no world scan and no ambiguous target: an item
+    // is touched only when ItemManager.GetItemOwner proves its owner is not the player.
+    ItemsOwnStolen,          // claim every stolen item as the player's own (ItemManager.SetItemOwner)
+    ItemsRemoveStolen,       // delete every stolen item from the player's inventory (inventory:DeleteItem)
     Count
 };
 constexpr int kActionKinds = static_cast<int>(ActionKind::Count);

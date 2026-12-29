@@ -503,6 +503,11 @@ void MainWindow::draw_survival(const UiServices& s, RowContext& c) {
         action_row(c, ActionKind::RepairAll, "Założone rzeczy trzeba potem założyć ponownie", "Napraw");
     }
     end_card();
+    if (begin_card("Kradzione rzeczy")) {
+        action_row(c, ActionKind::ItemsOwnStolen, "Oznacza kradzione w ekwipunku jako Twoją własność", "Oznacz");
+        action_row(c, ActionKind::ItemsRemoveStolen, "Usuwa kradzione rzeczy z ekwipunku", "Usuń");
+    }
+    end_card();
     next_column();
     if (begin_card("Dolegliwości")) {
         toggle_row(c, PlayerToggle::ImmuneAilments);

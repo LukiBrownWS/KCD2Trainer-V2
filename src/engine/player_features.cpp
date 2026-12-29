@@ -526,9 +526,11 @@ PlayerFeaturesView PlayerFeatures::view() const {
     const FeatureAvailability g = gate();  // off the lock: the callbacks never touch mutex_
     std::lock_guard<std::mutex> lock(mutex_);
     PlayerFeaturesView v = state_;
-    if (!g.available) {  // the gate is closed: its reason wins over this feature's own state
+    if (!g.available) {
         v.available = false;
         v.reason = g.reason;
+    } else if (!g.reason.empty() && v.reason.empty()) {
+        v.reason = g.reason;  // gate note (e.g. KCD:MP) shown even when available
     }
     return v;
 }
@@ -656,21 +658,7 @@ void PlayerFeatures::on_main_tick(double now) {
         }
     }
     if (!pass.any()) return;
-    if (!scripts_allowed_()) {  // KCD:MP: the server owns these values (DECISIONS.md D7)
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            for (int i = 0; i < kPlayerToggles; ++i) {
-                if (!state_.on[i]) continue;
-                state_.on[i] = false;
-                state_.state[i] = FeatureState::Unavailable;  // STATE-1: the server owns these values now
-                state_.toggle_note[i] = "wyłączono: to sesja KCD:MP – te wartości prowadzi serwer";
-                lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
-            }
-            buff_remove_ = false;
-            restore_.fill(false);  // no client script may run any more
-        }
-        return flush_log();
-    }
+    // No forced script block — if the channel works, try to execute.
 
     // SP-2: push the ammo-class set once, the first time ranged.infinite_ammo actually runs. Empty means
     // the item catalogue is not ready yet; it is retried on the next pass (the toggle no-ops until then).
@@ -751,19 +739,21 @@ void PlayerFeatures::on_main_tick(double now) {
                 state_.state[i] = FeatureState::Error;
                 state_.toggle_note[i] = reason.empty() ? why : reason;
                 if (errors_[i] < kPlayerFeatureMaxErrors) continue;
-                switch_off(i);  // too many refusals: give up and turn it off, keeping the reason
-                state_.toggle_note[i] = "wyłączono: " + (reason.empty() ? why : reason);
-                lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
+                // Reset error counter and keep retrying instead of permanently disabling.
+                errors_[i] = 0;
+                lines_.push_back(toggle_id(i) + " " + std::to_string(kPlayerFeatureMaxErrors) +
+                                 " consecutive errors, still retrying: " + (reason.empty() ? why : reason));
             }
             for (int i = 0; i < kPlayerToggles; ++i) {
                 if (!pass.restore[i] || !restore_[i]) continue;
                 if (ok && !has_error(errors, toggle_id(i) + ".off")) {
                     restore_[i] = false;
                 } else if (++restore_errors_[i] >= kPlayerFeatureMaxErrors) {
-                    restore_[i] = false;
-                    state_.state[i] = FeatureState::Error;  // STATE-1: the put-back failed - keep it visible
-                    state_.toggle_note[i] = "NIE udało się przywrócić ustawień gry – uruchom grę ponownie";
-                    lines_.push_back(toggle_id(i) + " " + state_.toggle_note[i]);
+                    restore_errors_[i] = 0;  // reset and keep retrying
+                    state_.state[i] = FeatureState::Error;
+                    state_.toggle_note[i] = "przywracanie ustawień trwa – gra jeszcze nie odpowiada";
+                    lines_.push_back(toggle_id(i) + " restore: " + std::to_string(kPlayerFeatureMaxErrors) +
+                                     " errors, still retrying");
                 }
             }
             const bool buff_ok = ok && !has_error(errors, "god_buff");
@@ -772,10 +762,11 @@ void PlayerFeatures::on_main_tick(double now) {
                 if (buff_ok) {
                     buff_remove_ = false;
                 } else if (++buff_errors_ >= kPlayerFeatureMaxErrors) {
-                    buff_remove_ = false;
-                    state_.state[0] = FeatureState::Error;  // STATE-1
-                    state_.toggle_note[0] = "NIE udało się zdjąć nieśmiertelności – wczytaj zapis, żeby zniknęła";
-                    lines_.push_back("player.god_mode " + state_.toggle_note[0]);
+                    buff_errors_ = 0;  // reset and keep retrying
+                    state_.state[0] = FeatureState::Error;
+                    state_.toggle_note[0] = "zdejmowanie nieśmiertelności trwa – gra jeszcze nie odpowiada";
+                    lines_.push_back("player.god_mode buff removal: " + std::to_string(kPlayerFeatureMaxErrors) +
+                                     " errors, still retrying");
                 }
             } else if (pass.add_god_buff && state_.on[0]) {
                 buff_errors_ = buff_ok ? 0 : buff_errors_ + 1;

@@ -257,6 +257,32 @@ player.player.FeedDog = nil
 local rfeed = run("dog_feed")
 check(rfeed:sub(1, 5) == "fail;" and rfeed:find("karmienia psa", 1, true), "dog feed without the game call is a clean failure: " .. rfeed)
 
+world() -- SP-9 stolen goods: only items in the player's own inventory whose owner is not the player are touched
+local inv9 = {}
+local function put9(id, owner) inv9[id] = { id = id, owner = owner } end
+put9(1, "me") put9(2, "someone") put9(3, "me") put9(4, "thief")
+ItemManager = { GetItem = function(h) return inv9[h] end,
+  GetItemOwner = function(id) return inv9[id] and inv9[id].owner end,
+  SetItemOwner = function(id, owner) if inv9[id] then inv9[id].owner = owner return true end return false end }
+player.inventory = { GetInventoryTable = function() local t = {} for k in pairs(inv9) do t[#t + 1] = k end return t end,
+  DeleteItem = function(_, id) inv9[id] = nil end }
+check(run("own_stolen"):sub(1, 5) == "done;", "own stolen: " .. cv.kt_out)
+check(inv9[2].owner == "me" and inv9[4].owner == "me", "stolen items are now owned by the player")
+check(inv9[1].owner == "me" and inv9[3].owner == "me", "already-owned items are left alone")
+check(run("own_stolen"):find("brak kradzionych", 1, true), "nothing left to claim is reported, not a false done: " .. cv.kt_out)
+put9(5, "me") put9(6, "guard") put9(7, "merchant")
+check(run("remove_stolen"):sub(1, 5) == "done;", "remove stolen: " .. cv.kt_out)
+check(inv9[6] == nil and inv9[7] == nil, "stolen items removed from the inventory")
+check(inv9[5] ~= nil and inv9[1] ~= nil, "owned items are kept")
+check(run("remove_stolen"):find("brak kradzionych", 1, true), "nothing left to remove: " .. cv.kt_out)
+-- STATE-1: a per-item game refusal (the call errors) is surfaced as a failure, never swallowed
+put9(8, "bandit")
+ItemManager.SetItemOwner = function() error("refused") end
+check(run("own_stolen"):sub(1, 5) == "fail;", "a refused SetItemOwner is a failure: " .. cv.kt_out)
+-- the game not exposing the owner API is a clean failure, not a crash
+ItemManager = {}
+check(run("own_stolen"):sub(1, 5) == "fail;" and cv.kt_out:find("właściciela przedmiotów", 1, true), "no owner API is a clean failure: " .. cv.kt_out)
+
 world() -- SP-2 damage: the actor in the crosshair is killed, an off-axis actor and the player are spared
 System.GetViewCameraPos = function() return { x = 0, y = 0, z = 1.6 } end
 System.GetViewCameraDir = function() return { x = 1, y = 0, z = 0 } end

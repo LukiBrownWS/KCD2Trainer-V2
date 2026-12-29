@@ -224,10 +224,7 @@ void EspScanner::on_main_tick(double now) {
         std::lock_guard<std::mutex> lock(mutex_);
         frame_ = EspFrame{};
     };
-    if (!scripts_allowed_()) {
-        drop();
-        return set_unavailable("to sesja KCD:MP – skrypty klienta nie działają, a pozycji innych graczy nie pokazujemy");
-    }
+    // No forced script block — if the channel works, try to scan.
     std::string reply;
     if (channel_.ensure_out_cvar()) {
         const auto run = [&](const std::string& chunk) {

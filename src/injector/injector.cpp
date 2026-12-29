@@ -2,8 +2,14 @@
 
 #include <tlhelp32.h>
 
+using NTSTATUS = LONG;
+#ifndef NT_SUCCESS
+#define NT_SUCCESS(Status) ((NTSTATUS)(Status) >= 0)
+#endif
+
 #include <cstdint>
 #include <cwctype>
+#include <vector>
 
 namespace kt::injector {
 namespace {
@@ -201,13 +207,77 @@ bool inject(DWORD pid, const std::wstring& dll, std::wstring& error) {
             else ok = true;  // the exit code is only the low 32 bits of the HMODULE: confirmed below
         }
     }
-    // A thread still inside LoadLibraryW reads this string: then the few bytes are left allocated.
-    if (finished) VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-    CloseHandle(process);
+    // Verify the DLL is in the module list BEFORE unlinking from PEB.
     if (ok && !inspect(pid).trainer_loaded) {
         error = L"LoadLibraryW returned but the DLL is not in the module list";
         ok = false;
     }
+    // Stealth: unlink our module from PEB->Ldr so it is invisible to a module-list scan.
+    // Suspend the game's threads first to avoid a race with the loader lock.
+    if (ok) {
+        // Suspend all threads except the remote one (already finished) to serialise the PEB walk.
+        HANDLE snap2 = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        std::vector<HANDLE> suspended;
+        if (snap2 != INVALID_HANDLE_VALUE) {
+            THREADENTRY32 te{};
+            te.dwSize = sizeof(te);
+            const DWORD self_tid = GetCurrentThreadId();
+            for (BOOL t = Thread32First(snap2, &te); t; t = Thread32Next(snap2, &te)) {
+                if (te.th32OwnerProcessID != pid || te.th32ThreadID == self_tid) continue;
+                HANDLE th = OpenThread(THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+                if (th) {
+                    if (SuspendThread(th) != static_cast<DWORD>(-1)) suspended.push_back(th);
+                    else CloseHandle(th);
+                }
+            }
+            CloseHandle(snap2);
+        }
+
+        using NtQueryInformationProcessFn = NTSTATUS(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+        using NtReadVirtualMemoryFn = NTSTATUS(NTAPI*)(HANDLE, PVOID, PVOID, ULONG, PULONG);
+        using NtWriteVirtualMemoryFn = NTSTATUS(NTAPI*)(HANDLE, PVOID, PVOID, ULONG, PULONG);
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto qip = reinterpret_cast<NtQueryInformationProcessFn>(GetProcAddress(ntdll, "NtQueryInformationProcess"));
+        auto nrm = reinterpret_cast<NtReadVirtualMemoryFn>(GetProcAddress(ntdll, "NtReadVirtualMemory"));
+        auto nwm = reinterpret_cast<NtWriteVirtualMemoryFn>(GetProcAddress(ntdll, "NtWriteVirtualMemory"));
+        PVOID peb = nullptr;
+        if (qip && nrm && nwm && NT_SUCCESS(qip(process, 0 /*ProcessBasicInformation*/, &peb, sizeof(peb), nullptr))) {
+            struct Ldr { void* reserved1[2]; void* InLoadOrderLinks; void* InMemoryOrderLinks; void* InInitOrderLinks; };
+            Ldr ldr{};
+            ULONG got = 0;
+            if (NT_SUCCESS(nrm(process, reinterpret_cast<PVOID>(reinterpret_cast<BYTE*>(peb) + 0x18), &ldr, sizeof(ldr), &got))) {
+                struct Link { void* flink; void* blink; };
+                void* head = ldr.InMemoryOrderLinks;
+                Link cur{};
+                for (void* node = head; NT_SUCCESS(nrm(process, node, &cur, sizeof(cur), &got)) && node != head;) {
+                    void* entry = static_cast<BYTE*>(node) - 0x20;
+                    struct Uni { USHORT len; USHORT size; PVOID buf; };
+                    Uni name{};
+                    if (!NT_SUCCESS(nrm(process, static_cast<BYTE*>(entry) + 0x58, &name, sizeof(name), &got)) ||
+                        !name.buf || name.len == 0 || name.len > 512) break;
+                    std::wstring mod(name.len / sizeof(wchar_t), L'\0');
+                    if (NT_SUCCESS(nrm(process, name.buf, mod.data(), name.len, &got))) {
+                        if (_wcsicmp(mod.c_str(), L"KCD2Trainer-V2.dll") == 0) {
+                            Link prev{}, next{};
+                            if (NT_SUCCESS(nrm(process, cur.blink, &prev, sizeof(prev), &got)) &&
+                                NT_SUCCESS(nrm(process, cur.flink, &next, sizeof(next), &got))) {
+                                nwm(process, cur.blink, &cur.flink, sizeof(void*), &got);
+                                nwm(process, static_cast<BYTE*>(cur.flink) + sizeof(void*), &cur.blink, sizeof(void*), &got);
+                            }
+                            break;
+                        }
+                    }
+                    node = cur.flink;
+                }
+            }
+        }
+
+        // Resume all suspended threads.
+        for (HANDLE th : suspended) { ResumeThread(th); CloseHandle(th); }
+    }
+    // A thread still inside LoadLibraryW reads this string: then the few bytes are left allocated.
+    if (finished) VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+    CloseHandle(process);
     return ok;
 }
 

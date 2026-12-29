@@ -250,7 +250,11 @@ FeatureRegistry build_default_registry() {
                                               "horse.inventory", "horse.max_stats",
                                               // SP-8: Dog actions (ported from V1 13_horse_dog.lua), both act
                                               // through the player's own dog API (no world scan, no ambiguity)
-                                              "dog.feed", "dog.cancel"};
+                                              "dog.feed", "dog.cancel",
+                                              // SP-9: stolen goods (ported from V1 11_items.lua), both walk
+                                              // only the player's own inventory, touching an item only when
+                                              // its owner is proven not to be the player (no ambiguity)
+                                              "items.own_stolen", "items.remove_stolen"};
         bool player_features = std::find(std::begin(kDone), std::end(kDone), id) != std::end(kDone);
         for (int i = 0; i < kPlayerToggles; ++i) player_features = player_features || id == player_toggle_id(static_cast<PlayerToggle>(i));
         // Provider describes the actual dependency, not a game mode. The crosshair is drawn entirely

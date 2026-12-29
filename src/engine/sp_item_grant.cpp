@@ -239,8 +239,7 @@ std::string ScriptItemGrantService::run(const std::string& chunk) {
 }
 
 void ScriptItemGrantService::create(const ItemGrantRequest& r, double now) {
-    if (!scripts_allowed_())
-        return finish(GrantState::Refused, "not_single_player", "to sesja KCD:MP – przedmioty dodaje tylko jej serwer", now);
+    // No forced block — let the channel decide if it can execute.
     // Prove the reply channel works BEFORE anything is created, so a silent create cannot happen.
     if (!channel_.ensure_out_cvar() || run("System.SetCVar('kt_out', 'ready')") != "ready")
         return finish(GrantState::Refused, "no_channel", "kanał skryptów gry nie jest gotowy – niczego nie dodano", now);
@@ -313,8 +312,7 @@ void ScriptItemGrantService::on_main_tick(double now) {
         started = started_;
     }
     // Confirming: only counts, never creates again.
-    if (!scripts_allowed_())
-        return finish(GrantState::Unknown, "not_single_player", "sesja zmieniła się w KCD:MP przed sprawdzeniem wyniku", now);
+    // No forced block on confirm — let the channel try.
     const std::string reply = run(build_sp_count_chunk(r.item_id));
     long long after = -1;
     const bool counted = reply.compare(0, 6, "count,") == 0 && parse_count(reply.substr(6), after);

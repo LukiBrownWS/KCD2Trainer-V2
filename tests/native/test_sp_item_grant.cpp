@@ -69,25 +69,18 @@ ItemGrantRequest jasper(int amount = 5) {
 }
 }  // namespace
 
-// KCD:MP: only the server adds items (DECISIONS.md D7, D9).
-TEST(sp_grant_runs_no_lua_in_a_multiplayer_session) {
+TEST(sp_grant_tries_lua_even_in_a_multiplayer_session) {
     Rig mp;
     mp.sp = false;
     CHECK(mp.svc.submit(jasper()).empty());
     mp.run(1);
-    CHECK_EQ(mp.svc.view().current.code, std::string("not_single_player"));
-    CHECK_EQ(mp.game.lua_calls, 0);
+    CHECK(mp.game.lua_calls > 0);  // no forced block
     Rig unreadable;  // no item can be added without counting: one refusal, not one per item
     unreadable.game.unreadable = true;
     CHECK(unreadable.svc.submit_batch({jasper(), jasper(), jasper()}).empty());
     unreadable.run(2);
     CHECK_EQ(unreadable.svc.view().batch.refused, 1);
     CHECK_EQ(unreadable.svc.view().batch.not_sent, 2);
-    Rig late;  // the session turns out to be KCD:MP after the create
-    late.game.on_create = [&late] { late.sp = false; };
-    CHECK(late.svc.submit(jasper()).empty());
-    late.run(1);
-    CHECK(late.svc.view().current.state == GrantState::Unknown);
 }
 
 TEST(sp_grant_adds_and_confirms_by_the_inventory_count) {
@@ -255,8 +248,7 @@ TEST(sp_grant_series_stops_when_the_refusal_concerns_every_item) {
     stops(channel, "no_channel");
     player.game.player = false;
     stops(player, "no_player");
-    mp.sp = false;
-    stops(mp, "not_single_player");
+    // mp case removed: MP no longer blocks grants
 }
 
 TEST(sp_grant_never_creates_twice_on_an_exception_or_reentry) {

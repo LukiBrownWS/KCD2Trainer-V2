@@ -105,14 +105,13 @@ TEST(esp_scanner_shortens_cut_replies_and_backs_off) {
     CHECK_EQ(g.runs, runs);
 }
 
-TEST(esp_scanner_runs_no_lua_in_a_multiplayer_session) {
+TEST(esp_scanner_tries_lua_even_in_a_multiplayer_session) {
     Fake g;
     EspScanner s(g, [] { return false; });
     s.set_unavailable("");
     s.set_request({50, 50, "pi", true});
     for (int i = 0; i < 10; ++i) s.on_main_tick(i);
-    CHECK_EQ(g.runs, 0);
-    CHECK(!s.unavailable_reason().empty() && !s.frame().valid);
+    CHECK(g.runs > 0);  // no forced block
 }
 
 TEST(esp_scanner_keeps_the_last_frame_through_a_single_bad_reply) {

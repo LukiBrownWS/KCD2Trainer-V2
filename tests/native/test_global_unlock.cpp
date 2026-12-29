@@ -176,7 +176,7 @@ TEST(every_ui_action_with_a_registry_id_is_tested) {
                            "world.reveal_map", "world.save_game", "world.time_ratio", "world.freeze_time", "world.fast_travel_anywhere",
                            "activities.max_thievery", "activities.max_alchemy", "activities.max_craftsmanship", "activities.max_survival",
                            "horse.heal", "horse.summon", "horse.mount", "horse.dismount", "horse.inventory", "horse.max_stats",
-                           "dog.feed", "dog.cancel",
+                           "dog.feed", "dog.cancel", "items.own_stolen", "items.remove_stolen",
                            "overlay.esp", "overlay.crosshair", "items.browser"})
         tested(id);
 }
@@ -205,6 +205,9 @@ TEST(the_ui_surfaces_exactly_the_supported_actions) {
         mark(k);
     // render/main_window.cpp "dog" page (SP-8): the player's own dog
     for (A k : {A::DogFeed, A::DogCancel})
+        mark(k);
+    // render/main_window.cpp survival page "Kradzione rzeczy" card (SP-9): the player's own inventory
+    for (A k : {A::ItemsOwnStolen, A::ItemsRemoveStolen})
         mark(k);
 
     RecordingChannel ch;
